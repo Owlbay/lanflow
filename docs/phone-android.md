@@ -9,7 +9,7 @@ Lanflow 在 Android 上用系统 VPN（`VpnService`）接管流量，Mihomo 内�
 | `internal/platform/tunnel/android/` | MyGo 原生模块：Go 接口 `VPN`（`android.go`），生成的绑定（`android_native.go`、`*.mygo.kt`，勿手改，`mygo native check` 重新生成） |
 | `kotlin/.../LanflowVpnService.kt` | `VpnService`：前台服务通知、建立接口、`onRevoke`/`onDestroy` 事件 |
 | `kotlin/.../Android.kt` | 给 Go 的入口：`permission`（只查，不弹框）、`prepare`（用户授权）、`ready`（启动前确认，不弹框）、`start` 返回 fd、`stop`、`events`、`nativeLibraryDir`、`apkPath` |
-| `kotlin/.../LanflowNotificationAccess.kt` | 通知权限的查询和申请：只在用户点了「开启通知」时弹框，区分拒绝和划掉（判断在 `internal/platform/perm/notifications.go`） |
+| `kotlin/.../LanflowNotificationAccess.kt` | 通知权限的查询和申请：只在用户点了「开启通知」或设置里「系统通知」的开关时弹框，区分拒绝和划掉（判断在 `internal/platform/perm/notifications.go`） |
 | `kotlin/src/main/AndroidManifest.xml` | service 声明（`BIND_VPN_SERVICE`、`foregroundServiceType="specialUse"`）、前台服务权限；合并进 App 的 manifest |
 | `kotlin/src/main/jniLibs/arm64-v8a/libmihomo.so` | 内核程序（不入库，`scripts/build-core-android.sh` 生成） |
 | `internal/platform/tunnel/tunnel_android.go` | 只在 Android 编译：`init` 里 `tunnel.Register`；实现 `Tunnel`、`core.Runner`、`core.ConfigStager` |

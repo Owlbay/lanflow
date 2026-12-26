@@ -623,6 +623,24 @@ const (
 	TraySpeedOff  = "off"
 )
 
+// What closing the window does (Settings.CloseWindow).
+const (
+	CloseHides = "tray"
+	CloseQuits = "quit"
+)
+
+// SetCloseWindow is the user's choice of 关闭窗口时.
+func (s *Settings) SetCloseWindow(v string) { s.CloseWindow, s.CloseToTray = v, v != CloseQuits }
+
+// NotifySettings are the switches of 常规 › 系统通知, by app.NoticeCategory.
+// They are about the notifications of the system alone, and every one is on
+// unless turned off. How things stand on this machine: never synced.
+type NotifySettings struct {
+	ConnOff  bool `json:",omitempty"` // 连接中断
+	SubsOff  bool `json:",omitempty"` // 订阅与同步
+	AgentOff bool `json:",omitempty"` // Agent 请求授权
+}
+
 // Settings is everything the user can set. Persisted as JSON by the service.
 type Settings struct {
 	// general
@@ -630,9 +648,15 @@ type Settings struct {
 	RunAsAdmin      bool // no longer used (Windows: start as administrator); kept so that settings and exports of before read the same
 	AutoSystemProxy bool // turn on the system proxy after launch
 	SilentStart     bool
-	CloseToTray     bool   // false = quit on close
-	Appearance      string // "system", "light", "dark"
-	Language        string // "zh", "en", "ja", "ko" (i18n.Languages)
+	// CloseWindow is what closing the window does: CloseHides, CloseQuits, or
+	// "" while the user has not chosen, who is asked as the window closes then.
+	// CloseToTray only follows it (false = quit), for older versions. Who
+	// knows CloseToTray alone, an agent's patch or a file, has it turned into
+	// this where it comes in (rpc.applyPatch, app.FileSettings).
+	CloseWindow string `json:",omitempty" sync:",omitempty"`
+	CloseToTray bool
+	Appearance  string // "system", "light", "dark"
+	Language    string // "zh", "en", "ja", "ko" (i18n.Languages)
 
 	// proxy
 	MixedPort int
@@ -739,6 +763,8 @@ type Settings struct {
 	Sync ConfigSyncSettings `json:",omitempty"`
 	// Feedback is where 反馈问题 sends reports (model/feedback.go).
 	Feedback FeedbackSettings `json:",omitempty"`
+	// Notify is which notifications of the system the user wants; machine-local.
+	Notify NotifySettings `json:",omitempty"`
 	// Android holds device-local Android VPN, notification and battery settings.
 	Android AndroidSettings `json:",omitempty"`
 	// Probe is what the 检测 page may ask and keep; machine-local.

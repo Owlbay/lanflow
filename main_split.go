@@ -757,11 +757,16 @@ func runWindow(args split.Args) {
 			if quitting.Load() || serviceQuitting.Load() {
 				return
 			}
-			if !cl.Settings().CloseToTray {
-				// 关闭窗口时退出: quit Lanflow, as in the single process.
-				e.PreventDefault()
-				mygo.App.Quit()
-				return
+			if !closingWindow.Load() { // else the window shortcut: only out of the way
+				switch sh.Closing(win.Close) {
+				case model.CloseQuits: // Lanflow, as in the single process
+					e.PreventDefault()
+					mygo.App.Quit()
+					return
+				case "": // the user is asked first
+					e.PreventDefault()
+					return
+				}
 			}
 			closingWindow.Store(true)
 			// macOS 关闭窗口时隐藏 Dock 图标
@@ -777,7 +782,6 @@ func runWindow(args split.Args) {
 			case <-detachDone:
 			case <-time.After(150 * time.Millisecond):
 			}
-			sh.HiddenToTray()
 		})
 		shellMu.Lock()
 		shell = sh

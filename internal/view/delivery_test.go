@@ -342,7 +342,6 @@ func TestNotifyWithoutPermission(t *testing.T) {
 		toFront(s, tt, false)
 		api.PushNotice(notice(app.EvConnDown, "连接已中断"))
 		api.PushNotice(notice(app.EvBackupStale, "备份失败了 5 天"))
-		s.HiddenToTray()
 		after(tt, time.Second)
 		if told := append(system.told(), own.told()...); len(told) != 0 {
 			t.Errorf("%s: the system was told %q", st, told)

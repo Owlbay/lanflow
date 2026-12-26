@@ -17,6 +17,7 @@ const SchemaPath = "docs/schema/lanflow.schema.json"
 // schema says so up front.
 var enums = map[string][]string{
 	"settings.appearance":                 {"system", "light", "dark"},
+	"settings.closeWindow":                {"tray", "quit"},
 	"settings.language":                   i18n.Languages,
 	"settings.tunStack":                   {"mixed", "system", "gvisor", "mips"},
 	"settings.mode":                       {"rule", "global", "direct"},

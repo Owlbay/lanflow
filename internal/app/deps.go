@@ -283,6 +283,8 @@ type deps struct {
 	vpnUp func(ctx context.Context) (bool, error)
 	// vpnEnd is tunnel.LastEnd's; nil where the tunnel does not keep it.
 	vpnEnd func() error
+	// vpnNotices is tunnel.EndNotices'; nil where only the app notifies.
+	vpnNotices func(on bool)
 
 	// proxyGuard arms an out-of-process Windows system-proxy cleanup guard
 	// while Lanflow owns the system proxy; nil elsewhere or in tests.

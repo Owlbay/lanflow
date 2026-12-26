@@ -63,7 +63,9 @@ import (
 // like 2 it must not stay on a service without them. CurrentWiFi, which adding
 // a Wi-Fi rule begins with; NetInfo has the name only while there are rules.
 // NotificationPermission, from which 概览 knows whether to offer notifications,
-// with UIState.NotificationOfferClosed. SetFront, without which a service would
+// with UIState.NotificationOfferClosed; Settings.CloseWindow, without which
+// closing the window would ask each time, Settings.Notify, and
+// AndroidChannelsOff. SetFront, without which a service would
 // have the system tell what the window shows; Status.ChainsBroken. Kind
 // "local-network", with Host in ErrorData. LookForICloud, without which
 // ConfigSyncStatus says nothing of iCloud while sync does not use it

@@ -71,7 +71,7 @@ type BackgroundOptions struct {
 func NewBackground(api app.API, o BackgroundOptions) *Background {
 	b := &Background{api: api, o: o, sys: newDelivery(api.NotificationPermission), ask: messageBox,
 		later: func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }}
-	b.sys.pending = pendingKeys(api)
+	b.sys.wants, b.sys.pending = notifySwitches(api), pendingKeys(api)
 	b.asks.tells, b.asks.changed = noticerOf(api), func() { go b.refreshTray() } // the main thread may be busy
 	b.sys.told = func(ask string) { b.asks.saw(ask) }
 	b.sys.untold = func(ask string) { b.openAsk(ask, true) }

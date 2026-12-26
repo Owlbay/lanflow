@@ -343,14 +343,8 @@ func (p *Page) phoneAndroidAppProxy(c *ui.Context, s model.Settings) {
 	})
 }
 
-func (p *Page) phoneAndroidNotifyBattery(c *ui.Context, s model.Settings) {
+func (p *Page) phoneAndroidBattery(c *ui.Context, s model.Settings) {
 	e := p.e
-	e.Kit.Section(c, "", "", func() {
-		p.switchRow(c, i18n.T("通知栏实时速度"), i18n.T("分别显示代理和直连的速度"), s.Android.NotifySpeed, func(on bool) {
-			s.Android.NotifySpeed = on
-			p.save(s, "", nil)
-		})
-	})
 	opts := []string{i18n.T("均衡"), i18n.T("性能优先"), i18n.T("省电")}
 	e.Kit.Section(c, i18n.T("电池管理"), "", func() {
 		p.selectRow(c, i18n.T("电池策略"), batteryModeDesc(s.Android.BatteryMode), BatteryModeSummary(s.Android.BatteryMode), opts, func(v string) {

@@ -57,7 +57,7 @@ type tray struct {
 	flash         string                           // what Flash has there for a moment, "" for nothing
 	flashes       int                              // how often it did
 	setText       func(string)                     // sets that text, nil without an icon
-	say           func(sysNote) bool               // has the system tell something, nil for nobody
+	say           func(sysNote)                    // has the system tell something, nil for nobody
 	later         func(time.Duration, func())      // time.AfterFunc, replaced in tests
 	tip           string                           // notification area tooltip (Windows)
 	tipAt         time.Time                        // last live speed tooltip update

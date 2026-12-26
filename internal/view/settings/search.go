@@ -53,6 +53,7 @@ const (
 	mobileOnly
 	notAndroid // a computer and iOS
 	notIOS     // a computer and Android
+	androidOnly
 )
 
 // here reports whether what is on p is on this device.
@@ -66,6 +67,8 @@ func (p platforms) here(mobile bool) bool {
 		return !mobile || !env.Material()
 	case notIOS:
 		return !mobile || env.Material()
+	case androidOnly:
+		return mobile && env.Material()
 	}
 	return true
 }
@@ -98,6 +101,12 @@ var searchSections = []searchSection{
 		{label: "语言", keywords: "language english"},
 		{label: "触感反馈", keywords: "haptic vibration", on: mobileOnly},
 		{label: "新手引导", keywords: "guide tutorial welcome help"},
+	}, everywhere},
+	{tabGeneral, "系统通知", []searchRow{
+		{label: "连接中断", keywords: "notification disconnect"},
+		{label: "订阅与同步", keywords: "notification subscription sync", on: notIOS},
+		{label: "Agent 请求授权", keywords: "notification mcp", on: desktopOnly},
+		{label: "通知栏实时速度", keywords: "notification speed", on: androidOnly},
 	}, everywhere},
 	{tabGeneral, "", []searchRow{
 		{label: "抓包（HTTPS 解密）", keywords: "capture mitm https"},

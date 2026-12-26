@@ -203,6 +203,15 @@ func normalizeSettings(s model.Settings) model.Settings {
 		}
 	}
 	s.HideTraySpeed = s.TraySpeed == model.TraySpeedOff
+	switch s.CloseWindow {
+	case model.CloseHides, model.CloseQuits:
+	default: // not chosen; 退出 was, in settings from before CloseWindow
+		s.CloseWindow = ""
+		if !s.CloseToTray {
+			s.CloseWindow = model.CloseQuits
+		}
+	}
+	s.CloseToTray = s.CloseWindow != model.CloseQuits
 	switch s.TUNStack {
 	case "mixed", "system", "gvisor", "mips":
 	default:

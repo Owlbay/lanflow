@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"strconv"
+	"sync/atomic"
 	"time"
 
 	"lanflow/internal/core"
@@ -89,9 +90,17 @@ func endNotices() map[string]endNotice {
 	return m
 }
 
-// handNotices gives the extension what to say, in the language of now.
+// endNoticesOff is that the user wants none of them (VPN.SetEndNotices).
+var endNoticesOff atomic.Bool
+
+// handNotices gives the extension what to say, in the language of now: nothing
+// with endNoticesOff.
 func handNotices(p Paths) error {
-	data, err := json.Marshal(endNotices())
+	say := map[string]endNotice{}
+	if !endNoticesOff.Load() {
+		say = endNotices()
+	}
+	data, err := json.Marshal(say)
 	if err != nil {
 		return err
 	}

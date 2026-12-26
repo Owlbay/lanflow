@@ -20,6 +20,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/split"
 	"lanflow/internal/view"
 	"lanflow/internal/view/env"
@@ -278,14 +279,13 @@ func runSingle(locked bool) {
 			if quitting {
 				return
 			}
-			if api.Settings().CloseToTray {
-				e.PreventDefault()
-				win.Hide()
-				shell.HiddenToTray()
-				return
-			}
 			e.PreventDefault()
-			mygo.App.Quit()
+			switch shell.Closing(win.Close) {
+			case model.CloseHides:
+				win.Hide()
+			case model.CloseQuits:
+				mygo.App.Quit()
+			}
 		})
 		if err := shell.StartTray(); err != nil {
 			log.Printf("lanflow: tray: %v", err)

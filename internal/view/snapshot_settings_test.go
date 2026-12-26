@@ -78,6 +78,8 @@ func permissionsAt(change func(api *envtest.Perms)) func(*testing.T, *fake.Fake,
 // settingsSnapshots are those of 设置 and its dialogs.
 var settingsSnapshots = append([]snapshot{
 	{name: "settings-general", page: env.Settings, arg: "general"},
+	{name: "settings-notify-refused", page: env.Settings, arg: "general", prep: refuseNotifications},
+	{name: "settings-notify-channels", page: env.Settings, arg: "general", prep: closeChannels},
 	{name: "settings-theme", page: env.Settings, arg: "theme"},
 	{name: "dialog-fonts", page: env.Settings, arg: "theme", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		clickScrolled(t, tt, i18n.T("系统默认"))

@@ -759,6 +759,10 @@ type API interface {
 	// last looked at, in use or not: no notification is sent unless it is
 	// Given, and it is perm.Unknown before the first look (TopicPerms).
 	NotificationPermission() PermissionState
+	// AndroidChannelsOff is which kinds of notifications the user had turned
+	// off in Android's settings when RecheckPermissions last looked
+	// (TopicPerms); none on the other systems.
+	AndroidChannelsOff() model.AndroidChannels
 	// RecheckPermissions has the system asked, in the background and without
 	// a prompt, how they stand: when the window comes to the front, and when
 	// a page shows them. What waited for one given since is done then.

@@ -128,7 +128,7 @@ func (s *Service) mergeSettings(name string, data []byte, rulesAsIs bool) (summa
 		// from a file, not made here: machine-local choices stay as they
 		// are, and a WebDAV server it brings waits for a confirmation
 		// before automatic backups go to it
-		if err := s.saveLoadedSettings(copySettings(*ex.Settings)); err != nil {
+		if err := s.saveLoadedSettings(*ex.Settings); err != nil {
 			skipped = append(skipped, i18n.Tf("设置（%s）", err.Error()))
 		} else {
 			done = append(done, i18n.T("设置|项"))

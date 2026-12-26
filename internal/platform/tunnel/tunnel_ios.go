@@ -35,6 +35,10 @@ var _ LastEnd = iosTunnel{}
 
 func (t iosTunnel) LastEnd() error { return t.vpn.LastEnd() }
 
+var _ EndNotices = iosTunnel{}
+
+func (t iosTunnel) SetEndNotices(on bool) { t.vpn.SetEndNotices(on) }
+
 var _ Permission = iosTunnel{}
 
 func (t iosTunnel) VPNState(ctx context.Context) (VPNState, error) {

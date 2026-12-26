@@ -27,8 +27,9 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 		p.languageRows(c, s)
 	})
-	if env.PhoneUI && e.Mobile && env.Material() { // no 抓包 on Android; the VPN's notification and the battery instead
-		p.phoneAndroidNotifyBattery(c, s)
+	p.notifySection(c, s)
+	if env.PhoneUI && e.Mobile && env.Material() { // no 抓包 on Android; the battery instead
+		p.phoneAndroidBattery(c, s)
 	} else {
 		p.captureSection(c, s)
 	}
@@ -73,7 +74,13 @@ func (p *Page) launchRows(c *ui.Context, s model.Settings) {
 	if s.CloseToTray {
 		closeVal = closeOpts[0]
 	}
-	p.selectRow(c, i18n.T("关闭窗口时"), "", closeVal, closeOpts, func(v string) { s.CloseToTray = v == closeOpts[0]; p.save(s, "", nil) })
+	p.selectRow(c, i18n.T("关闭窗口时"), "", closeVal, closeOpts, func(v string) {
+		s.SetCloseWindow(model.CloseQuits)
+		if v == closeOpts[0] {
+			s.SetCloseWindow(model.CloseHides)
+		}
+		p.save(s, "", nil)
+	})
 }
 
 // captureSection is the switch that shows 抓包.

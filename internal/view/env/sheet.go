@@ -378,7 +378,7 @@ type AlertOptions struct {
 	// Danger marks what cannot be undone.
 	Danger bool
 	// Cancel is 取消 unless set. With OnCancel it is the other of two
-	// answers, and does not get the focus.
+	// answers, and OK gets the focus: Enter is the button that stands out.
 	Cancel   string
 	OnCancel func()
 }
@@ -389,7 +389,7 @@ type AlertOptions struct {
 const settleTime = 400 * time.Millisecond
 
 // Alert asks for a confirmation in the middle of the window while *open, with
-// the focus on 取消, and reports OK chosen. One that follows another at the same
+// the focus on 取消 (but see OnCancel), and reports OK chosen. One that follows another at the same
 // place needs a key of its own, else it takes over its focus. Pages ask through
 // Env.Confirm.
 func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
@@ -473,6 +473,9 @@ func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 					}
 				}),
 				yes: alertButton(c, Btn{Kind: kind, Label: o.OK}, func(el ui.Element) {
+					if o.OnCancel != nil {
+						el.AutoFocus()
+					}
 					if soon {
 						el.KeepFocus() // else Enter would be its answer after such a click
 					}

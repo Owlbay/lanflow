@@ -353,13 +353,15 @@ func uiHasNoChinese(t *testing.T, lang string) {
 	api.SetPendingRecovery(true)
 	s.recovery = true
 	c.frame("recovery dialog", tt)
-	click(t, tt, i18n.T("恢复为关闭"))
+	answer(t, tt, i18n.T("恢复为关闭"))
 	tt.Frame()
 
 	// Notices and system notifications.
 	system := spySystem(s.sys)
-	s.hiddenOnce, s.hiddenFlag = false, ""
-	s.HiddenToTray()
+	s.hiddenFlag = ""
+	s.Closing(func() {})
+	c.frame("closing the window", tt)
+	answer(t, tt, i18n.T("继续运行"))
 	down := app.NewNotice(app.EvConnDown, i18n.T("连接已中断"), i18n.T("内核意外退出，重新启动失败。"))
 	queueNotice(s, down)
 	s.sys.tell(down)

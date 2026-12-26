@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -383,34 +382,6 @@ func TestSplitError(t *testing.T) {
 	short, _ = splitError("短消息")
 	if short != "短消息" {
 		t.Fatalf("short split = %q", short)
-	}
-}
-
-// The tray notice shows once ever: a marker file remembers it across launches.
-func TestHiddenToTrayOnceEver(t *testing.T) {
-	_, s, _ := newTest(t)
-	dir := t.TempDir()
-	s.hiddenFlag = filepath.Join(dir, "tray-notice-shown")
-	s.HiddenToTray() // the system does not show it: another time
-	if _, err := os.Stat(s.hiddenFlag); err == nil {
-		t.Fatal("marked as shown, without the system")
-	}
-	system := spySystem(s.sys)
-	s.HiddenToTray()
-	s.HiddenToTray()
-	if n := len(system.told()); n != 1 {
-		t.Fatalf("shown %d times in one run", n)
-	}
-	if _, err := os.Stat(s.hiddenFlag); err != nil {
-		t.Fatalf("marker not written: %v", err)
-	}
-	// A new launch with the marker present says nothing.
-	_, s2, _ := newTest(t)
-	s2.hiddenFlag = s.hiddenFlag
-	system = spySystem(s2.sys)
-	s2.HiddenToTray()
-	if told := system.told(); len(told) != 0 {
-		t.Fatalf("shown again in a later run: %q", told)
 	}
 }
 

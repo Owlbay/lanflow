@@ -75,6 +75,22 @@ func (f *Fake) NotificationPermission() app.PermissionState {
 	return perm.NotNeeded
 }
 
+// SetAndroidChannels has the user turn kinds of notifications off in Android's
+// settings (tests and design views).
+func (f *Fake) SetAndroidChannels(off model.AndroidChannels) {
+	f.mu.Lock()
+	f.channels = off
+	f.mu.Unlock()
+	f.emit(app.TopicPerms)
+}
+
+// AndroidChannelsOff implements app.API.
+func (f *Fake) AndroidChannelsOff() model.AndroidChannels {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.channels
+}
+
 // RecheckPermissions implements app.API: nothing changes behind the fake.
 func (f *Fake) RecheckPermissions() {}
 

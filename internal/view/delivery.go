@@ -54,13 +54,16 @@ type delivery struct {
 	// allowed is whether the system lets Lanflow notify. Showing one without
 	// that would have the system ask the user.
 	allowed func() app.PermissionState
+	// wants is whether the user wants those of the category told by the system
+	// (常规 › 系统通知).
+	wants func(app.NoticeCategory) bool
 	// pending are the keys of what waits for the user in 消息, nil for none to
 	// follow (messagesChanged).
 	pending func() []string
 	// told is called as the system shows an agent's request, and untold for one
 	// that nobody shows: the window is not in front, and the system does not
-	// take it. That opens the window (specs/notifications §8), and never asks
-	// for the permission.
+	// take it or the user does not want it to. That opens the window
+	// (specs/notifications §8), and never asks for the permission.
 	told, untold func(ask string)
 
 	// Replaced in tests.
@@ -96,8 +99,13 @@ type shownNotice struct {
 }
 
 func newDelivery(allowed func() app.PermissionState) *delivery {
-	return &delivery{allowed: allowed, told: func(string) {}, untold: func(string) {}, now: time.Now, after: func(d time.Duration, fn func()) { time.AfterFunc(d, fn) },
+	return &delivery{allowed: allowed, wants: func(app.NoticeCategory) bool { return true }, told: func(string) {}, untold: func(string) {}, now: time.Now, after: func(d time.Duration, fn func()) { time.AfterFunc(d, fn) },
 		work: func(fn func()) { go fn() }, shown: map[string]shownNotice{}, gone: map[string]bool{}}
+}
+
+// notifySwitches are delivery.wants as the settings of api have it.
+func notifySwitches(api app.API) func(app.NoticeCategory) bool {
+	return func(c app.NoticeCategory) bool { return app.NotifyOn(api.Settings(), c) }
 }
 
 // pendingKeys are the keys of what waits for the user in 消息 of api.
@@ -292,14 +300,22 @@ func (d *delivery) decide() {
 	}
 	d.held = slices.DeleteFunc(d.held, late) // the window had it
 	st := d.allowed()
-	if !st.Given() {
-		d.held = slices.DeleteFunc(d.held, func(h heldNotice) bool {
-			if h.Event == app.EvAgentAsks && !had(h) {
-				d.jobs = append(d.jobs, func() { d.untold(h.Subject) })
-			}
-			return h.Event == app.EvAgentAsks
-		})
-	}
+	d.held = slices.DeleteFunc(d.held, func(h heldNotice) bool {
+		unwanted := !d.wants(h.Category)
+		if m, ok := d.shown[h.Key]; unwanted && ok && !m.Same(h.Notice) {
+			d.take(h.Key) // h came in its place
+		}
+		if h.Event != app.EvAgentAsks {
+			return unwanted
+		}
+		if st.Given() && !unwanted {
+			return false
+		}
+		if !had(h) {
+			d.jobs = append(d.jobs, func() { d.untold(h.Subject) })
+		}
+		return true
+	})
 	if st == perm.Unknown {
 		return // not found out yet (permissionChanged)
 	}
@@ -350,14 +366,13 @@ func (d *delivery) send(n app.Notice) {
 }
 
 // direct shows a notification that is no notice's, wherever the window is, in the
-// place of a notice's with its key, if any. It reports whether the system takes
-// them; false shows nothing.
-func (d *delivery) direct(note sysNote) (ok bool) {
+// place of a notice's with its key, if any: of what the user just did, which goes
+// by the switch 连接中断.
+func (d *delivery) direct(note sysNote) {
 	d.with(func() {
-		if d.show == nil || !d.allowed().Given() {
+		if d.show == nil || !d.allowed().Given() || !d.wants(app.CategoryConn) {
 			return
 		}
-		ok = true
 		if note.Key != "" { // withdrawing the notice must not take this one
 			delete(d.shown, note.Key)
 			d.gone[note.Key] = true
@@ -369,7 +384,6 @@ func (d *delivery) direct(note sysNote) (ok bool) {
 			}
 		})
 	})
-	return ok
 }
 
 // noticeSysNote is n as a notification of the system. Only what failed, needs

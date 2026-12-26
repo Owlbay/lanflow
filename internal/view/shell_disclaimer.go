@@ -69,6 +69,7 @@ func (s *Shell) disclaimerView(c *ui.Context) {
 		ui.Box(c).Absolute().Left(0).Top(0).Right(0).Height(disclaimerTop).DragWindow()
 	}
 	s.confirmDialog(c)
+	s.leaveDialog(c)
 	if more := g.text.Y < g.text.MaxY-1; more != g.more { // known once laid out
 		g.more = more
 		c.Invalidate()

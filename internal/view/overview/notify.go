@@ -30,7 +30,7 @@ func (p *Page) notifyCard(c *ui.Context, st model.Status) {
 	n := e.PermissionNote(env.PermissionUse{ID: perm.Notifications, Purpose: detail})
 	n.Button = i18n.T("开启|通知")
 	if !n.Waiting {
-		n.OnTap = func() { e.AskPermission(perm.Notifications) }
+		n.OnTap = func() { e.AskNotify(e.NotifyCategories()...) }
 	}
 	dismiss := func() {
 		env.Button(c.Key("dismiss"), env.Btn{Kind: env.Plain, Icon: "close", IconOnly: true, Label: i18n.T("不再显示"), OnClick: func() {

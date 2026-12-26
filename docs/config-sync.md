@@ -115,7 +115,7 @@ webdavPassword: enc:v1:Zt3m…
 ```
 
 - `format` 是文件格式版本。本版本写 1、读 ≤1；读到更高的版本整份拒绝，不会只读一半。
-- Lanflow 写出的文件是**规范形式**：同样的配置总得到同样的字节，所有键都写出（缺少的键在读取时取默认值，便于手写或 agent 只写一部分）。加载后会按规范形式重写，手写的注释不保留。
+- Lanflow 写出的文件是**规范形式**：同样的配置总得到同样的字节，所有键都写出（缺少的键在读取时取默认值，便于手写或 agent 只写一部分；例外是 `closeWindow`：有它就以它为准，没有时看 `closeToTray`，与之不矛盾就保留本机的选择）。加载后会按规范形式重写，手写的注释不保留。
 - 读取时：未知的键记录为警告并忽略（较新版本的设备可能写入本版本不认识的设置）；本机项的键直接忽略；类型错误、重复的键、无效 ID、订阅引用了不存在的覆写等都会拒绝，并给出行号与路径（如「第 12 行（settings.mixedPort）：应为整数」）。
 - JSON Schema 由 Go 结构生成，在 [`docs/schema/lanflow.schema.json`](schema/lanflow.schema.json)。`internal/syncfile` 的测试保证它与 `syncfile.Doc` 一致：改动 `model.Settings` 后运行
 

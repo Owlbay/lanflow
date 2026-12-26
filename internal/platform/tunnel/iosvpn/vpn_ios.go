@@ -95,6 +95,17 @@ func (v *VPN) wire() {
 	})
 }
 
+// SetEndNotices has the extension notify the user of how the VPN ends, or not,
+// at once: one that is up reads it only as it ends.
+func (v *VPN) SetEndNotices(on bool) {
+	if endNoticesOff.Swap(!on) == !on {
+		return // handed over with the config, and as the app is suspended
+	}
+	if p, err := v.Paths(); err == nil {
+		_ = handNotices(p)
+	}
+}
+
 type statusEvent struct {
 	Status string `json:"status"`
 	Error  string `json:"error"`

@@ -330,6 +330,7 @@ type state struct {
 	youGen           int                          // bumps to stop an older fetchYou loop
 	hintDone         bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
 	hintSaving       bool                         // hintFile write in flight
+	androidChannels  model.AndroidChannels        // notifications turned off in Android's settings (notifyset.go)
 	androidBattery   model.AndroidBatteryStatus   // Android battery optimization and WakeLock state (android.go)
 	appIcons         map[string][]byte            // cached Android app PNG icons (android.go)
 }
@@ -685,7 +686,9 @@ func (s *Service) run() {
 	}
 	s.goBackground(s.geoAutoUpdateLoop)
 	s.goBackground(func() { s.stats.loop(s.rootCtx) })
+	s.tellVPNNotices()
 	if s.d.android != nil {
+		s.goBackground(s.lookAtChannels)
 		s.goBackground(s.refreshAndroidBattery)
 		s.goBackground(s.watchAndroidCommands)
 		s.pushAndroidExternalState()

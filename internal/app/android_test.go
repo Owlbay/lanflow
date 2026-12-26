@@ -34,6 +34,13 @@ type fakeAndroidHost struct {
 	battery     model.AndroidBatteryStatus
 	reqBatteryN int
 	onRequest   func(*fakeAndroidHost)
+	channels    model.AndroidChannels
+}
+
+func (f *fakeAndroidHost) ChannelsOff(context.Context) (model.AndroidChannels, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.channels, nil
 }
 
 func (f *fakeAndroidHost) SetAppProxy(opt tunnel.AppProxyOption) {

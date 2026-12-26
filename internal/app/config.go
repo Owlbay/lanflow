@@ -69,16 +69,19 @@ type settingsWarning struct{ err error }
 func (w *settingsWarning) Error() string { return w.err.Error() }
 func (w *settingsWarning) Unwrap() error { return w.err }
 
-// saveLoadedSettings is SaveSettings for settings that were not made on
-// this machine. The machine-local items (syncfile.Excluded) are those stored
-// when in replaces them, whatever in says: the user may have changed one
-// since the caller read the settings. in is saved as it is, not a copy:
-// applyPlanSettings foresees from the same value whether the core reloads.
-func (s *Service) saveLoadedSettings(in model.Settings) error {
-	return s.saveLoadedSettingsFor(in, false)
+// saveLoadedSettings is SaveSettings for the settings of a file (FileSettings).
+func (s *Service) saveLoadedSettings(file model.Settings) error {
+	return s.saveSettingsFor(func(cur model.Settings) model.Settings {
+		return FileSettings(file, cur)
+	}, true, false)
 }
 
-// saveLoadedSettingsFor is saveLoadedSettings; itself is that nobody asked for
+// saveLoadedSettingsFor is SaveSettings for settings that were not made on
+// this machine, worked out already (planDoc) or to be put back. The
+// machine-local items (syncfile.Excluded) are those stored when in replaces
+// them, whatever in says: the user may have changed one since the caller read
+// the settings. in is saved as it is, not a copy: applyPlanSettings foresees
+// from the same value whether the core reloads. itself is that nobody asked for
 // it now (prepared.itself).
 func (s *Service) saveLoadedSettingsFor(in model.Settings, itself bool) error {
 	return s.saveSettingsFor(func(cur model.Settings) model.Settings {
@@ -118,6 +121,7 @@ func (s *Service) saveSettingsFor(edit func(cur model.Settings) model.Settings, 
 		s.followCoreSettings(old)
 		s.followLists(old.Probe)
 		s.followHistory()
+		s.tellVPNNotices()
 	}()
 
 	in := normalizeSettings(edit(copySettings(old)))

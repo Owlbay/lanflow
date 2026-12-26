@@ -80,8 +80,9 @@ func httpURL(v string) bool {
 // proxy, shortcuts, folder or self-update; the language, 抓包 and the data.
 func (p *Page) phoneGeneral(c *ui.Context, s model.Settings) {
 	p.e.Kit.Section(c, "", "", func() { p.languageRows(c, s) })
+	p.notifySection(c, s)
 	if env.Material() {
-		p.phoneAndroidNotifyBattery(c, s)
+		p.phoneAndroidBattery(c, s)
 	} else {
 		p.captureSection(c, s)
 	}

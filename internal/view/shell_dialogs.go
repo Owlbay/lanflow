@@ -4,6 +4,7 @@
 package view
 
 import (
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -26,7 +27,12 @@ type confirmReq struct {
 	// once: a question that is one and the same however often it is asked
 	// (退出); "" = every request is its own, even with the same words.
 	once string
+	// first: it goes before those that wait, and the one that shows.
+	first bool
 }
+
+// onceQuit is confirmReq.once of AskQuit.
+const onceQuit = "quit"
 
 // detailReq is the full text behind an error toast's 「查看详情」.
 type detailReq struct {
@@ -56,50 +62,81 @@ func (s *Shell) askDiscard(title, body string, onDiscard func()) {
 
 func (s *Shell) askReq(req *confirmReq) {
 	s.mu.Lock()
-	dup := false
-	for _, q := range s.asked {
-		dup = dup || q.same(req)
-	}
-	if !dup {
-		s.asked = append(s.asked, req)
-	}
+	s.askLocked(req)
 	s.mu.Unlock()
 	s.Redraw()
+}
+
+// askLocked queues req; s.mu is held.
+func (s *Shell) askLocked(req *confirmReq) {
+	for _, q := range s.asked {
+		if q.same(req) {
+			q.first = q.first || req.first
+			return
+		}
+	}
+	s.asked = append(s.asked, req)
 }
 
 func (r *confirmReq) same(o *confirmReq) bool { return r.once != "" && r.once == o.once }
 
 // takeAsked moves what ask queued to the confirmations the UI thread
-// shows, dropping a question that already waits there.
-func (s *Shell) takeAsked() {
+// shows, dropping a question that already waits there. closing is that the
+// window is being closed (Closing), which the user may be asked about.
+func (s *Shell) takeAsked() (closing bool) {
 	s.mu.Lock()
 	asked := s.asked
+	closing = s.closeAsk != nil || s.closeThen != nil
 	s.asked = nil
 	s.mu.Unlock()
-next:
 	for _, req := range asked {
-		for _, q := range s.confirms {
-			if q.same(req) {
-				continue next
-			}
+		i := slices.IndexFunc(s.confirms, req.same)
+		switch {
+		case i < 0 && !req.first:
+			s.confirms = append(s.confirms, req)
+		case i < 0:
+			s.confirms = slices.Insert(s.confirms, 0, req)
+		case i > 0 && req.first:
+			q := s.confirms[i]
+			s.confirms = slices.Insert(slices.Delete(s.confirms, i, i+1), 0, q)
 		}
-		s.confirms = append(s.confirms, req)
+	}
+	if closing { // rather than quit: AskQuit has it be neither
+		s.confirms = slices.DeleteFunc(s.confirms, func(q *confirmReq) bool { return q.once == onceQuit })
+	}
+	return closing
+}
+
+// confirmDialog draws the oldest confirmation waiting, but for the one before
+// quitting (leaveDialog, which is built after it).
+func (s *Shell) confirmDialog(c *ui.Context) {
+	if closing := s.takeAsked(); closing || len(s.confirms) > 0 {
+		// The focus goes back to what had it as an overlay came. One question may
+		// follow another, whose buttons are gone by then: this one stays for all.
+		ui.Overlay(c, func() { ui.Box(c.Key("asked")).Absolute().IgnoreInput(true).AccessHidden(true) })
+	}
+	if len(s.confirms) > 0 && s.confirms[0].once != onceQuit {
+		s.confirmFirst(c)
 	}
 }
 
-// confirmDialog draws the oldest confirmation waiting.
-func (s *Shell) confirmDialog(c *ui.Context) {
-	s.takeAsked()
-	if len(s.confirms) == 0 {
+// leaveDialog draws what is asked as the user closes the window, or quits. Build
+// it after the other dialogs, but for consentDialog: whatever is open, or comes
+// up meanwhile, the user has just said to leave, and sees what that needs.
+func (s *Shell) leaveDialog(c *ui.Context) {
+	if s.closeDialog(c) {
 		return
 	}
+	if len(s.confirms) > 0 && s.confirms[0].once == onceQuit {
+		s.confirmFirst(c)
+	}
+}
+
+func (s *Shell) confirmFirst(c *ui.Context) {
 	cf := s.confirms[0]
 	if s.confirm != cf {
 		s.confirm, s.confirmOpen = cf, true // the next of the queue comes up
 	}
-	// The focus goes back to what had it as an overlay came. One question may
-	// follow another, whose buttons are gone by then: this one stays for all.
-	ui.Overlay(c, func() { ui.Box(c.Key("asked")).Absolute().IgnoreInput(true).AccessHidden(true) })
 	// A dangerous action is red, and Enter is 取消 (docs/design.md §6.4).
 	// A key of its own has each start anew, with the focus on 取消.
 	o := env.AlertOptions{Title: cf.title, Name: cf.name, Body: cf.body, OK: cf.ok, Danger: cf.danger}
@@ -122,15 +159,22 @@ func (s *Shell) confirmDialog(c *ui.Context) {
 
 // AskQuit shows the quit confirmation; quit runs on the UI thread if the
 // user agrees, once the deletions waiting are done, undoWait at most: the
-// service that carries them out may go before the window.
+// service that carries them out may go before the window. It takes the place of
+// the question about closing the window, and what was to follow an answer to it.
 func (s *Shell) AskQuit(quit func()) {
-	s.askReq(&confirmReq{title: i18n.T("退出后将关闭系统代理"), body: i18n.T("内核也会停止。"), ok: i18n.T("退出"), once: "quit", onOK: func() {
+	req := &confirmReq{title: i18n.T("退出后将关闭系统代理"), body: i18n.T("内核也会停止。"), ok: i18n.T("退出"), once: onceQuit, onOK: func() {
 		s.env.FlushUndo()
 		s.goDo(func() {
 			s.env.WaitUndo(undoWait)
 			s.runThen(nil, func(error) { quit() })
 		})
-	}})
+	}}
+	s.mu.Lock()
+	req.first = s.closeAsk != nil || s.closeThen != nil || s.closeQuits
+	s.closeAsk, s.closeThen, s.closeQuits = nil, nil, false
+	s.askLocked(req)
+	s.mu.Unlock()
+	s.Redraw()
 }
 
 // errorToast shows an error toast with a short first line and 「查看详情」

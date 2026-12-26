@@ -1061,6 +1061,11 @@ func (cl *Client) NotificationPermission() (res0 app.PermissionState) {
 	return
 }
 
+func (cl *Client) AndroidChannelsOff() (res0 model.AndroidChannels) {
+	_ = cl.call("AndroidChannelsOff", nil, &res0)
+	return
+}
+
 func (cl *Client) RecheckPermissions() {
 	_ = cl.call("RecheckPermissions", nil)
 }

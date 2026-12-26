@@ -59,6 +59,9 @@ func phoneDeps(d deps, t tunnel.Tunnel) deps {
 	if e, ok := t.(tunnel.LastEnd); ok {
 		d.vpnEnd = e.LastEnd
 	}
+	if n, ok := t.(tunnel.EndNotices); ok {
+		d.vpnNotices = n.SetEndNotices
+	}
 	return d
 }
 

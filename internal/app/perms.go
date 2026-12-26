@@ -618,6 +618,7 @@ func (s *Service) recheckPermissions() {
 		}
 	}
 	s.recheckSkipped()
+	s.lookAtChannels()
 	s.capRecheckTrust() // which the user may give and take in the system
 	s.goBackground(func() {
 		s.recheckRetired() // it may have to wait

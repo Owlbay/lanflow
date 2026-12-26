@@ -32,7 +32,7 @@ func TestFlash(t *testing.T) {
 	var texts []string
 	var ends []func()
 	tr := &tray{h: &flashHost{testTrayHost: testTrayHost{api}, onMac: true}, setText: func(s string) { texts = append(texts, s) },
-		say:   func(sysNote) bool { t.Error("told by the system"); return true },
+		say:   func(sysNote) { t.Error("told by the system") },
 		later: func(d time.Duration, fn func()) { ends = append(ends, fn); check2s(t, d) }}
 	want := func(when string, w ...string) {
 		t.Helper()
@@ -78,7 +78,7 @@ func check2s(t *testing.T, d time.Duration) {
 func TestFlashElsewhere(t *testing.T) {
 	var said []sysNote
 	tr := &tray{h: &flashHost{testTrayHost: testTrayHost{fake.NewInstant()}}, setText: func(string) { t.Error("beside the icon") },
-		say: func(n sysNote) bool { said = append(said, n); return true }}
+		say: func(n sysNote) { said = append(said, n) }}
 	tr.Flash("已开启系统代理")
 	tr.Flash("已关闭系统代理")
 	if len(said) != 2 || said[0].Key == "" || said[0].Key != said[1].Key || !said[0].Silent || said[1].Title != "已关闭系统代理" {

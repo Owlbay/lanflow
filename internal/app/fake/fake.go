@@ -91,6 +91,7 @@ type Fake struct {
 	syncTest           *SyncTest             // configuration sync answers (configsync.go)
 	dataTest           *DataBundleTest       // data bundle answers (databundle.go)
 	battery            model.AndroidBatteryStatus
+	channels           model.AndroidChannels
 
 	startCancel         chan struct{} // closed by CancelStart; nil without a start since
 	testCancel          chan struct{} // closed by CancelDelayTests; nil without a delay test

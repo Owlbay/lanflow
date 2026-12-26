@@ -14,7 +14,7 @@ import (
 // patchLocked. A setting added to model.Settings fails the test until it
 // is put in one of the three.
 var plainSettings = strings.Fields(`
-	OpenAtLogin SilentStart CloseToTray Appearance Language Bypass
+	OpenAtLogin SilentStart CloseWindow CloseToTray Appearance Language Bypass
 	ATrustCompat ATrust.Always ATrust.CorpDomains ATrust.DirectDomains ATrust.CorpDNS ATrust.ExcludeCIDRs ATrust.DirectCIDRs
 	TailscaleCompat Tailscale.Domains Tailscale.Routes Tailscale.DNS
 	ProbeExits Mode HideTraySpeed TraySpeed TrayGraph TrayNode TrayMode GlobalShortcut DisableUpdateCheck

@@ -9,6 +9,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
@@ -19,6 +20,19 @@ import (
 // offerNotifications has 概览 offer the notifications of the system.
 func offerNotifications(_ *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
 	api.SetPermission(perm.Notifications, perm.NotAsked, false)
+	tt.Frame()
+}
+
+// refuseNotifications has the user say no to the system.
+func refuseNotifications(_ *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	api.SetPermission(perm.Notifications, perm.Blocked, false)
+	tt.Frame()
+}
+
+// closeChannels has two kinds of notifications turned off in Android's settings.
+func closeChannels(_ *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+	api.SetPermission(perm.Notifications, perm.Allowed, false)
+	api.SetAndroidChannels(model.AndroidChannels{SubsOff: true, StatusOff: true})
 	tt.Frame()
 }
 
@@ -91,7 +105,20 @@ func TestNotifyOffer(t *testing.T) {
 				t.Fatalf("asked for %q before a click", got)
 			}
 
+			// Off before, by a click on one switch of 常规 at a time without the
+			// permission: this turns on all there are here.
+			was := f.Settings()
+			set := was
+			set.Notify = model.NotifySettings{ConnOff: true, SubsOff: true, AgentOff: true}
+			if err := f.UpdateSettings(was, set); err != nil {
+				t.Fatal(err)
+			}
 			click(t, w.tt, form.button)
+			for _, c := range w.s.env.NotifyCategories() {
+				if !app.NotifyOn(f.Settings(), c) {
+					t.Errorf("%s is off", c)
+				}
+			}
 			if got := w.asked(); !slices.Equal(got, []string{"request notifications"}) {
 				t.Fatalf("the button asked for %q", got)
 			}
@@ -191,6 +218,27 @@ type unsaved struct{ *connPerms }
 
 func (unsaved) UpdateUIState(func(*model.UIState)) error { return errors.New("disk full") }
 func (unsaved) SaveUIState(model.UIState) error          { return errors.New("disk full") }
+
+// TestNotifyOfferIsEverySwitch: its button is a click on each switch of 常规,
+// which 重试 there is about once the system says no.
+func TestNotifyOfferIsEverySwitch(t *testing.T) {
+	f := fake.NewInstant()
+	f.SetPermission(perm.Notifications, perm.NotAsked, false)
+	w := &connWindow{connPerms: &connPerms{Perms: envtest.PermsOver(f), core: model.CoreRunning}}
+	w.Answer = func(id app.Permission, _ app.PermissionOp) error {
+		f.SetPermission(id, perm.Denied, false)
+		return &app.AuthError{Permission: id, State: perm.Denied}
+	}
+	w.s = New(w.connPerms, Options{Mac: true, Sync: true})
+	t.Cleanup(w.s.Close)
+	w.tt = newSketchTester(t, w.s.View, DefaultWidth, DefaultHeight)
+	w.settle()
+	click(t, w.tt, "开启")
+	w.settle()
+	if got, want := w.s.env.NotifyAsked(), w.s.env.NotifyCategories(); !slices.Equal(got, want) {
+		t.Errorf("asked about %q, want %q", got, want)
+	}
+}
 
 // TestNotifyOfferClosedUnsaved: the line goes with the click, whatever becomes
 // of saving that.

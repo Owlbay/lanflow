@@ -7,7 +7,6 @@ package view
 import (
 	"errors"
 	"log"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -177,9 +176,15 @@ type Shell struct {
 	pal         palette        // the global search, ⌘K (palette.go)
 	gate        consentGate    // the disclaimer of the first run (shell_disclaimer.go)
 	gated       atomic.Bool    // it is in the way of what the window has to tell (inFront)
-	hiddenOnce  bool
-	hiddenFlag  string // file that records the tray notice was shown (ConfigDir); "" = memory only
-	updateStamp string // file that records the last launch-time update check; "" = check every launch
+	hiddenFlag  string         // file of earlier versions: the user was told that the app runs on (ConfigDir); "" = none
+	updateStamp string         // file that records the last launch-time update check; "" = check every launch
+
+	// Closing the window (shell_close.go); mu.
+	closeAsk     *closeReq // the question what that does, while it is up
+	closeStoring string    // the answer to it, while that is being stored,
+	closeThen    func()    // and what closes the window after; nil: the user quits instead
+	closeAnswer  string    // that answer, for the next Closing
+	closeQuits   bool      // the window was closed last to quit, so AskQuit is about that
 
 	keys           *keys           // global shortcuts registered by this process (keys.go)
 	restartService func(old bool)  // SetRestartService
@@ -260,7 +265,7 @@ type Shell struct {
 func New(api app.API, opts Options) *Shell {
 	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}, sys: newDelivery(api.NotificationPermission)}
 	s.later = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
-	s.sys.pending = pendingKeys(api)
+	s.sys.wants, s.sys.pending = notifySwitches(api), pendingKeys(api)
 	s.unseen.Store(opts.Headless)
 	if opts.Remote {
 		s.agents.host, _ = api.(askHost)
@@ -1006,34 +1011,6 @@ func (s *Shell) NeedsQuitConfirm() bool {
 	return s.api.Status().SystemProxy
 }
 
-// HiddenToTray tells the user once ever that the app keeps running in the
-// tray (docs/design.md §9 「首次隐藏时显示一次说明」). A marker file in the
-// data directory remembers it across launches, once it could be told.
-func (s *Shell) HiddenToTray() {
-	if s.hiddenOnce {
-		return
-	}
-	if s.hiddenFlag != "" {
-		if _, err := os.Stat(s.hiddenFlag); err == nil {
-			s.hiddenOnce = true
-			return // shown in an earlier run
-		}
-	}
-	where := i18n.T("通知区域")
-	if s.opts.Mac {
-		where = i18n.T("菜单栏")
-	}
-	if !s.sys.direct(sysNote{Title: i18n.Tf("Lanflow 仍在%s运行", where), Body: i18n.T("点击图标可打开窗口或退出"), Silent: true}) {
-		return // the user does not let the system tell it
-	}
-	s.hiddenOnce = true
-	if s.hiddenFlag != "" {
-		if err := os.WriteFile(s.hiddenFlag, []byte("1\n"), 0o600); err != nil {
-			log.Printf("lanflow: tray notice marker: %v", err)
-		}
-	}
-}
-
 // takeNotices takes the notices of the service, for the window and for the
 // system, in their order however many call it at once: a withdrawal has to
 // come after what it withdraws.
@@ -1220,6 +1197,7 @@ func (s *Shell) View(c *ui.Context) {
 	}
 	s.dialogs(c, st)
 	s.paletteDialog(c)
+	s.leaveDialog(c)
 	s.consentDialog(c)
 	s.toastView(c)
 }

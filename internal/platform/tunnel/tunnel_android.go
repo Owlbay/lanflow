@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -660,6 +661,22 @@ func (t *androidTunnel) BatteryStatus(ctx context.Context) (model.AndroidBattery
 		PowerSaveMode:         info.PowerSaveMode,
 		WakeLockActive:        info.WakeLockActive,
 	}, nil
+}
+
+var notifications = sync.OnceValues(android.NewNotifications)
+
+// ChannelsOff implements AndroidHost.
+func (t *androidTunnel) ChannelsOff(ctx context.Context) (off model.AndroidChannels, err error) {
+	n, err := notifications()
+	if err != nil {
+		return off, err
+	}
+	ids, err := n.Blocked(ctx)
+	return model.AndroidChannels{
+		ConnOff:   slices.Contains(ids, android.ChannelConn),
+		SubsOff:   slices.Contains(ids, android.ChannelSubs),
+		StatusOff: slices.Contains(ids, android.ChannelStatus),
+	}, err
 }
 
 // RequestIgnoreBatteryOptimizations asks Android to exempt Lanflow from battery optimization.

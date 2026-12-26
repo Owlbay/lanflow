@@ -123,6 +123,34 @@ func TestNoticesFollowLanguage(t *testing.T) {
 	}
 }
 
+// The user wants none of them: the extension has nothing to say for any end, and
+// again what there was once they do.
+func TestNoticesOff(t *testing.T) {
+	t.Cleanup(func() { endNoticesOff.Store(false) })
+	p := PathsIn(t.TempDir())
+	hand := func(off bool) (says map[string]endNotice) {
+		t.Helper()
+		endNoticesOff.Store(off)
+		if err := handNotices(p); err != nil {
+			t.Fatal(err)
+		}
+		data, _ := os.ReadFile(p.Notices)
+		if err := json.Unmarshal(data, &says); err != nil || says == nil {
+			t.Fatalf("%s: %v", data, err)
+		}
+		return says
+	}
+	if n := len(hand(false)); n == 0 {
+		t.Fatal("nothing to say")
+	}
+	if says := hand(true); len(says) != 0 {
+		t.Errorf("says %v", says)
+	}
+	if says := hand(false); len(says) != len(endNotices()) {
+		t.Errorf("says %v once on again", says)
+	}
+}
+
 func TestLastEnd(t *testing.T) {
 	boot := time.Now().Add(-time.Hour)
 	log := func() string { return "log" }
@@ -225,6 +253,15 @@ func TestExtensionEnds(t *testing.T) {
 	group := t.TempDir()
 	p := PathsIn(group)
 	// Without the app's texts there is nothing to say, but the app hears of it.
+	want(t, run(t, group, "begin", "up", "end:11"), "begin ; up ; nothing")
+	checkExit(t, lastEnd(p, time.Time{}, log), core.ErrVPNTaken, false)
+	// Nor when the user wants none of them.
+	endNoticesOff.Store(true)
+	err := handNotices(p)
+	endNoticesOff.Store(false)
+	if err != nil {
+		t.Fatal(err)
+	}
 	want(t, run(t, group, "begin", "up", "end:11"), "begin ; up ; nothing")
 	checkExit(t, lastEnd(p, time.Time{}, log), core.ErrVPNTaken, false)
 	want(t, run(t, group, "begin", "up"), "begin ; up")

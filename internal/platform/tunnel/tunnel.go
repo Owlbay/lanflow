@@ -74,6 +74,13 @@ type LastEnd interface {
 	LastEnd() error
 }
 
+// EndNotices is implemented by a tunnel whose VPN notifies the user itself of
+// how it ends, the app being suspended by then.
+type EndNotices interface {
+	// SetEndNotices says whether it is to, from now on.
+	SetEndNotices(on bool)
+}
+
 // VPNState is whether the system lets Lanflow start its VPN.
 type VPNState uint8
 
@@ -142,6 +149,9 @@ type AndroidHost interface {
 	AppIcon(ctx context.Context, pkg string) ([]byte, error)
 	BatteryStatus(ctx context.Context) (model.AndroidBatteryStatus, error)
 	RequestIgnoreBatteryOptimizations(ctx context.Context) error
+	// ChannelsOff is which kinds of notifications the user has turned off in
+	// the system settings.
+	ChannelsOff(ctx context.Context) (model.AndroidChannels, error)
 	Commands(ctx context.Context) iter.Seq2[string, error]
 	UpdateExternalState(st ExternalState)
 }

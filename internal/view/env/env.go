@@ -278,6 +278,8 @@ type Env struct {
 	looks       lookStore   // lookstore.go
 	shared      shared      // tempfile.go
 	permissions permissions // permission.go
+	notifyAsked *notifyAsk  // notify_switches.go; nil for none
+	notifyOver  bool        // nobody is asked about them any more
 	// fronts counts CameToFront (Fronts).
 	fronts atomic.Uint32
 }

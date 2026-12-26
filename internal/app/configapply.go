@@ -111,7 +111,7 @@ type applyPlan struct {
 func (s *Service) planDoc(doc syncfile.Doc) (*applyPlan, error) {
 	cur := s.snapshotLocal()
 	p := &applyPlan{cur: cur}
-	next := localState{set: normalizeSettings(syncfile.KeepLocal(doc.Settings, cur.set))}
+	next := localState{set: FileSettings(doc.Settings, cur.set)}
 
 	// ---- subscriptions ----
 	byID := map[string]model.Subscription{}

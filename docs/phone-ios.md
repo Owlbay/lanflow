@@ -42,7 +42,7 @@ Lanflow.app                       主 App（MyGo 构建）：界面 + 服务层
 
 App 挂起后收不到断开事件，所以由扩展提示。各停止原因怎么处理只在 `iosvpn/ending.go` 的 `stopReasons` 一张表里：
 
-1. 主 App 在启动 VPN、热重载和进入后台时写 `vpn-notices.json`（当前语言）。
+1. 主 App 在启动 VPN、热重载和进入后台时写 `vpn-notices.json`（当前语言）。设置里关掉「连接中断」时立刻写成空表，扩展就什么都不发。
 2. 扩展连上后写 `vpn-end.json`；`stopTunnel` 时先补上原因，再查 `vpn-notices.json`。有话要说、App 不在前台、已有通知授权，三样都满足才发本地通知，发成后记 `told`。它从不申请授权。
 3. 主 App 收到断开事件，或打开、回到前台时发现 VPN 是断的（`tunnel.LastEnd`），读 `vpn-end.json` 决定应用内怎么说；`told` 的不再发系统通知；但已经试过自动重连而没有成功的，仍由主 App 发一次，同一个键会替换扩展那条。没有写原因的，是扩展被结束了：VPN 是这次打开的 App 启动或接管的，按意外停止处理，否则只补一条记录。
 4. VPN 重新连上后，扩展撤掉自己发过的那条通知。启动失败时留着，并在 `vpn-end.json` 里记 `left`，下一次连上时再撤。

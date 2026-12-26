@@ -13,12 +13,16 @@ func init() {
 			"测速中": "Testing latency",
 
 			// internal/view/shell.go
-			"Lanflow 仍在%s运行": "Lanflow keeps running in %s",
-			"点击图标可打开窗口或退出":   "Click the icon to open the window or quit.",
-			"全局快捷键保持关闭。":     "The global shortcut stays off.",
-			"仍使用原来的快捷键 %s。":  "The previous shortcut %s stays in use.",
+			"全局快捷键保持关闭。":    "The global shortcut stays off.",
+			"仍使用原来的快捷键 %s。": "The previous shortcut %s stays in use.",
 			"无法注册快捷键 %s：可能已被其他应用占用。%s可以换一个组合键再试。": "Could not register the shortcut %s: another app may hold it. %s Try another combination.",
 			"标题栏": "Title bar",
+
+			// internal/view/shell_close.go
+			"继续运行":                   "Keep Running",
+			"关闭窗口后继续运行？":             "Keep running after the window closes?",
+			"Lanflow 会留在菜单栏，代理不中断。":  "Lanflow stays in the menu bar and the proxy keeps working.",
+			"Lanflow 会留在通知区域，代理不中断。": "Lanflow stays in the notification area and the proxy keeps working.",
 
 			// internal/view/shell_dialogs.go
 			"退出后将关闭系统代理": "Quitting turns off the system proxy",

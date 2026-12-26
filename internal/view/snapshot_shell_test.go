@@ -19,6 +19,15 @@ var shellSnapshots = []snapshot{
 	{name: "disclaimer", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		s.gate.due = true
 	}},
+	{name: "dialog-close-window", page: env.Overview, desktop: true, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.hiddenFlag = ""
+		s.Closing(func() {})
+	}},
+	{name: "dialog-close-over-feedback", page: env.Overview, desktop: true, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		s.OpenFeedback(i18n.T("内核意外退出，重新启动失败。"))
+		s.hiddenFlag = ""
+		s.Closing(func() {})
+	}},
 	{name: "dialog-quit", page: env.Overview, desktop: true, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		s.AskQuit(func() {})
 	}},
@@ -107,7 +116,6 @@ var shellSnapshots = []snapshot{
 		click(t, tt, i18n.T("查看详情"))
 	}},
 	{name: "toast-core-crash", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
-		s.hiddenOnce, s.hiddenFlag = false, ""
 		queueNotice(s, app.NewNotice(app.EvConnDown, i18n.T("连接已中断"), i18n.T("内核意外退出，重新启动失败。")))
 		settleToast(tt)
 	}},
