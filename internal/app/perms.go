@@ -636,24 +636,12 @@ func (s *Service) RequestPermissions(ids []Permission) error {
 }
 
 // RequestPermissionsFrom is RequestPermissions for the window that is there
-// until window ends. The keychain is as good as given when the user allowed the
-// local key and refused another entry: what was clicked for mostly needs that
-// alone, and else is refused as it is done again.
+// until window ends.
 func (s *Service) RequestPermissionsFrom(window context.Context, ids []Permission) error {
 	src := byWindow(window)
 	for _, id := range ids {
-		had := s.localVault() != nil
 		if err := s.Authorize(src, id, Work{}); err != nil {
-			if id != perm.Keychain || had || !heldBack(err) {
-				return err
-			}
-			_, f := s.look(id)
-			if ferr := s.waitFollow(nil, f); ferr != nil {
-				return ferr
-			}
-			if s.localVault() == nil {
-				return err
-			}
+			return err
 		}
 		if id == perm.Keychain {
 			if err := s.sealAgain(); err != nil {

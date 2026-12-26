@@ -52,7 +52,8 @@ func TestSyncOffInEnglish(t *testing.T) {
 }
 
 // TestSecretStoreWording: Windows keeps secrets in the credential manager,
-// which the feedback token's and the auth key's notes name.
+// which the feedback token's and the auth key's notes name. A Mac has only a
+// key in the keychain, which they do not claim to be in.
 func TestSecretStoreWording(t *testing.T) {
 	for _, mac := range []bool{true, false} {
 		e, _ := testEnv(fake.NewInstant())
@@ -64,7 +65,7 @@ func TestSecretStoreWording(t *testing.T) {
 			p.feedbackConfigDialog(c, c.Theme(), s, e.API.FeedbackInfo())
 			p.tailscaleBuiltinDialog(c, s, e.API.Status())
 		}, 1180, 780)
-		want, not := "保存在系统钥匙串中", "保存在系统凭据管理器中"
+		want, not := "保存在本机的安全存储中", "保存在系统凭据管理器中"
 		if !mac {
 			want, not = not, want
 		}

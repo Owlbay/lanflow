@@ -579,11 +579,8 @@ func (p *Page) updated(c *ui.Context, s model.Subscription, when string) {
 
 // needsURLTip says why the link has to be entered again.
 func (p *Page) needsURLTip() string {
-	switch {
-	case p.e.Mobile:
+	if !p.e.Windows {
 		return i18n.T("这个订阅来自配置同步，本机的安全存储里没有它的链接。请在「编辑」中重新输入订阅链接。")
-	case p.e.Mac:
-		return i18n.T("这个订阅来自配置同步，本机钥匙串里没有它的链接。请在「编辑」中重新输入订阅链接。")
 	}
 	return i18n.T("这个订阅来自配置同步，本机凭据管理器里没有它的链接。请在「编辑」中重新输入订阅链接。")
 }

@@ -117,6 +117,15 @@ func (p *Page) refillDialog(c *ui.Context) {
 			}
 		})
 		group(i18n.T("节点密码"), u.Nodes, func(id string) { p.e.Navigate(env.Proxies, env.EditNodeArg(id)) })
+		passwords := make([]model.UnreadableItem, len(u.Passwords))
+		for i, id := range u.Passwords {
+			passwords[i].ID = id
+			passwords[i].Name, _ = env.LostPassword(id)
+		}
+		group(i18n.T("其他密码"), passwords, func(id string) {
+			_, at := env.LostPassword(id)
+			p.e.Navigate(env.Settings, at)
+		})
 		group(i18n.T("聚合订阅：删除后重新创建"), u.Aggregates, func(string) { p.e.Navigate(env.Aggregate, "") })
 	}, nil)
 }

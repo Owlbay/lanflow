@@ -60,7 +60,6 @@ func init() {
 			"手动节点「%s」（文件中只有钥匙串引用，本机钥匙串里没有它的凭据）": "manual node \"%s\" (the file has only a keychain reference, and this machine's keychain does not have its credentials)",
 
 			// internal/app/configsecrets.go, internal/view/subs/page.go
-			"这个订阅来自配置同步，本机钥匙串里没有它的链接。请在「编辑」中重新输入订阅链接。":   "This subscription came through configuration sync, and this machine's keychain does not have its link. Enter the subscription link again in Edit.",
 			"这个订阅来自配置同步，本机凭据管理器里没有它的链接。请在「编辑」中重新输入订阅链接。": "This subscription came through configuration sync, and this machine's Credential Manager does not have its link. Enter the subscription link again in Edit.",
 			"需要重新输入链接": "Link needed",
 
@@ -115,7 +114,6 @@ func init() {
 			"配置同步":         "Configuration Sync",
 			"iCloud 云盘":    "iCloud Drive",
 			"自定义文件夹…":      "Custom folder…",
-			"订阅链接留在钥匙串中":   "Subscription links stay in the keychain",
 			"订阅链接留在凭据管理器中": "Subscription links stay in Credential Manager",
 			"没有找到 iCloud 云盘；可以选择 OneDrive、坚果云等同步盘里的文件夹": "No iCloud Drive found; you can choose a folder of OneDrive, Nutstore or another sync drive",
 			"同步位置":              "Sync location",
@@ -136,13 +134,10 @@ func init() {
 			"副本中的配置校验通过后会加载到本机并成为 lanflow.yaml；当前文件会移到数据目录的 sync-backups 文件夹。": "Once validated, the copy's configuration is loaded on this machine and becomes lanflow.yaml; the current file moves to the sync-backups folder of the data directory.",
 			"使用副本":    "Use copy",
 			"已改用冲突副本": "Switched to the conflict copy",
-			"%d 个订阅的链接不在本机钥匙串中（%s），请在「订阅」页编辑并重新输入链接。":   "The links of %d subscription(s) are not in this machine's keychain (%s); edit them on the Subscriptions page and enter the links again.",
 			"%d 个订阅的链接不在本机凭据管理器中（%s），请在「订阅」页编辑并重新输入链接。": "The links of %d subscription(s) are not in this machine's Credential Manager (%s); edit them on the Subscriptions page and enter the links again.",
 			"前往订阅": "Go to Subscriptions",
-			"%d 个手动节点的凭据不在本机钥匙串中（%s），请在「代理」页编辑并重新填写凭据。":   "The credentials of %d manual node(s) are not in this machine's keychain (%s); edit them on the Proxies page and enter the credentials again.",
 			"%d 个手动节点的凭据不在本机凭据管理器中（%s），请在「代理」页编辑并重新填写凭据。": "The credentials of %d manual node(s) are not in this machine's Credential Manager (%s); edit them on the Proxies page and enter the credentials again.",
 			"前往代理": "Go to Proxies",
-			"同步文件中设置了 WebDAV 密码，但本机钥匙串里没有；需要备份到 WebDAV 时请重新输入密码。":   "The sync file says a WebDAV password is set, but this machine's keychain does not have it; enter the password again to back up to WebDAV.",
 			"同步文件中设置了 WebDAV 密码，但本机凭据管理器里没有；需要备份到 WebDAV 时请重新输入密码。": "The sync file says a WebDAV password is set, but this machine's Credential Manager does not have it; enter the password again to back up to WebDAV.",
 			"配置同步已关闭；同步文件保留在原处":                                     "Configuration sync is off; the sync file stays where it is",
 			"已开启配置同步并加载了文件中的配置":                                     "Configuration sync is on, and the configuration in the file was loaded",

@@ -123,10 +123,8 @@ func syncModeDesc(e *env.Env, st model.ConfigSyncStatus) string {
 	}
 	if !st.Encrypted {
 		switch {
-		case e.Mobile:
+		case !e.Windows:
 			parts = append(parts, i18n.T("订阅链接留在本机的安全存储中"))
-		case e.Mac:
-			parts = append(parts, i18n.T("订阅链接留在钥匙串中"))
 		default:
 			parts = append(parts, i18n.T("订阅链接留在凭据管理器中"))
 		}
@@ -411,15 +409,12 @@ func (p *Page) pausedActs() []bannerAct {
 // copies, missing links.
 func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) {
 	e := p.e
-	// secrets picks the wording of where secrets live: the keychain on
-	// macOS, the credential manager elsewhere, the device's secure
-	// storage on iOS and Android.
-	secrets := func(mac, other, mobile string) string {
-		switch {
-		case e.Mobile:
-			return mobile
-		case e.Mac:
-			return mac
+	// secrets picks the wording of where secrets live: the Credential Manager on
+	// Windows. Elsewhere it has no name that the user would find them under: a
+	// phone's store, or a file sealed with a key in the keychain.
+	secrets := func(windows, other string) string {
+		if e.Windows {
+			return windows
 		}
 		return other
 	}
@@ -494,22 +489,19 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 	}
 	if n := len(st.MissingSecrets); n > 0 {
 		names := strings.Join(st.MissingSecrets, i18n.T("、"))
-		msg := secrets(i18n.Tf("%d 个订阅的链接不在本机钥匙串中（%s），请在「订阅」页编辑并重新输入链接。", n, names),
-			i18n.Tf("%d 个订阅的链接不在本机凭据管理器中（%s），请在「订阅」页编辑并重新输入链接。", n, names),
+		msg := secrets(i18n.Tf("%d 个订阅的链接不在本机凭据管理器中（%s），请在「订阅」页编辑并重新输入链接。", n, names),
 			i18n.Tf("%d 个订阅的链接不在本机的安全存储中（%s），请在「订阅」页编辑并重新输入链接。", n, names))
 		p.syncBanner(c, "subs", "info", msg, []bannerAct{{label: i18n.T("前往订阅"), do: func() { e.Navigate(env.Subs, "") }}})
 	}
 	if n := len(st.MissingNodeSecrets); n > 0 && !st.Locked {
 		names := strings.Join(st.MissingNodeSecrets, i18n.T("、"))
-		msg := secrets(i18n.Tf("%d 个手动节点的凭据不在本机钥匙串中（%s），请在「代理」页编辑并重新填写凭据。", n, names),
-			i18n.Tf("%d 个手动节点的凭据不在本机凭据管理器中（%s），请在「代理」页编辑并重新填写凭据。", n, names),
+		msg := secrets(i18n.Tf("%d 个手动节点的凭据不在本机凭据管理器中（%s），请在「代理」页编辑并重新填写凭据。", n, names),
 			i18n.Tf("%d 个手动节点的凭据不在本机的安全存储中（%s），请在「代理」页编辑并重新填写凭据。", n, names))
 		p.syncBanner(c, "nodes", "info", msg, []bannerAct{{label: i18n.T("前往代理"), do: func() { e.Navigate(env.Proxies, "") }}})
 	}
 	// Locked: the 同步口令 row under 用口令加密链接 asks for it (syncLockedRow).
 	if st.WebDAVPasswordMissing && !st.Locked {
-		msg := secrets(i18n.T("同步文件中设置了 WebDAV 密码，但本机钥匙串里没有；需要备份到 WebDAV 时请重新输入密码。"),
-			i18n.T("同步文件中设置了 WebDAV 密码，但本机凭据管理器里没有；需要备份到 WebDAV 时请重新输入密码。"),
+		msg := secrets(i18n.T("同步文件中设置了 WebDAV 密码，但本机凭据管理器里没有；需要备份到 WebDAV 时请重新输入密码。"),
 			i18n.T("同步文件中设置了 WebDAV 密码，但本机的安全存储里没有；需要备份到 WebDAV 时请重新输入密码。"))
 		p.syncBanner(c, "webdav", "info", msg, nil)
 	}

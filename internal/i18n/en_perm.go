@@ -14,6 +14,7 @@ func init() {
 			"移除时系统会要求确认。":                  "The system will ask you to confirm the removal.",
 			"已保存的密码还没有合并到一处":               "The saved passwords are not in one place yet",
 			"合并时，macOS 可能连续询问几次。":          "While they are merged, macOS may ask several times in a row.",
+			"合并时，系统可能连续询问几次。":              "While they are merged, the system may ask several times in a row.",
 			"HTTPS 解密不可用。":                 "HTTPS decryption is unavailable.",
 			"Lanflow 的更新装不上。":              "Updates of Lanflow cannot be installed.",
 			"TUN 模式不可用。":                   "TUN mode is unavailable.",

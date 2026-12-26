@@ -130,7 +130,10 @@ type lockedStore interface {
 // a local vault key; st was opened without one. A settings file that
 // cannot be read counts as such: a new key is not worth the risk. So do old
 // backups, which nothing but that key opens.
-func sealedOnDisk(dir string, st profileStore) bool {
+func sealedOnDisk(dir string, st profileStore, secrets *localSecrets) bool {
+	if secrets.sealedOnDisk() {
+		return true
+	}
 	if ls, ok := st.(lockedStore); ok && ls.Locked() != (profile.Locked{}) || oldBackups(dir) > 0 {
 		return true
 	}
@@ -329,6 +332,7 @@ func (s *Service) unreadableLocked() model.Unreadable {
 	u := s.state.unreadable
 	u.Links, u.Nodes, u.Aggregates = slices.Clone(u.Links), slices.Clone(u.Nodes), slices.Clone(u.Aggregates)
 	u.Auth = len(s.lockedAuth.kept(s.state.settings.Advanced.Authentication)) > 0
+	u.Passwords = s.secrets.unreadable(s.localVault())
 	return u
 }
 

@@ -19,8 +19,8 @@ import (
 
 // Secrets of configuration sync (docs/config-sync.md 密钥). lanflow.yaml
 // never holds a subscription link or the WebDAV password: links go into
-// the system keychain under sub-<id> (Secrets: the login Keychain on
-// macOS, the Credential Manager on Windows) and the file says
+// the secret store of the machine under sub-<id> (secretStore: the Credential
+// Manager on Windows, localsecrets.go on macOS and Linux) and the file says
 // keychain:sub-<id>; the WebDAV password already lives there
 // (backup.go). profiles.json keeps its own copy of the links, as before.
 //
@@ -33,7 +33,7 @@ import (
 // Secrets module has no way to set the attribute.
 
 // errNeedsURL is what updating a subscription without its link says.
-var errNeedsURL = i18n.Error("这个订阅来自配置同步，本机钥匙串里没有它的链接。请在「编辑」中重新输入订阅链接。")
+var errNeedsURL = i18n.Error("这个订阅来自配置同步，本机的安全存储里没有它的链接。请在「编辑」中重新输入订阅链接。")
 
 // ---- one secret of this machine ----
 
@@ -65,6 +65,7 @@ type secretSlot struct {
 	reading  chan struct{} // closed when the read in flight ends, nil when none
 	err      error         // why the last read failed
 	failedAt time.Time
+	lost     bool // value is "" because the key it was sealed with is gone (localsecrets.go)
 }
 
 func (sl *secretSlot) init(key, file string) *secretSlot {
@@ -74,10 +75,16 @@ func (sl *secretSlot) init(key, file string) *secretSlot {
 
 // secretReadError and secretWriteError say what failed, for errors.Is too.
 func secretReadError(err error) error {
+	if errors.As(err, new(localSecretsError)) {
+		return err
+	}
 	return fmt.Errorf(strings.Replace(i18n.T("读取钥匙串失败：%v"), "%v", "%w", 1), err)
 }
 
 func secretWriteError(err error) error {
+	if errors.As(err, new(localSecretsError)) {
+		return err
+	}
 	return fmt.Errorf(strings.Replace(i18n.T("写入钥匙串失败：%v"), "%v", "%w", 1), err)
 }
 
@@ -164,10 +171,10 @@ func (s *Service) writeFallbackSecret(path, value string) error {
 }
 
 // readSecret returns the slot's secret, reading it when this run has not
-// yet. A read that failed less than secretRetry ago is answered with its
-// error unless retry is set (the user asked for something that needs the
-// secret). Callers that arrive while a read is in flight wait for it and
-// share its answer.
+// yet: "" when there is none, or it is lost (secretLost). A read that failed
+// less than secretRetry ago is answered with its error unless retry is set (the
+// user asked for something that needs the secret). Callers that arrive while a
+// read is in flight wait for it and share its answer.
 func (s *Service) readSecret(sl *secretSlot, retry bool) (string, error) {
 	for {
 		sl.mu.Lock()
@@ -192,9 +199,13 @@ func (s *Service) readSecret(sl *secretSlot, retry bool) (string, error) {
 		sl.mu.Unlock()
 
 		value, kind, err := s.fetchSecret(sl)
+		lost := errors.Is(err, errSecretLost)
+		if lost {
+			kind, err = model.PasswordStoreKeychain, nil // entered again it takes the place of the lost one
+		}
 
 		sl.mu.Lock()
-		sl.reading = nil
+		sl.reading, sl.lost = nil, lost
 		if err == nil {
 			sl.value, sl.kind, sl.loaded, sl.err = value, kind, true, nil
 		} else {
@@ -207,6 +218,18 @@ func (s *Service) readSecret(sl *secretSlot, retry bool) (string, error) {
 		}
 		return value, err
 	}
+}
+
+// secretLost is a lockedError when the slot has no secret because the key it was
+// sealed with is gone: what would use it must not go on as if none was set.
+func (s *Service) secretLost(sl *secretSlot) error {
+	sl.mu.Lock()
+	lost := sl.lost
+	sl.mu.Unlock()
+	if !lost {
+		return nil
+	}
+	return lockedError{s.unreadableReason()}
 }
 
 // peekSecret is the cheap read for the UI: whether a secret is set and
@@ -231,21 +254,30 @@ func (s *Service) peekSecret(sl *secretSlot) (has bool, kind string) {
 			kind = model.PasswordStoreKeychain
 		}
 	}
+	if s.secrets.unprotected(sl.key) {
+		kind = model.PasswordStoreFile
+	}
 	return has, kind
 }
 
 // writeSecret stores value in the slot ("" removes it). It is a user's
 // action, so a remembered read failure is tried again first: where the
-// secret lives must be known before it is written.
+// secret lives must be known before it is written. localSecrets need no answer
+// for that.
 func (s *Service) writeSecret(sl *secretSlot, value string) error {
-	if _, err := s.readSecret(sl, true); err != nil {
+	st := s.secretStore()
+	_, local := st.(*localSecrets)
+	_, err := s.readSecret(sl, true)
+	if err != nil && !local {
 		return err
 	}
 	sl.mu.Lock()
 	kind := sl.kind
 	sl.mu.Unlock()
+	if err != nil {
+		kind = model.PasswordStoreKeychain
+	}
 	path := filepath.Join(s.opt.DataDir, sl.file)
-	st := s.secretStore()
 	switch {
 	case kind == model.PasswordStoreKeychain && st != nil:
 		var err error
@@ -269,8 +301,8 @@ func (s *Service) writeSecret(sl *secretSlot, value string) error {
 		}
 	}
 	sl.mu.Lock()
-	sl.value, sl.loaded, sl.err = value, true, nil
-	if sl.kind == "" {
+	sl.value, sl.loaded, sl.err, sl.lost = value, true, nil, false
+	if sl.kind = kind; kind == "" {
 		sl.kind = model.PasswordStoreFile
 	}
 	sl.mu.Unlock()
@@ -385,7 +417,7 @@ func (s *Service) resolveLink(ref, local string) string {
 	if _, ok := syncfile.KeychainKey(ref); !ok {
 		return ref // a plain link (written by a person or an agent)
 	}
-	if v := s.resolveRef(ref); v != "" {
+	if v := s.resolveRef(ref, refLink); v != "" {
 		// remember it: the keychain has it, no need to write it back
 		ls := &s.cs.links
 		ls.mu.Lock()
@@ -506,7 +538,7 @@ func (s *Service) resolveManualSecret(ref, local string) (val string, missing bo
 	if !ok && !profile.IsSealed(ref) { // sealed: as in resolveLink
 		return ref, false
 	}
-	if v := s.resolveRef(ref); v != "" {
+	if v := s.resolveRef(ref, refNode); v != "" {
 		ls := &s.cs.links
 		ls.mu.Lock()
 		if ls.stored == nil {

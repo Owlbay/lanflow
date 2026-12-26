@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"runtime"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/platform/perm"
@@ -123,7 +124,11 @@ func PermissionOpText(op PermissionOp) (title, detail string) {
 	case perm.CleanCertificates:
 		return i18n.T("移除旧的抓包根证书"), i18n.T("系统会要求确认。")
 	case perm.MergeKeychain:
-		return i18n.T("已保存的密码还没有合并到一处"), i18n.T("合并时，macOS 可能连续询问几次。")
+		detail = i18n.T("合并时，系统可能连续询问几次。")
+		if runtime.GOOS == "darwin" {
+			detail = i18n.T("合并时，macOS 可能连续询问几次。")
+		}
+		return i18n.T("已保存的密码还没有合并到一处"), detail
 	}
 	return i18n.T("缺少系统授权"), ""
 }

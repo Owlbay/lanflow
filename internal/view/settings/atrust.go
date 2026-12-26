@@ -165,7 +165,8 @@ func (p *Page) atrustRow(c *ui.Context, s model.Settings, st model.Status) {
 // layerWaits reports whether the running core cannot take what changed beside
 // it (aTrust, Tailscale) before the keychain is given.
 func (p *Page) layerWaits(st model.Status) bool {
-	return st.Core == model.CoreRunning && p.e.API.Unreadable().Reason == model.UnreadableWaiting
+	u := p.e.API.Unreadable() // the core has the authentication and the nodes
+	return st.Core == model.CoreRunning && u.Reason == model.UnreadableWaiting && (u.Auth || len(u.Nodes) > 0)
 }
 
 // configButton is the 配置… of a row, told from the others' by its row's

@@ -213,7 +213,6 @@ type gateSecrets struct{ secretsBehindGate }
 
 func (g gateSecrets) Ask(key string) ([]byte, error)    { return g.st.Ask(key) }
 func (g gateSecrets) AskSet(key string, v []byte) error { return g.st.AskSet(key, v) }
-func (g gateSecrets) Writable() error                   { return g.st.Writable() }
 
 // TestKeychainDeniedRunning: a core that runs on what it had last time goes on
 // through everything that would need the passwords, and comes back when it

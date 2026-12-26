@@ -205,6 +205,13 @@ func secretRow(c *ui.Context, label, placeholder string, session int, value *str
 	})
 }
 
+// lost reports whether the password name of model.Unreadable is stored but
+// cannot be read. It can be removed like one that is set: else it would have to
+// be entered again before there is a new key.
+func (p *Page) lost(name string) bool {
+	return slices.Contains(p.e.API.Unreadable().Passwords, name)
+}
+
 // planRow is an item of a data bundle's plan: its name, what it is, what is
 // wrong with it, and at the end what is to be done with it, one of options.
 // Without options it has nothing to choose.

@@ -98,6 +98,8 @@ func (s *Service) readStoredKey() (*storedKey, error) {
 			if json.Unmarshal(v, &sk) == nil && sk.Key != "" {
 				k = &sk
 			}
+		case errors.Is(err, errSecretLost):
+			return nil, nil // the passphrase is asked for; not kept, should the key come back
 		case !errors.Is(err, ErrSecretNotFound):
 			if !errors.Is(err, errors.ErrUnsupported) {
 				failed = secretReadError(err)
@@ -128,6 +130,7 @@ func (s *Service) saveStoredKey(salt string, key []byte) error {
 	if err := st.Set(syncKeySecret, data); err != nil {
 		return secretWriteError(err)
 	}
+	s.keyEntered()
 	ss := &s.cs.seal
 	ss.mu.Lock()
 	ss.keyRead, ss.stored = true, &sk
@@ -706,6 +709,9 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 	}
 	defer func() { s.logOp(op, err) }()
 	if err := s.configLocked(); err != nil {
+		return err
+	}
+	if err := s.needKeyFor(syncKeySecret, passphrase); err != nil {
 		return err
 	}
 	s.dbs.runMu.Lock()

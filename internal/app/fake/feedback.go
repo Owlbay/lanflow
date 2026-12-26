@@ -58,12 +58,12 @@ func (f *Fake) SimulateCrash() {
 }
 
 func (f *Fake) SetFeedbackToken(token string) error {
-	f.wait()
-	fb.mu.Lock()
-	fb.token = strings.TrimSpace(token)
-	fb.mu.Unlock()
-	f.emit(app.TopicSettings)
-	return nil
+	token = strings.TrimSpace(token)
+	return f.storePassword(model.UnreadableFeedback, token, func() {
+		fb.mu.Lock()
+		fb.token = token
+		fb.mu.Unlock()
+	})
 }
 
 func (f *Fake) DismissLastCrash() {

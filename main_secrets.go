@@ -11,16 +11,17 @@ import (
 	"lanflow/internal/platform/keychain"
 )
 
-// The WebDAV password goes to the system's credential store through
-// MyGo's Secrets module (the login Keychain on macOS, the Credential
-// Manager on Windows). Package app only knows the SecretStore interface,
+// The passwords go to the system's credential store through MyGo's Secrets
+// module: each on its own in the Credential Manager on Windows, and on macOS
+// (the login Keychain) and Linux only the key they are sealed with
+// (app/localsecrets.go). Package app only knows the SecretStore interface,
 // so tests run without a keychain; where the system has no store the
 // service falls back to an obfuscated 0600 file (app/backup.go).
 //
 // MyGo files the secrets under the app's identifier. Versions up to
 // 0.1.9 shipped with the placeholder legacyIdentifier, so what they
 // stored is moved to the current identifier the first time it is asked
-// for (migratingSecrets).
+// for (migratingSecrets), and from there to the file.
 
 // legacyIdentifier is the identifier of mygo.json up to version 0.1.9.
 const legacyIdentifier = "com.example.lanflow"
@@ -39,7 +40,6 @@ type secretBackend interface {
 	Ask(key string) ([]byte, error)
 	Set(key string, value []byte) error
 	AskSet(key string, value []byte) error
-	Writable() error
 	Delete(key string) error
 }
 
@@ -61,9 +61,6 @@ func (m askingSecrets) Ask(key string) ([]byte, error) { return m.read(key, secr
 func (m askingSecrets) AskSet(key string, value []byte) error {
 	return secretError(key, m.cur.AskSet(key, value))
 }
-
-// Writable implements app.SecretAsker.
-func (m askingSecrets) Writable() error { return secretError("", m.cur.Writable()) }
 
 // migrateMu keeps a move out of the old store apart from a Set or Delete
 // of the same key: without it a Get that has read the old value could

@@ -233,6 +233,9 @@ func (s *Service) SetTailscaleAuthKey(key string) (err error) {
 	if key != "" && (strings.ContainsAny(key, " \t\r\n") || len(key) > 512) {
 		return i18n.Error("auth key 格式不正确（不能含空白，通常以 tskey- 开头）。")
 	}
+	if err := s.needKeyFor(tsAuthKeyKey, key); err != nil {
+		return err
+	}
 	s.opMu.Lock()
 	s.mu.Lock()
 	uses := s.tailscaleLocked().Node != nil && s.state.st.Core == model.CoreRunning
@@ -248,6 +251,7 @@ func (s *Service) SetTailscaleAuthKey(key string) (err error) {
 	if err := s.writeSecret(s.tsKeySlot(), key); err != nil {
 		return s.authNeeded(err)
 	}
+	s.keyEntered()
 	s.em.emit(TopicSettings)
 	s.opMu.Lock()
 	defer s.opMu.Unlock()

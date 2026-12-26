@@ -17,6 +17,7 @@ import (
 	"lanflow/internal/platform/keychain"
 	"lanflow/internal/platform/perm"
 	"lanflow/internal/profile"
+	"lanflow/internal/syncfile"
 )
 
 // lockedKeychain is a keychain with entries of another build of Lanflow: the
@@ -98,15 +99,6 @@ func (k *lockedKeychain) AskSet(key string, value []byte) error {
 	k.shut = false
 	k.mu.Unlock()
 	return k.Set(key, value)
-}
-
-func (k *lockedKeychain) Writable() error {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	if k.shut {
-		return ErrSecretLocked
-	}
-	return nil
 }
 
 func (k *lockedKeychain) get(key string) string {
@@ -920,95 +912,101 @@ func TestOneFirstKey(t *testing.T) {
 	}
 }
 
-// TestRefusedPasswordsAreMissingPermission: a password that cannot be read or
-// stored without the user makes the permission missing, for whoever asks;
-// after their consent it works. Links the keychain does not take do not have
-// the user asked about each.
+// TestRefusedPasswordsAreMissingPermission: a password of an earlier version that
+// cannot be read without the user is left for them to do, whoever comes upon it;
+// after their consent it works. They are not asked for one that they replace or
+// clear, nor about links, which Lanflow has.
 func TestRefusedPasswordsAreMissingPermission(t *testing.T) {
 	for name, c := range map[string]struct {
-		prepare func(ks *lockedKeychain)
-		do      func(s *Service) error
-		key     string
+		key, old string
+		use      func(s *Service) error
+		set      func(s *Service, value string) error
 	}{
-		"WebDAV password, keyring locked": {func(ks *lockedKeychain) { ks.shut = true },
-			func(s *Service) error { return s.SetWebDAVPassword("pw") }, webdavSecretKey},
-		"WebDAV password of another build": {func(ks *lockedKeychain) { ks.m[webdavSecretKey] = "old" },
-			func(s *Service) error { return s.SetWebDAVPassword("pw") }, webdavSecretKey},
-		"sync passphrase, keyring locked": {func(ks *lockedKeychain) { ks.shut = true },
-			func(s *Service) error { return s.SetSyncPassphrase(sealPass) }, syncKeySecret},
-		"sync passphrase of another build": {func(ks *lockedKeychain) { ks.m[syncKeySecret] = `{"salt":"s","key":"a2V5"}` },
-			func(s *Service) error { return s.SetSyncPassphrase(sealPass) }, syncKeySecret},
-		"feedback token of another build": {func(ks *lockedKeychain) { ks.m[feedbackTokenKey] = "old" },
-			func(s *Service) error { return s.SetFeedbackToken("new") }, feedbackTokenKey},
-		"feedback token of another build, cleared": {func(ks *lockedKeychain) { ks.m[feedbackTokenKey] = "old" },
-			func(s *Service) error { return s.SetFeedbackToken("") }, feedbackTokenKey},
-		"Tailscale key of another build": {func(ks *lockedKeychain) { ks.m[tsAuthKeyKey] = "old" },
-			func(s *Service) error { return s.SetTailscaleAuthKey("tskey-new") }, tsAuthKeyKey},
-		"Tailscale key of another build, cleared": {func(ks *lockedKeychain) { ks.m[tsAuthKeyKey] = "old" },
-			func(s *Service) error { return s.SetTailscaleAuthKey("") }, tsAuthKeyKey},
+		"WebDAV password": {webdavSecretKey, "old", func(s *Service) error { return second(s.loadPassword()) }, (*Service).SetWebDAVPassword},
+		"sync passphrase": {syncKeySecret, `{"salt":"s","key":"a2V5"}`, func(s *Service) error { return second(s.readStoredKey()) }, nil},
+		"feedback token":  {feedbackTokenKey, "old", func(s *Service) error { return second(s.readSecret(s.tokenSlot(), true)) }, (*Service).SetFeedbackToken},
+		"Tailscale key":   {tsAuthKeyKey, "old", func(s *Service) error { return second(s.readSecret(s.tsKeySlot(), true)) }, (*Service).SetTailscaleAuthKey},
 	} {
-		t.Run(name, func(t *testing.T) {
+		open := func(t *testing.T) (*Service, *lockedKeychain) {
 			l := newLockedData(t, nil)
 			ks := newLockedKeychain(l.ks.m)
-			ks.free[localVaultKey], ks.always = true, true
+			ks.free[localVaultKey], ks.always, ks.m[c.key] = true, true, c.old
 			s, _ := l.openWithSecrets(ks)
-			if err := s.SetConfigSync(model.SyncFolder, t.TempDir(), ""); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.needPermission(perm.Keychain); err != nil {
-				t.Fatalf("before: %v", err)
-			}
-			ks.mu.Lock()
-			c.prepare(ks)
-			ks.mu.Unlock()
-			had := ks.get(c.key)
-			if err := c.do(s); !errors.As(err, new(*AuthError)) {
+			return s, ks
+		}
+		t.Run(name, func(t *testing.T) {
+			s, ks := open(t)
+			if err := s.authNeeded(c.use(s)); !heldBack(err) {
 				t.Errorf("error = %v", err)
 			}
-			if ks.get(c.key) != had {
+			if ks.get(c.key) != c.old {
 				t.Error("it was written")
 			}
-			if err := s.needPermission(perm.Keychain); !errors.As(err, new(*AuthError)) {
-				t.Errorf("needPermission = %v", err)
+			if err := s.needPermission(perm.Keychain); err != nil {
+				t.Errorf("the key is there: %v", err)
+			}
+			s.wg.Wait()
+			if left := s.skippedSubjects(); !slices.Equal(left, []string{string(perm.MergeKeychain)}) {
+				t.Errorf("left to the user: %v", left)
 			}
 			if n := ks.asked(); n != 0 {
 				t.Errorf("%d prompts without a click", n)
 			}
-			if err := s.RequestPermissions([]Permission{perm.Keychain}); err == nil {
-				t.Error("refused, and yet given")
+			if err := mergeEntries(s); !heldBack(err) {
+				t.Errorf("refused = %v", err)
 			}
 			ks.mu.Lock()
 			ks.user = func() error { return nil }
 			ks.mu.Unlock()
-			if err := s.RequestPermissions([]Permission{perm.Keychain}); err != nil {
-				t.Errorf("RequestPermissions = %v", err)
+			if err := mergeEntries(s); err != nil {
+				t.Errorf("allowed = %v", err)
 			}
-			if err := s.needPermission(perm.Keychain); err != nil {
-				t.Errorf("needPermission afterwards = %v", err)
+			if left := s.skippedSubjects(); len(left) != 0 {
+				t.Errorf("left to the user afterwards: %v", left)
 			}
-			if err := c.do(s); err != nil || ks.get(c.key) == had {
-				t.Errorf("again: %v, stored %q", err, ks.get(c.key))
+			if v, err := s.secrets.Get(c.key); err != nil || string(v) != c.old || ks.get(c.key) != "" {
+				t.Errorf("moved: %q, %v, in the keychain %q", v, err, ks.get(c.key))
+			}
+			if err := c.use(s); err != nil {
+				t.Errorf("again: %v", err)
 			}
 		})
+		for what, value := range map[string]string{"replaced": "new", "cleared": ""} {
+			if c.set == nil {
+				continue
+			}
+			t.Run(name+" "+what, func(t *testing.T) {
+				s, ks := open(t)
+				_ = c.use(s)
+				s.wg.Wait()
+				must(t, c.set(s, value))
+				if v, _ := s.secrets.Get(c.key); string(v) != value || ks.get(c.key) != "" {
+					t.Errorf("stored %q, in the keychain %q", v, ks.get(c.key))
+				}
+				must(t, c.use(s))
+				s.wg.Wait()
+				if left := s.skippedSubjects(); len(left) != 0 || ks.asked() != 0 {
+					t.Errorf("left to the user: %v, asked for %v", left, ks.asks)
+				}
+			})
+		}
 	}
 	l := newLockedData(t, nil)
 	ks := newLockedKeychain(l.ks.m)
 	ks.free[localVaultKey] = true
 	s, store := l.openWithSecrets(ks)
-	ks.m["sub-"+l.subID] = "https://older.example"
-	if err := s.storeLinkSecrets(store.List()); !errors.Is(err, ErrSecretLocked) {
-		t.Errorf("link = %v", err)
+	ks.m["sub-"+l.subID], ks.shut = "https://older.example", true // nor does the keyring have to be open
+	if v := s.resolveRef(syncfile.SubscriptionRef(l.subID), refLink); v != "" {
+		t.Errorf("the older link = %q", v)
 	}
-	if err := s.needPermission(perm.Keychain); err != nil {
-		t.Errorf("a link: %v", err)
+	must(t, s.storeLinkSecrets(store.List()))
+	must(t, s.SetWebDAVPassword("pw"))
+	s.wg.Wait()
+	if v := s.resolveRef(syncfile.SubscriptionRef(l.subID), refLink); v != lockedURL || len(ks.m) != 1 {
+		t.Errorf("link = %q, in the keychain %v", v, ks.m)
 	}
-	ks.shut = true
-	s.retrySecrets()
-	if err := s.storeLinkSecrets(store.List()); !errors.Is(err, ErrSecretLocked) {
-		t.Errorf("link = %v", err)
-	}
-	if err := s.needPermission(perm.Keychain); err == nil {
-		t.Error("the keyring is locked, and nobody is told")
+	if left := s.skippedSubjects(); len(left) != 0 || ks.asked() != 0 {
+		t.Errorf("left to the user: %v, asked for %v", left, ks.asks)
 	}
 }
 
@@ -1025,7 +1023,7 @@ func TestSendingNeedsToken(t *testing.T) {
 	if err := second(s.SendFeedback(rep.ID)); !heldBack(err) || len(rs.requests) != 0 {
 		t.Fatalf("refused: %v, %d requests", err, len(rs.requests))
 	}
-	must(t, allowKeychain(s))
+	must(t, mergeEntries(s))
 	must(t, second(s.SendFeedback(rep.ID)))
 	if len(rs.requests) != 1 || rs.requests[0].header.Get("Authorization") != "Bearer bearer-secret-xyz" {
 		t.Errorf("%d requests", len(rs.requests))
@@ -1044,7 +1042,7 @@ func TestRefusedPasswordIsReadOnceAllowed(t *testing.T) {
 	if _, err := s.loadPassword(); !errors.Is(err, ErrSecretLocked) {
 		t.Fatalf("loadPassword = %v", err)
 	}
-	if err := s.RequestPermissions([]Permission{perm.Keychain}); err != nil {
+	if err := mergeEntries(s); err != nil {
 		t.Fatal(err)
 	}
 	if pw, err := s.loadPassword(); err != nil || pw != "pw" {

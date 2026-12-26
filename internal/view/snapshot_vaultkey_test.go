@@ -36,7 +36,8 @@ func lockAll(t *testing.T, api *fake.Fake, reason string) (nodes []model.Unreada
 	}
 	api.SetUnreadable(model.Unreadable{Reason: reason, Auth: true, Nodes: nodes,
 		Links:      []model.UnreadableItem{{ID: "s1", Name: "我的机场"}, {ID: "s2", Name: "备用机场"}},
-		Aggregates: []model.UnreadableItem{{ID: agg.ID, Name: agg.Name}}}, 3)
+		Aggregates: []model.UnreadableItem{{ID: agg.ID, Name: agg.Name}},
+		Passwords:  []string{model.UnreadableFeedback, model.UnreadableTailscale, model.UnreadableWebDAV}}, 3)
 	return nodes
 }
 

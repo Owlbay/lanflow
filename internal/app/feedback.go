@@ -401,6 +401,9 @@ func (s *Service) postReport(ctx context.Context, r *builtReport, user bool) (mo
 		}
 	}
 	token, err := s.readSecret(s.tokenSlot(), user)
+	if err == nil {
+		err = s.secretLost(s.tokenSlot())
+	}
 	if err != nil {
 		return model.FeedbackSent{}, err
 	}
@@ -526,9 +529,14 @@ func (s *Service) tokenSlot() *secretSlot {
 // SetFeedbackToken implements API.SetFeedbackToken: "" removes it.
 func (s *Service) SetFeedbackToken(token string) (err error) {
 	defer func() { s.logOp("set feedback token", err) }()
-	if err := s.writeSecret(s.tokenSlot(), strings.TrimSpace(token)); err != nil {
+	token = strings.TrimSpace(token)
+	if err := s.needKeyFor(feedbackTokenKey, token); err != nil {
+		return err
+	}
+	if err := s.writeSecret(s.tokenSlot(), token); err != nil {
 		return s.authNeeded(err)
 	}
+	s.keyEntered()
 	s.em.emit(TopicSettings)
 	return nil
 }

@@ -87,6 +87,7 @@ func (s *Service) useVault(v *profile.Vault) {
 	if ls, ok := s.d.store.(lockedStore); ok {
 		left = left || ls.Locked() != (profile.Locked{})
 	}
+	left = left || len(s.secrets.unreadable(v)) > 0
 	s.locked.Store(left)
 	s.vault.Store(v)
 	s.unsealed.Store(0) // sealStored comes next
@@ -129,10 +130,19 @@ func (s *Service) keyLost() bool {
 
 // What the user enters again, for needKey.
 const (
-	fillsAuth = "auth"
-	fillsLink = "link:"
-	fillsNode = "node:"
+	fillsAuth     = "auth"
+	fillsLink     = "link:"
+	fillsNode     = "node:"
+	fillsPassword = "password:" // of model.Unreadable.Passwords
 )
+
+// needKeyFor is needKey for value of the secret key, "" for one that is removed.
+func (s *Service) needKeyFor(key, value string) error {
+	if value == "" || s.secrets == nil {
+		return nil
+	}
+	return s.needKey(fillsPassword + localPasswords[key])
+}
 
 // needKey is what stops storing a link or a password that the user has just
 // entered in the places of fills: a NewKeyError when the key is lost and what is
@@ -151,7 +161,7 @@ func (s *Service) needKey(fills ...string) error {
 		id := func(prefix string) func(model.UnreadableItem) bool {
 			return func(it model.UnreadableItem) bool { return prefix+it.ID == f }
 		}
-		if f == fillsAuth && left.Auth || slices.ContainsFunc(left.Links, id(fillsLink)) || slices.ContainsFunc(left.Nodes, id(fillsNode)) {
+		if f == fillsAuth && left.Auth || slices.ContainsFunc(left.Passwords, func(name string) bool { return fillsPassword+name == f }) || slices.ContainsFunc(left.Links, id(fillsLink)) || slices.ContainsFunc(left.Nodes, id(fillsNode)) {
 			n--
 		}
 	}
@@ -176,7 +186,7 @@ func (s *Service) keyEntered() {
 		for {
 			n := s.rekeying.Load()
 			err := s.rekey(func() bool { // the change may have been taken back, and the settings file be one that cannot be read
-				return s.leftLocked() == 0 && !s.firstKey() && !sealedOnDisk(s.opt.DataDir, s.d.store)
+				return s.leftLocked() == 0 && !s.firstKey() && !sealedOnDisk(s.opt.DataDir, s.d.store, s.secrets)
 			})
 			if err != nil {
 				s.alog.Errorf("local vault: make a new key: %v", err)
@@ -202,7 +212,7 @@ func (s *Service) firstKey() bool {
 func (s *Service) lookUnsealed() {
 	n := 0
 	s.opMu.Lock()
-	if s.localVault() == nil && s.keyLost() && inTheClear(s.opt.DataDir, s.d.store) {
+	if s.localVault() == nil && s.keyLost() && inTheClear(s.opt.DataDir, s.d.store, s.secrets) {
 		n = oldBackups(s.opt.DataDir)
 	}
 	was := s.unsealed.Swap(int32(n))
@@ -214,7 +224,10 @@ func (s *Service) lookUnsealed() {
 
 // inTheClear reports whether the data directory holds a link or a password that
 // is not sealed.
-func inTheClear(dir string, st profileStore) bool {
+func inTheClear(dir string, st profileStore, secrets *localSecrets) bool {
+	if secrets.inTheClear() {
+		return true
+	}
 	if ls, ok := st.(lockedStore); ok && ls.InTheClear() {
 		return true
 	}
@@ -298,8 +311,8 @@ func globEscape(path string) string {
 }
 
 // oldBackups counts what is kept that only the local key opens and that nobody
-// can enter again: the backups of the data bundle, and settings files set aside
-// (keepAside). One that cannot be read counts.
+// can enter again: the backups of the data bundle, and files of the settings and
+// the passwords set aside (keepAside). One that cannot be read counts.
 func oldBackups(dir string) int {
 	n := 0
 	for _, files := range localBackups(dir) {
@@ -311,7 +324,8 @@ func oldBackups(dir string) int {
 		}
 	}
 	aside, _ := filepath.Glob(filepath.Join(globEscape(dir), settingsFile+".unread-*"))
-	for _, f := range aside {
+	passwords, _ := filepath.Glob(filepath.Join(globEscape(dir), localSecretsFile+".unread-*"))
+	for _, f := range append(aside, passwords...) {
 		data, err := os.ReadFile(f)
 		if err != nil && !os.IsNotExist(err) || strings.Contains(string(data), `"`+profile.SealedPrefix) {
 			n++

@@ -516,13 +516,13 @@ func TestStatesInEveryForm(t *testing.T) {
 		mac          bool
 		where, avoid string
 	}{
-		{env.FormDesktop, true, "钥匙串", "凭据管理器"},
+		{env.FormDesktop, true, "本机的安全存储", "凭据管理器"},
 		{env.FormDesktop, false, "凭据管理器", "安全存储"},
 		{env.FormTablet, false, "本机的安全存储", "凭据管理器"},
 		{env.FormPhone, false, "本机的安全存储", "凭据管理器"},
 	} {
 		e, _ := testEnv(api)
-		e.Mac = tc.mac
+		e.Mac, e.Windows = tc.mac, tc.form == env.FormDesktop && !tc.mac
 		e.SetForm(tc.form)
 		p := New(e)
 		tt := ui.NewTester(envtest.Themed(tc.form, p.View), 800, 900)

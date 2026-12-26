@@ -62,7 +62,7 @@ func (f *Fake) WebDAVInfo() model.WebDAVInfo {
 }
 
 func (f *Fake) SetWebDAVPassword(pw string) error {
-	return f.do(func() error { f.f2state().password = pw; return nil }, app.TopicSettings)
+	return f.storePassword(model.UnreadableWebDAV, pw, func() { f.f2state().password = pw })
 }
 
 func (f *Fake) SetWebDAVBackupPassphrase(passphrase string) error {

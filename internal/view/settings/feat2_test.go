@@ -203,7 +203,7 @@ func TestBackupSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("保存在系统钥匙串中") {
+	if !tt.HasText("保存在本机的安全存储中") {
 		t.Fatalf("dialog: %q", tt.Texts())
 	}
 	typeInto(t, tt, "服务器地址", "dav.example.com")
@@ -220,7 +220,7 @@ func TestBackupSection(t *testing.T) {
 	if w.URL != "https://dav.example.com/dav/" || w.User != "alice" || w.Dir != "backups" || w.Keep != 5 || w.AutoBackup != model.WebDAVWeekly {
 		t.Fatalf("saved = %+v", w)
 	}
-	if !f.WebDAVInfo().HasPassword || !tt.HasText("保存在系统钥匙串中") {
+	if !f.WebDAVInfo().HasPassword || !tt.HasText("保存在本机的安全存储中") {
 		t.Fatalf("password: %+v %q", f.WebDAVInfo(), tt.Texts())
 	}
 	if err := tt.Click("测试连接"); err != nil {

@@ -126,18 +126,13 @@ func (p *Page) tailscaleBuiltinRow(c *ui.Context, s model.Settings, st model.Sta
 	})
 }
 
-// tsAuthKeyHint says of the Auth key where it is kept: a phone's store has
-// another name on each system, so there it goes without one.
+// tsAuthKeyHint says of the Auth key where it is kept.
 func tsAuthKeyHint(e *env.Env, set bool) string {
 	switch {
-	case e.Mobile && set:
+	case !e.Windows && set:
 		return i18n.T("已设置；保存在本机的安全存储中。已登录时不生效")
-	case e.Mobile:
+	case !e.Windows:
 		return i18n.T("可选，代替浏览器登录；在 Tailscale 管理后台生成，保存在本机的安全存储中。已登录时不生效")
-	case e.Mac && set:
-		return i18n.T("已设置；保存在系统钥匙串中。已登录时不生效")
-	case e.Mac:
-		return i18n.T("可选，代替浏览器登录；在 Tailscale 管理后台生成，保存在系统钥匙串中。已登录时不生效")
 	case set:
 		return i18n.T("已设置；保存在系统凭据管理器中。已登录时不生效")
 	}
@@ -217,7 +212,7 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 			})
 			env.RowGroup(c, func() {
 				secretRow(c, i18n.T("Auth key"), "tskey-auth-…", d.keyN, &d.key, keySet, func() { saveKey(func() {}) })
-				if keySet {
+				if keySet || p.lost(model.UnreadableTailscale) {
 					env.RowAction(c, env.Btn{Label: i18n.T("清除 Auth key"), OnClick: func() {
 						e.WithKey(env.KeyWork{Name: "ts-key", Do: func() error { return e.API.SetTailscaleAuthKey("") }, Failed: i18n.T("Auth key 没有清除")})
 					}})

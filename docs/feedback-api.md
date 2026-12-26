@@ -27,7 +27,7 @@ POST {endpoint}/v1/reports
 | `Content-Type` | `application/json`（无附件）或 `multipart/form-data; boundary=…`（有诊断包） |
 | `X-Lanflow-Version` | 客户端版本，例如 `0.1.1`；开发构建为 `dev` |
 | `X-Lanflow-Report-Id` | 报告 ID（UUID v4），与请求体里的 `id` 相同。**服务端以它去重**：同一份报告重试或重复点发送时 ID 不变 |
-| `Authorization` | 可选，`Bearer <token>`。token 由用户在设置里填写，存于系统钥匙串；服务端配置了 token 时应校验 |
+| `Authorization` | 可选，`Bearer <token>`。token 由用户在设置里填写，存在本机（[config-sync.md 密钥](config-sync.md#密钥)）；服务端配置了 token 时应校验 |
 | `User-Agent` | `Lanflow/<版本>` |
 
 ### 2.2 请求体：JSON（无附件）

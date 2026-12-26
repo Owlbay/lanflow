@@ -334,6 +334,15 @@ func toEnter(u model.Unreadable) string {
 	if n := len(u.Nodes); n > 0 {
 		parts = append(parts, i18n.Tn(n, "%d 个节点密码", n))
 	}
+	if n := len(u.Passwords); n > 0 && len(parts) > 0 {
+		parts = append(parts, i18n.Tn(n, "%d 个其他密码", n))
+	} else if n > 0 {
+		names := make([]string, n)
+		for i, id := range u.Passwords {
+			names[i], _ = LostPassword(id)
+		}
+		parts = []string{strings.Join(names, i18n.T("、"))}
+	}
 	if last := len(parts) - 1; last > 0 {
 		parts = []string{i18n.Tf("%s和 %s", strings.Join(parts[:last], i18n.T("、")), parts[last])}
 	}
@@ -344,6 +353,20 @@ func toEnter(u model.Unreadable) string {
 		says = append(says, i18n.Tn(n, "%d 个聚合订阅要重新创建。", n))
 	}
 	return strings.Join(says, "\n")
+}
+
+// LostPassword returns what the password id of model.Unreadable.Passwords is
+// called, and the Settings arg of the row where it is entered.
+func LostPassword(id string) (name, at string) {
+	switch id {
+	case model.UnreadableWebDAV:
+		return i18n.T("WebDAV 密码"), "sync#" + i18n.T("WebDAV 网盘")
+	case model.UnreadableTailscale:
+		return "Tailscale Auth key", "tun#" + i18n.T("内置 Tailscale")
+	case model.UnreadableFeedback:
+		return i18n.T("反馈上报的访问令牌"), "about#" + i18n.T("反馈上报")
+	}
+	return id, ""
 }
 
 // EnterAgain is the Subs arg that opens the list of what is to be entered again.

@@ -2773,11 +2773,7 @@ func (f *Fake) TailscaleReport() model.TailscaleReport {
 
 // SetTailscaleAuthKey implements app.API.
 func (f *Fake) SetTailscaleAuthKey(key string) error {
-	f.mu.Lock()
-	f.tsKey = key
-	f.mu.Unlock()
-	f.emit(app.TopicSettings)
-	return nil
+	return f.storePassword(model.UnreadableTailscale, key, func() { f.tsKey = key })
 }
 
 // TailscaleAuthKeySet implements app.API.

@@ -3,9 +3,6 @@ package app
 import (
 	"context"
 	"errors"
-	"maps"
-	"slices"
-	"strings"
 	"sync"
 
 	"lanflow/internal/i18n"
@@ -20,7 +17,7 @@ import (
 var ErrSecretLocked = i18n.Error("钥匙串没有授权")
 
 // SecretAsker is a SecretStore of a system that asks the user. Only
-// keychainItem.Request calls Ask and AskSet, upon a click.
+// keychainItem.Request and localSecrets.ask call Ask and AskSet, upon a click.
 type SecretAsker interface {
 	SecretStore
 	// Ask is Get with the system's prompt; it takes as long as the user does.
@@ -28,14 +25,11 @@ type SecretAsker interface {
 	// AskSet is Set with it, for a key that Ask did not find: to unlock the
 	// keychain, or to make one.
 	AskSet(key string, value []byte) error
-	// Writable is ErrSecretLocked while storing any new entry would take a
-	// prompt.
-	Writable() error
 }
 
 // keychainItem is perm.Keychain: whether the local vault key can be read, or
-// made where there is none yet, and whether the passwords the user keeps in
-// the keychain can be read and stored (watchedSecrets).
+// made where there is none yet. Entries of earlier versions beside it are
+// perm.MergeKeychain (localsecrets.go).
 type keychainItem struct {
 	st SecretAsker
 
@@ -47,9 +41,6 @@ type keychainItem struct {
 	hasSealed bool
 	lost      error          // why there is none, as last seen; nil while it may only not be read
 	vault     *profile.Vault // of the key, once this run has read or made it
-	// waits are the entries that were refused since; "" stands for storing
-	// new ones.
-	waits map[string]bool
 	// refused: the user turned the last prompt of this run down. The system
 	// refuses a read without a prompt the same way, which is nobody's answer.
 	refused bool
@@ -69,19 +60,12 @@ func (k *keychainItem) Query(ctx context.Context) perm.State {
 }
 
 func (k *keychainItem) look() perm.State {
-	st := perm.Allowed
-	if k.opened() == nil {
-		raw, err := k.st.Get(localVaultKey)
-		if st, _ = k.stands(raw, err, false); !st.Given() {
-			return k.unasked(st)
-		}
+	if k.opened() != nil {
+		return perm.Allowed
 	}
-	for _, key := range k.waiting() {
-		if st := k.entry(key); !st.Given() {
-			return k.unasked(st)
-		}
-	}
-	return st
+	raw, err := k.st.Get(localVaultKey)
+	st, _ := k.stands(raw, err, false)
+	return k.unasked(st)
 }
 
 // unasked is st of a look, NotAsked for a refusal that is not the user's.
@@ -95,51 +79,17 @@ func (k *keychainItem) unasked(st perm.State) perm.State {
 }
 
 // Request implements perm.Item. The system cannot take its prompt back, so it
-// waits for the answer whatever ctx says. One entry may be refused after the
-// key was allowed: that is Denied, and the key is there (opened).
+// waits for the answer whatever ctx says.
 func (k *keychainItem) Request(context.Context) (perm.State, error) {
-	st, err := k.request()
+	if k.opened() != nil {
+		return perm.Allowed, nil
+	}
+	raw, err := k.st.Ask(localVaultKey)
+	st, err := k.stands(raw, err, true)
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	k.refused = st == perm.Denied
 	return st, err
-}
-
-func (k *keychainItem) request() (perm.State, error) {
-	if k.opened() == nil {
-		raw, err := k.st.Ask(localVaultKey)
-		if st, err := k.stands(raw, err, true); !st.Given() {
-			return st, err
-		}
-	}
-	for _, key := range k.waiting() {
-		if k.entry(key).Given() {
-			continue // the prompt before was enough
-		}
-		err := error(ErrSecretNotFound)
-		if key != "" {
-			_, err = k.st.Ask(key)
-		}
-		if errors.Is(err, ErrSecretNotFound) {
-			// There is nothing to read, only the keychain is locked:
-			// reading what is there has the user unlock it.
-			if _, err = k.st.Ask(localVaultKey); err == nil {
-				err = k.st.Writable()
-			}
-		}
-		switch {
-		case err == nil:
-			k.forget(key)
-		case errors.Is(err, ErrSecretLocked), errors.Is(err, ErrSecretNotFound):
-			return perm.Denied, nil // the latter: there is nothing to unlock it with
-		default:
-			return perm.Unknown, err
-		}
-	}
-	if st := k.look(); st != perm.NotAsked {
-		return st, nil
-	}
-	return perm.Denied, nil // an entry was refused meanwhile
 }
 
 // OpenSettings implements perm.Item: there is no such page.
@@ -237,51 +187,6 @@ func (k *keychainItem) makeKey(ask bool) error {
 	return err
 }
 
-// entry is whether what was refused about key (waits) would be now.
-func (k *keychainItem) entry(key string) perm.State {
-	err := error(ErrSecretNotFound)
-	if key != "" {
-		_, err = k.st.Get(key)
-	}
-	if errors.Is(err, ErrSecretNotFound) {
-		err = k.st.Writable()
-	}
-	switch {
-	case errors.Is(err, ErrSecretLocked):
-		return perm.Denied
-	case errors.Is(err, keychain.ErrNoAnswer):
-		return perm.Unknown
-	}
-	k.forget(key) // another error is none that the user could help
-	return perm.Allowed
-}
-
-func (k *keychainItem) waiting() []string {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	return slices.Sorted(maps.Keys(k.waits))
-}
-
-func (k *keychainItem) forget(key string) {
-	k.mu.Lock()
-	defer k.mu.Unlock()
-	delete(k.waits, key)
-}
-
-// note keeps what an access to key by the service came to.
-func (k *keychainItem) note(key string, err error) {
-	if errors.Is(err, ErrSecretLocked) {
-		k.mu.Lock()
-		defer k.mu.Unlock()
-		if k.waits == nil {
-			k.waits = map[string]bool{}
-		}
-		k.waits[key] = true
-	} else if err == nil {
-		k.forget(key)
-	}
-}
-
 func (k *keychainItem) open(v *profile.Vault) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
@@ -308,41 +213,15 @@ func keychainAtStart(vaultErr error) perm.State {
 	return perm.Unknown // no answer in time, or an error of the system
 }
 
-// watchedSecrets is the keychain as the service uses it: what it refuses
-// makes perm.Keychain missing.
-type watchedSecrets struct {
-	SecretStore
-	k *keychainItem
-}
-
-// isCopy reports whether key is a link or a node's credential. Lanflow has
-// those on its disk too, so the user is not asked about each of them.
-func isCopy(key string) bool {
-	return strings.HasPrefix(key, "sub-") || strings.HasPrefix(key, "node-")
-}
-
-func (w watchedSecrets) Get(key string) ([]byte, error) {
-	v, err := w.SecretStore.Get(key)
-	if !isCopy(key) {
-		w.k.note(key, err)
-	}
-	return v, err
-}
-
-func (w watchedSecrets) Set(key string, value []byte) error {
-	err := w.SecretStore.Set(key, value)
-	if isCopy(key) {
-		key = ""
-	}
-	w.k.note(key, err)
-	return err
-}
-
 // authNeeded makes an AuthError of err, of an API method, when the keychain
-// refused: the page asks the user and calls again.
+// refused: the page asks the user and calls again. The key comes first; for an
+// entry of an earlier version beside it that is perm.MergeKeychain.
 func (s *Service) authNeeded(err error) error {
 	if errors.Is(err, ErrSecretLocked) {
 		if aerr := s.needPermission(perm.Keychain); aerr != nil {
+			return aerr
+		}
+		if aerr := s.needOp(perm.MergeKeychain); aerr != nil {
 			return aerr
 		}
 	}
@@ -350,8 +229,7 @@ func (s *Service) authNeeded(err error) error {
 }
 
 // keyCame reports whether there is a key that is not in use yet: found where
-// it was lost before, or made in its place, when the permission was not missing,
-// or allowed while another entry is still refused, when it stays missing.
+// it was lost before, or made in its place, when the permission was not missing.
 func (s *Service) keyCame() bool {
 	k, ok := s.d.perms[perm.Keychain].(*keychainItem)
 	return ok && s.localVault() == nil && k.opened() != nil
@@ -363,15 +241,13 @@ func (s *Service) keychainGiven(ctx context.Context) error {
 	came := s.unlock()
 	s.opMu.Unlock()
 	err := s.sealStored(ctx)
+	s.retrySecrets() // the core takes the auth key of Tailscale
 	if came {
 		s.keyInUse()
 	}
 	s.keyEntered() // there may be no key at all
-	s.retrySecrets()
-	// Now, too: with automatic sync off nothing else comes to it.
-	if due, pw := s.webdavDue(); due && pw != "" {
-		_, _ = s.takePassword(passwordOffer{from: passwordDue})
-	}
+	s.secretsCame()
+	s.secretsWait()
 	return err
 }
 
@@ -425,6 +301,9 @@ func (s *Service) sealStored(context.Context) error {
 	if st, ok := s.d.store.(interface{ Reseal() error }); ok {
 		err = errors.Join(err, st.Reseal())
 	}
+	if s.secrets != nil {
+		err = errors.Join(err, s.secrets.seal())
+	}
 	return errors.Join(err, s.sealBackups())
 }
 
@@ -433,8 +312,8 @@ func (s *Service) sealStored(context.Context) error {
 func (s *Service) retrySecrets() {
 	for _, sl := range []*secretSlot{s.webdavSlot(), s.webdavBackupKeySlot(), s.tokenSlot(), s.tsKeySlot()} {
 		sl.mu.Lock()
-		if sl.err != nil {
-			sl.err, sl.asked = nil, false
+		if sl.err != nil || sl.lost {
+			sl.err, sl.asked, sl.lost, sl.loaded = nil, false, false, false
 		}
 		sl.mu.Unlock()
 	}

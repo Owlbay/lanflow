@@ -149,8 +149,8 @@ func TestSecretsAsk(t *testing.T) {
 	}
 }
 
-// AskSet stores the first entry where that takes a prompt. Set and Writable
-// say so, and do not prompt.
+// AskSet stores the first entry where that takes a prompt. Set says so, and
+// does not prompt.
 func TestSecretsAskSet(t *testing.T) {
 	cur, old := newAskedSecrets(false), newAskedSecrets(false)
 	cur.shut = true
@@ -158,18 +158,12 @@ func TestSecretsAskSet(t *testing.T) {
 	if err := st.Set("k", []byte("v")); !errors.Is(err, app.ErrSecretLocked) {
 		t.Errorf("Set = %v", err)
 	}
-	if err := st.Writable(); !errors.Is(err, app.ErrSecretLocked) {
-		t.Errorf("Writable = %v", err)
-	}
 	if err := st.AskSet("k", []byte("v")); !errors.Is(err, app.ErrSecretLocked) || len(cur.m) != 0 {
 		t.Errorf("refused: %v, stored %v", err, cur.m)
 	}
 	cur.allow = true
 	if err := st.AskSet("k", []byte("v")); err != nil || string(cur.m["k"]) != "v" {
 		t.Errorf("allowed: %v, stored %v", err, cur.m)
-	}
-	if err := st.Writable(); err != nil {
-		t.Errorf("Writable afterwards = %v", err)
 	}
 	if _, ok := any(st).(app.SecretAsker); !ok {
 		t.Error("no app.SecretAsker")

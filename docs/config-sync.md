@@ -273,9 +273,11 @@ iCloud 可能只留下占位文件 `.lanflow.yaml.icloud`。此时 Lanflow 运�
 
 ## 密钥
 
+- macOS 和 Linux 的系统钥匙串里只有一条本机主密钥（键 `local-vault-key`；抓包私钥另由解密进程保管）。下面写「存入钥匙串」的内容，在这两个平台上用主密钥加密后存 `<数据目录>/secrets.json`（0600），键名不变。旧版本的钥匙串条目在第一次用到时逐条移过来：写入并读回核对后才删除旧条目。这个文件不进同步、数据包、备份和诊断。其他平台仍各存各的。步骤见 `internal/app/localsecrets.go`。
 - 订阅链接以 `sub-<订阅 ID>` 为键存入系统钥匙串（macOS 登录钥匙串，Windows 凭据管理器，经 MyGo 的 Secrets 模块），文件只写 `keychain:sub-<id>`。本机的 `profiles.json` 仍保留自己的一份链接（与之前一样，权限 0600）。同一次运行中已写入的值不重复写钥匙串。
 - 手动节点的凭据字段（`password`、`uuid`、`token`、`authStr`、`ssOptsPassword`、`obfsPassword`）以 `node-<节点 ID>-<字段名>` 为键存入系统钥匙串，文件写 `keychain:node-<id>-<field>`；本机的 `manual-nodes.json` 仍保留一份（权限 0600）。另一台设备缺少钥匙串条目时，节点照常保留但跳过下发给内核（在 `MissingNodeSecrets` 中提示），待重新填写凭据或解锁同步口令后恢复。
 - WebDAV 密码本来就在钥匙串（键 `webdav-password`）；设置了密码时文件写 `webdavPassword: keychain:webdav-password`。
+- 读文件时，引用只认所在字段的那一种键：订阅链接认 `sub-…`，节点凭据认 `node-…`，WebDAV 密码认 `webdav-password`。别的引用当作本机没有，这样能写同步文件的人读不到也动不了本机的其他密码和主密钥。
 - 另一台设备读到本机钥匙串没有的引用时，**不报错**：该订阅照常出现在列表里，标为「需要重新输入链接」（`Subscription.NeedsURL`），更新和自动更新跳过并提示；在「编辑」里填入链接后恢复，链接随后写入本机钥匙串。设置页横幅列出这些订阅；手动节点凭据或 WebDAV 密码缺失也会提示。引用保留在文件里，不会因为本机没有值而被删掉。
 - 本机数据文件里的密文（`profiles.json`、`manual-nodes.json`、`settings.json`）解不开时（钥匙串被拒绝、密钥条目丢失），配置同步暂停：不加载也不写入，状态里说明原因；WebDAV 备份和导出同样停用。否则缺了代理认证、链接和凭据的配置会同步到其他设备。解不开的密文原样留在本机，拿到密钥后重启即恢复（`internal/app/vaultlock.go`）。
 - 文件里也接受明文 `https://` 链接和手动节点明文凭据（人或 agent 手写时）；加载后密钥存入钥匙串，文件重写为引用。

@@ -22,6 +22,9 @@ import (
 
 func allowKeychain(s *Service) error { return s.RequestPermissions([]Permission{perm.Keychain}) }
 
+// mergeEntries is the user's click for the entries of earlier versions.
+func mergeEntries(s *Service) error { return s.RunPermissionOp(perm.MergeKeychain) }
+
 // allowing is a keychain with the key of l that the user allows once asked.
 func (l *lockedData) allowing() *lockedKeychain {
 	ks := newLockedKeychain(l.ks.m)
@@ -866,22 +869,22 @@ func TestUnsealedOver(t *testing.T) {
 
 // TestKeyGivenOtherEntryRefused: the user allows the key and refuses the next
 // entry. The key is in use at once, what needs nothing else goes on, and the
-// permission still stands as refused.
+// entry is still left to the user.
 func TestKeyGivenOtherEntryRefused(t *testing.T) {
 	l := newLockedData(t, nil)
 	ks := newLockedKeychain(l.ks.m)
 	ks.m[webdavSecretKey] = "of another build"
 	ks.onlyKey()
 	s, _ := l.openWithSecrets(ks)
-	if err := s.SetWebDAVPassword("pw"); !heldBack(err) {
-		t.Fatalf("the password was stored: %v", err)
+	if err := s.authNeeded(second(s.loadPassword())); !heldBack(err) {
+		t.Fatalf("the password = %v", err)
 	}
 	if _, err := s.AggregateSpec(l.aggID); !heldBack(err) {
 		t.Fatalf("the sources = %v", err)
 	}
-	must(t, allowKeychain(s))
-	if ks.asked() != 2 {
-		t.Errorf("asked for %v", ks.asks)
+	must(t, allowKeychain(s)) // which asks about the key alone
+	if err := mergeEntries(s); !heldBack(err) || ks.asked() != 2 {
+		t.Errorf("the entry = %v, asked for %v", err, ks.asks)
 	}
 	if spec, err := s.AggregateSpec(l.aggID); err != nil || spec.Sources[0].URL != lockedAgg {
 		t.Errorf("the sources = %+v, %v", spec, err)
@@ -889,21 +892,25 @@ func TestKeyGivenOtherEntryRefused(t *testing.T) {
 	if u := s.Unreadable(); u.Count() != 0 || s.localVault() == nil {
 		t.Errorf("Unreadable = %+v", u)
 	}
-	if err := s.SetWebDAVPassword("pw"); !heldBack(err) {
+	if err := s.authNeeded(second(s.loadPassword())); !heldBack(err) {
 		t.Errorf("the password = %v", err)
 	}
-	if p := s.Permissions(); len(p) != 1 || p[0].State != perm.Denied || p[0].Problem != "" {
+	s.wg.Wait()
+	if p := s.Permissions(); len(p) != 1 || p[0].State != perm.Allowed || !slices.Equal(p[0].Ops, []PermissionOp{perm.MergeKeychain}) || p[0].Problem != "" {
 		t.Errorf("permissions = %+v", p)
 	}
-	if err := allowKeychain(s); !heldBack(err) { // the key is there: this no is all there was
-		t.Errorf("asked once more = %v", err)
+	must(t, allowKeychain(s))
+	if ks.asked() != 2 {
+		t.Errorf("asked for %v", ks.asks)
 	}
 	ks.mu.Lock()
 	ks.user, ks.always = func() error { return nil }, true
 	ks.mu.Unlock()
-	must(t, allowKeychain(s))
-	must(t, s.SetWebDAVPassword("pw"))
-	if p := s.Permissions(); len(p) != 1 || p[0].State != perm.Allowed {
+	must(t, mergeEntries(s))
+	if pw, err := s.loadPassword(); pw != "of another build" {
+		t.Errorf("the password = %q, %v", pw, err)
+	}
+	if p := s.Permissions(); len(p) != 1 || p[0].State != perm.Allowed || len(p[0].Ops) != 0 {
 		t.Errorf("permissions = %+v", p)
 	}
 }
@@ -926,8 +933,7 @@ func otherRefused(t *testing.T, s *Service) {
 	t.Helper()
 	s.WebDAVInfo()
 	s.wg.Wait()
-	_ = s.lookAtPermission(perm.Keychain)
-	if err := s.needPermission(perm.Keychain); !heldBack(err) {
+	if err := s.authNeeded(ErrSecretLocked); !heldBack(err) {
 		t.Fatalf("the other entry is not refused: %v", err)
 	}
 }
@@ -956,7 +962,7 @@ func TestKeyLostOtherEntryRefused(t *testing.T) {
 			if st := s.Status(); st.Core != model.CoreRunning || st.NeedsKeychain {
 				t.Errorf("core %v, %q, NeedsKeychain %v", st.Core, st.CoreError, st.NeedsKeychain)
 			}
-			if err := allowKeychain(s); !heldBack(err) {
+			if err := mergeEntries(s); !heldBack(err) {
 				t.Errorf("the other entry refused = %v", err)
 			}
 			told("after a no")

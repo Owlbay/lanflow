@@ -560,3 +560,68 @@ func TestLoadsAsk(t *testing.T) {
 		})
 	}
 }
+
+// A password that is lost can be cleared where it would be entered: one that the
+// user has no use for would else keep a new key from being made.
+func TestLostPasswordCleared(t *testing.T) {
+	all := []string{model.UnreadableFeedback, model.UnreadableTailscale, model.UnreadableWebDAV}
+	for name, x := range map[string]struct {
+		clear string
+		form  env.Form
+		open  func(p *Page)
+	}{
+		model.UnreadableWebDAV:              {"清除密码", env.FormDesktop, func(p *Page) { p.tab, p.f2.davOpen = tabSync, true }},
+		model.UnreadableFeedback:            {"清除令牌", env.FormDesktop, func(p *Page) { p.tab, p.fbk.open = tabAbout, true }},
+		model.UnreadableTailscale:           {"清除 Auth key", env.FormDesktop, func(p *Page) { p.tab, p.tsBuiltin.open = tabTUN, true }},
+		model.UnreadableWebDAV + " phone":   {"清除密码", env.FormPhone, func(p *Page) { p.pushPage("密码", p.phoneDavPassword) }},
+		model.UnreadableFeedback + " phone": {"清除令牌", env.FormPhone, func(p *Page) { p.pushPage("访问令牌", p.phoneFeedbackToken) }},
+	} {
+		f := fake.NewInstant()
+		if err := f.SetFeedbackToken(""); err != nil { // another test's
+			t.Fatal(err)
+		}
+		id := strings.TrimSuffix(name, " phone")
+		for _, lost := range []bool{false, true} {
+			u := model.Unreadable{}
+			if lost {
+				u = model.Unreadable{Reason: model.UnreadableMissing, Passwords: all}
+			}
+			f.SetUnreadable(u, 0)
+			e, r := testEnv(f)
+			e.SetForm(x.form)
+			p := New(e)
+			x.open(p)
+			tt := ui.NewTester(envtest.Themed(x.form, p.View), 1000, 1600)
+			tt.Frame()
+			tt.Frame()
+			if tt.HasText(x.clear) != lost {
+				t.Errorf("%s, lost %v: %q", name, lost, tt.Texts())
+				continue
+			}
+			if !lost {
+				continue
+			}
+			if err := tt.Click(x.clear); err != nil {
+				t.Fatal(err)
+			}
+			tt.Frame()
+			if left := f.Unreadable().Passwords; len(left) != 2 || slices.Contains(left, id) || len(r.toasts) != 0 {
+				t.Errorf("%s: left %q, said %q", name, left, r.toasts)
+			}
+		}
+	}
+}
+
+// A password that is lost keeps no export back: none is in the file.
+func TestExportWithoutPassword(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	f.SetUnreadable(model.Unreadable{Reason: model.UnreadableMissing, Passwords: []string{model.UnreadableFeedback}}, 0)
+	for name, reading := range map[string]func(func()){"pack": p.readingAll, "config": p.readingConfig} {
+		did := false
+		if reading(func() { did = true }); !did {
+			t.Errorf("%s: not exported", name)
+		}
+	}
+}

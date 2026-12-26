@@ -73,8 +73,8 @@ Mihomo 懒启动 tsnet：第一条连接或 DNS 查询到达出站时才启动�
 每次（重新）启动后的 3 分钟内（或直到读到地址）这条流用 debug 级别，之后改回 info。
 状态在 `Status.Tailscale.Builtin`，agent 经 `TailscaleReport`（MCP `tailscale_report`）读到状态、登录链接、地址和需要处理的事项。
 
-没有 auth key 时用户点「登录…」在浏览器完成登录；auth key 由用户在「内置 Tailscale › 配置…」填写，存系统钥匙串
-（`tailscale-auth-key`，没有钥匙串时为数据目录下混淆的 `tailscale-auth-key.secret`），合成时写入运行配置。
+没有 auth key 时用户点「登录…」在浏览器完成登录；auth key 由用户在「内置 Tailscale › 配置…」填写，存本机（[config-sync.md 密钥](config-sync.md#密钥)；
+键 `tailscale-auth-key`，没有钥匙串时为数据目录下混淆的 `tailscale-auth-key.secret`），合成时写入运行配置。
 `SetTailscaleAuthKey` 只供窗口调用（`LevelUI`），agent 不能设置凭据。已登录的节点会忽略 auth key。
 
 「退出登录…」把 `StateGen` 加一：节点换用新的状态目录 `tailscale-N` 重新登录，用户数据目录里的旧目录被删除；

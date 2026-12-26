@@ -1194,7 +1194,7 @@ func (s *Service) missingSecrets(doc syncfile.Doc) missingInfo {
 			m.nodes = append(m.nodes, n.Name)
 		}
 	}
-	if doc.WebDAVPassword != "" && !s.WebDAVInfo().HasPassword && s.resolveRef(doc.WebDAVPassword) == "" {
+	if doc.WebDAVPassword != "" && !s.WebDAVInfo().HasPassword && s.resolveRef(doc.WebDAVPassword, refWebDAV) == "" {
 		m.webdav = true
 	}
 	return m

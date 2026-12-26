@@ -449,7 +449,9 @@ func (p *Page) submitExport(x *dataExportDialog) {
 // readingAll does then, an export of a data bundle, once all that is stored can
 // be read; until then the form stays.
 func (p *Page) readingAll(then func()) {
-	p.e.Reading("export-pack", func(model.Unreadable) bool { return true }, then, nil)
+	p.e.Reading("export-pack", func(u model.Unreadable) bool {
+		return u.Auth || len(u.Links)+len(u.Nodes)+len(u.Aggregates) > 0 // no password is in one
+	}, then, nil)
 }
 
 // confirmPlainExport asks before a pack is written that anyone can read.

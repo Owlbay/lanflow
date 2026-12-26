@@ -159,7 +159,7 @@ func (p *Page) phoneFeedbackToken(c *ui.Context) {
 		}
 	}, env.RowGroupOptions{Note: i18n.T("可选，保存在本机的安全存储中")})
 	wideSubmit(c, env.Btn{Kind: env.Primary, Label: i18n.T("保存"), Disabled: strings.TrimSpace(f.token) == "", OnClick: save})
-	if set {
+	if set || p.lost(model.UnreadableFeedback) {
 		env.RowGroup(c.Key("clear"), func() {
 			env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("清除令牌"), OnClick: func() {
 				p.sub = nil
@@ -205,15 +205,12 @@ func (p *Page) feedbackConfigDialog(c *ui.Context, t *ui.Theme, s model.Settings
 					env.RowInputOptions{Label: i18n.T("上报地址"), Placeholder: "https://feedback.example.com"}, saveEndpoint))
 			})
 			tokNote := i18n.T("可选，保存在系统凭据管理器中")
-			switch {
-			case e.Mobile:
+			if !e.Windows {
 				tokNote = i18n.T("可选，保存在本机的安全存储中")
-			case e.Mac:
-				tokNote = i18n.T("可选，保存在系统钥匙串中")
 			}
 			env.RowGroup(c, func() {
 				secretRow(c, i18n.T("访问令牌"), i18n.T("输入令牌"), f.tokenSession, &f.token, info.TokenSet, func() { p.saveFeedbackToken(nil) })
-				if info.TokenSet {
+				if info.TokenSet || p.lost(model.UnreadableFeedback) {
 					env.RowAction(c, env.Btn{Label: i18n.T("清除令牌"), OnClick: p.clearFeedbackToken})
 				}
 			}, env.RowGroupOptions{Note: tokNote})

@@ -627,7 +627,11 @@ func (e *Env) permissionQuestion(key permissionKey) permissionQuestion {
 	case perm.RemoveCertificate:
 		return permissionQuestion{title: i18n.T("移除抓包根证书"), body: i18n.T("从系统信任中移除这张根证书。系统会要求确认。"), ok: i18n.T("移除"), danger: true}
 	case perm.MergeKeychain:
-		return permissionQuestion{title: i18n.T("合并已保存的密码"), body: i18n.T("把已保存的密码合并到一处，macOS 可能连续询问几次。"), ok: goOn}
+		body := i18n.T("把已保存的密码合并到一处，系统可能连续询问几次。")
+		if e.Mac {
+			body = i18n.T("把已保存的密码合并到一处，macOS 可能连续询问几次。")
+		}
+		return permissionQuestion{title: i18n.T("合并已保存的密码"), body: body, ok: goOn}
 	}
 	switch key.id {
 	case perm.Keychain:

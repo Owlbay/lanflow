@@ -509,6 +509,47 @@ func TestPermissionOps(t *testing.T) {
 	}
 }
 
+// A click that needs a password of an earlier version asks about the key, says
+// then that the passwords are merged, and goes on.
+func TestKeyThenMerge(t *testing.T) {
+	w := newPermWindow()
+	w.api.SetPermission(perm.Keychain, perm.NotAsked, false, perm.MergeKeychain)
+	needs := []error{
+		&app.AuthError{Permission: perm.Keychain, State: perm.NotAsked},
+		&app.AuthError{Permission: perm.Keychain, State: perm.Allowed, Op: perm.MergeKeychain},
+		nil,
+	}
+	n, done := 0, 0
+	w.WithKey(env.KeyWork{Name: "test-webdav", Do: func() error { n++; return needs[n-1] }, Done: func(err error) {
+		if err != nil {
+			t.Error(err)
+		}
+		done++
+	}})
+	for i, want := range []string{"需要访问钥匙串", "把已保存的密码合并到一处，macOS 可能连续询问几次。"} {
+		if len(w.asked) != i+1 || !strings.Contains(w.asked[i], want) {
+			t.Fatalf("asked %q, want %q", w.asked, want)
+		}
+		w.agree()
+	}
+	if n != 3 || done != 1 {
+		t.Errorf("done %d times, told %d times", n, done)
+	}
+}
+
+// It is macOS that asks on a Mac alone.
+func TestWhoAsksToMerge(t *testing.T) {
+	for mac, who := range map[bool]string{true: "macOS 可能连续询问几次。", false: "系统可能连续询问几次。"} {
+		w := newPermWindow()
+		w.Mac = mac
+		w.api.SetPermission(perm.Keychain, perm.Allowed, false, perm.MergeKeychain)
+		w.PermissionOpNote(perm.MergeKeychain).OnTap()
+		if len(w.asked) != 1 || !strings.Contains(w.asked[0], who) {
+			t.Errorf("mac %v: %q, want %q", mac, w.asked, who)
+		}
+	}
+}
+
 // The switch to another core says that TUN runs only when it does, in the
 // question and in the line alike.
 func TestCoreQuestionWithTUN(t *testing.T) {

@@ -203,7 +203,7 @@ func (p *Page) phoneDavPassword(c *ui.Context) {
 		}
 	}, env.RowGroupOptions{Note: davPasswordNote(e, info)})
 	wideSubmit(c, env.Btn{Kind: env.Primary, Label: i18n.T("保存"), Disabled: f.davPass == "", OnClick: save})
-	if info.HasPassword {
+	if info.HasPassword || p.lost(model.UnreadableWebDAV) {
 		env.RowGroup(c.Key("clear"), func() {
 			env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("清除密码"), OnClick: func() {
 				p.sub = nil
@@ -281,11 +281,11 @@ func davPasswordNote(e *env.Env, info model.WebDAVInfo) string {
 	case e.Mobile:
 		return mobilePasswordStore(info)
 	case e.Mac && file:
-		return i18n.T("本机没有可用的钥匙串：密码经混淆后保存在设置目录（仅当前用户可读），并非加密")
-	case e.Mac:
-		return i18n.T("保存在系统钥匙串中")
+		return i18n.T("本机没有可用的钥匙串：密码保存在设置目录（仅当前用户可读），没有加密")
+	case !e.Windows && !file:
+		return i18n.T("保存在本机的安全存储中")
 	case file:
-		return i18n.T("本机没有可用的凭据管理器：密码经混淆后保存在设置目录（仅当前用户可读），并非加密")
+		return i18n.T("本机没有可用的凭据管理器：密码保存在设置目录（仅当前用户可读），没有加密")
 	}
 	return i18n.T("保存在系统凭据管理器中")
 }
@@ -325,7 +325,7 @@ func (p *Page) backupConfigDialog(c *ui.Context, _ *ui.Theme, s model.Settings, 
 			})
 			env.RowGroup(c, func() {
 				secretRow(c, i18n.T("密码"), i18n.T("输入新密码"), f.davPassSession, &f.davPass, info.HasPassword, func() { p.setDavPassword(f.davPass, nil) })
-				if info.HasPassword {
+				if info.HasPassword || p.lost(model.UnreadableWebDAV) {
 					env.RowAction(c, env.Btn{Label: i18n.T("清除密码"), OnClick: func() { p.setDavPassword("", nil) }})
 				}
 			}, env.RowGroupOptions{Note: davPasswordNote(e, info)})

@@ -134,6 +134,9 @@ type Service struct {
 	cs    configSyncState               // configuration sync (configsync.go); its own locks
 	dbs   dataBundleState               // data bundle sync and .lanflow packs (databundle.go); its own locks
 	vault atomic.Pointer[profile.Vault] // optional local at-rest field cipher backed by OS keychain (configsecrets.go)
+	// secrets are the passwords sealed with it, nil where the system keeps
+	// them itself (localsecrets.go).
+	secrets *localSecrets
 
 	// what the vault does not open (vaultlock.go); unlock writes them, the
 	// second with opMu held.
@@ -444,15 +447,21 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	}
 	// Without a prompt, and with an answer within seconds: without the key
 	// everything else starts all the same (vaultlock.go).
-	hasSealed := sealedOnDisk(o.DataDir, d.store)
+	var secrets *localSecrets
+	st, asks := Secrets.(SecretAsker)
+	if asks = asks && d.perms[perm.Keychain] == nil; asks {
+		secrets = newLocalSecrets(o.DataDir, st)
+	}
+	hasSealed := sealedOnDisk(o.DataDir, d.store, secrets)
 	vault, vaultErr := loadOrCreateLocalVault(Secrets, hasSealed)
-	if st, ok := Secrets.(SecretAsker); ok && d.perms[perm.Keychain] == nil {
+	if asks {
 		d.perms = maps.Clone(d.perms)
 		k := &keychainItem{st: st, hasSealed: hasSealed, vault: vault}
 		if vaultErr != nil && keychainAtStart(vaultErr) == "" {
 			k.lost = vaultErr
 		}
 		d.perms[perm.Keychain] = k
+		secrets.k = k
 	}
 	var storeVaultErr error
 	if vault != nil {
@@ -504,6 +513,13 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	})
 	s.lists = iplist.New(iplist.Options{Dir: filepath.Join(o.CacheDir, ipIntelDir), Now: func() time.Time { return s.d.now() }})
 	s.vault.Store(vault)
+	if asks {
+		s.secrets, secrets.s = secrets, s
+		s.d.permOps = maps.Clone(d.permOps)
+		s.d.permOps[perm.MergeKeychain] = permOp{run: s.mergeKeychain,
+			needed: func(context.Context) bool { return len(secrets.waiting()) > 0 },
+			after:  func(context.Context) error { s.secretsCame(); return nil }}
+	}
 	if _, ok := d.perms[perm.Keychain].(*keychainItem); ok {
 		if d.permGiven[perm.Keychain] == nil {
 			s.d.permGiven = maps.Clone(d.permGiven)
@@ -519,7 +535,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if ls, ok := d.store.(lockedStore); ok {
 		lockedParts = ls.Locked()
 	}
-	s.locked.Store(len(sealedAuth) > 0 || lockedParts != (profile.Locked{}))
+	s.locked.Store(len(sealedAuth) > 0 || lockedParts != (profile.Locked{}) || len(secrets.unreadable(vault)) > 0)
 	s.vaultErr = vaultErr
 	s.initCertificate()
 	nw.clock = func() time.Time { return s.d.now() }

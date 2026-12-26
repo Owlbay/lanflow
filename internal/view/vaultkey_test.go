@@ -153,7 +153,7 @@ func TestRefillList(t *testing.T) {
 		tt.ClickAt(at.X+at.W/2, at.Y+at.H/2)
 		settleToast(tt)
 	}
-	if !tt.HasText("本机的加密密钥不见了。") || !tt.HasText("代理认证、2 个订阅链接和 2 个节点密码要重新填写。\n1 个聚合订阅要重新创建。") {
+	if !tt.HasText("本机的加密密钥不见了。") || !tt.HasText("代理认证、2 个订阅链接、2 个节点密码和 3 个其他密码要重新填写。\n1 个聚合订阅要重新创建。") {
 		t.Fatalf("banner: %q", tt.Texts())
 	}
 	open("备用机场")
@@ -172,6 +172,17 @@ func TestRefillList(t *testing.T) {
 	if s.Page() != env.Settings || !saysPart(tt, "请重新填写代理认证") {
 		t.Errorf("the authentication: on %s, %q", s.Page(), tt.Texts())
 	}
+	for row, there := range map[string]string{"WebDAV 密码": "WebDAV 网盘", "Tailscale Auth key": "内置 Tailscale", "反馈上报的访问令牌": "反馈上报"} {
+		open(row)
+		if s.Page() != env.Settings || !tt.HasText(there) {
+			t.Errorf("%s: on %s, %q", row, s.Page(), tt.Texts())
+		}
+	}
+	for _, store := range []error{api.SetWebDAVPassword("again"), api.SetTailscaleAuthKey("tskey-again"), api.SetFeedbackToken("again")} {
+		if store != nil {
+			t.Fatal(store)
+		}
+	}
 	n := model.ManualNode{ID: nodes[1].ID, Name: nodes[1].Name, Type: model.ProxyTypeSS, Server: "203.0.113.7", Port: 8388, Cipher: "aes-128-gcm", Password: "again"}
 	if _, err := api.SaveManualNode(n); err != nil {
 		t.Fatal(err)
@@ -180,6 +191,27 @@ func TestRefillList(t *testing.T) {
 	settleToast(tt)
 	if !saysPart(tt, "2 个订阅链接和 1 个节点密码") {
 		t.Errorf("after one was entered: %q", tt.Texts())
+	}
+}
+
+// TestRefillPasswords: passwords that are all there is to enter are named.
+func TestRefillPasswords(t *testing.T) {
+	api, s, tt := newSketch(t)
+	api.SetUnreadable(model.Unreadable{Reason: model.UnreadableChanged, Passwords: []string{model.UnreadableFeedback, model.UnreadableTailscale, model.UnreadableWebDAV}}, 0)
+	s.navigate(env.Subs, "")
+	settleToast(tt)
+	if !tt.HasText("反馈上报的访问令牌、Tailscale Auth key、WebDAV 密码要重新填写。") {
+		t.Fatalf("banner: %q", tt.Texts())
+	}
+	if err := api.SetTailscaleAuthKey("tskey-again"); err != nil {
+		t.Fatal(err)
+	}
+	if err := api.SetFeedbackToken("again"); err != nil {
+		t.Fatal(err)
+	}
+	settleToast(tt)
+	if !tt.HasText("WebDAV 密码要重新填写。") {
+		t.Errorf("one left: %q", tt.Texts())
 	}
 }
 

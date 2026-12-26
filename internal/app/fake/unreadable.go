@@ -19,7 +19,7 @@ type unreadable struct {
 // opens, until the keychain is given (perm.Keychain has to stand first, with
 // UnreadableWaiting), or it is entered again.
 func (f *Fake) SetUnreadable(u model.Unreadable, backups int) {
-	u.Links, u.Nodes, u.Aggregates = slices.Clone(u.Links), slices.Clone(u.Nodes), slices.Clone(u.Aggregates)
+	u = cloneUnreadable(u)
 	f.mu.Lock()
 	f.locked = unreadable{Unreadable: u, backups: backups, links: map[string]string{}}
 	for _, it := range u.Links {
@@ -37,9 +37,23 @@ func (f *Fake) SetUnreadable(u model.Unreadable, backups int) {
 func (f *Fake) Unreadable() model.Unreadable {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	u := f.locked.Unreadable
+	return cloneUnreadable(f.locked.Unreadable)
+}
+
+func cloneUnreadable(u model.Unreadable) model.Unreadable {
 	u.Links, u.Nodes, u.Aggregates = slices.Clone(u.Links), slices.Clone(u.Nodes), slices.Clone(u.Aggregates)
+	u.Passwords = slices.Clone(u.Passwords)
 	return u
+}
+
+// storePassword is do with set for the password name of model.Unreadable.
+func (f *Fake) storePassword(name, value string, set func()) error {
+	if value != "" {
+		if err := f.needKey(name); err != nil {
+			return err
+		}
+	}
+	return f.do(func() error { set(); f.enteredLocked(name); return nil }, app.TopicSettings)
 }
 
 // NewLocalKey implements app.API.
@@ -65,14 +79,14 @@ func (f *Fake) unlockLocked() {
 	f.locked, f.st.AuthLocked = unreadable{}, false
 }
 
-// needKey is what stops storing the link or the credentials of id, "" for
-// something new.
+// needKey is what stops storing the link or the credentials of id, or the
+// password of that name, "" for something new.
 func (f *Fake) needKey(id string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if u := f.locked; u.Backups > 0 {
 		return &app.NewKeyError{Backups: u.Backups}
-	} else if u.backups > 0 && u.Reason != model.UnreadableWaiting && (u.Count() == 0 || u.Count() == 1 && slices.ContainsFunc(slices.Concat(u.Links, u.Nodes), is(id))) {
+	} else if u.backups > 0 && u.Reason != model.UnreadableWaiting && (u.Count() == 0 || u.Count() == 1 && (slices.ContainsFunc(slices.Concat(u.Links, u.Nodes), is(id)) || slices.Contains(u.Passwords, id))) {
 		return &app.NewKeyError{Backups: u.backups}
 	}
 	return nil
@@ -86,6 +100,7 @@ func is(id string) func(model.UnreadableItem) bool {
 func (f *Fake) enteredLocked(id string) {
 	u := &f.locked
 	u.Links, u.Nodes, u.Aggregates = slices.DeleteFunc(u.Links, is(id)), slices.DeleteFunc(u.Nodes, is(id)), slices.DeleteFunc(u.Aggregates, is(id))
+	u.Passwords = slices.DeleteFunc(u.Passwords, func(name string) bool { return name == id })
 	if s := f.sub(id); s != nil {
 		s.NeedsURL, s.LinkLocked = false, false
 	}

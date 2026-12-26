@@ -27,6 +27,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/syncfile"
 )
 
@@ -39,9 +40,9 @@ import (
 // .json and still restore). Restore downloads, decrypts in memory when
 // encrypted (never writing plaintext secrets to disk), and imports through
 // importSettingsBytes so every part is validated like a manual import.
-// Both the WebDAV password and the derived backup master key live in the
-// system keychain through Secrets (wired by main) and, where the system
-// has none, obfuscated in a 0600 file of the data directory.
+// Both the WebDAV password and the derived backup master key are in the
+// SecretStore of the service (secretStore) and, where the system has no
+// keychain, obfuscated in a 0600 file of the data directory.
 
 const (
 	backupPrefix          = "lanflow-backup-"
@@ -64,7 +65,9 @@ const (
 //
 // None of the three makes the system ask the user. What it would ask about is
 // ErrSecretLocked, and Set leaves an entry alone that Get cannot read
-// (keychain.go; SecretAsker for a click of the user).
+// (keychain.go; SecretAsker for a click of the user). Where the system does ask,
+// the service has the local vault key alone in it, and the rest in a file
+// (localsecrets.go).
 type SecretStore interface {
 	Get(key string) ([]byte, error)
 	Set(key string, value []byte) error
@@ -109,11 +112,14 @@ func (s *Service) webdavBackupKeySlot() *secretSlot {
 // (or 0600 file fallback). ok is false when no backup passphrase is set.
 func (s *Service) loadBackupKey(user bool) (masterKey, masterSalt []byte, ok bool, err error) {
 	raw, err := s.readSecret(s.webdavBackupKeySlot(), user)
+	if err != nil && user {
+		err = s.authNeeded(err)
+	}
 	if err != nil {
 		return nil, nil, false, err
 	}
 	if raw == "" {
-		return nil, nil, false, nil
+		return nil, nil, false, s.secretLost(s.webdavBackupKeySlot())
 	}
 	var sk storedKey
 	if err := json.Unmarshal([]byte(raw), &sk); err != nil || sk.Salt == "" || sk.Key == "" {
@@ -146,6 +152,9 @@ func (s *Service) SetWebDAVBackupPassphrase(passphrase string) (err error) {
 		s.em.emit(TopicSettings)
 		return nil
 	}
+	if err := s.needKeyFor(webdavBackupKeySecret, passphrase); err != nil {
+		return err
+	}
 	masterKey, masterSalt, err := syncfile.NewBackupMasterKey(passphrase)
 	if err != nil {
 		return err
@@ -161,6 +170,7 @@ func (s *Service) SetWebDAVBackupPassphrase(passphrase string) (err error) {
 	if err := s.writeSecret(s.webdavBackupKeySlot(), string(data)); err != nil {
 		return s.authNeeded(err)
 	}
+	s.keyEntered()
 	s.em.emit(TopicSettings)
 	return nil
 }
@@ -199,9 +209,13 @@ func (s *Service) enterPassword(pw string) error {
 // SetWebDAVPassword implements API.SetWebDAVPassword: "" removes it.
 func (s *Service) SetWebDAVPassword(pw string) (err error) {
 	defer func() { s.logOp("set webdav password", err) }()
+	if err := s.needKeyFor(webdavSecretKey, pw); err != nil {
+		return err
+	}
 	if err := s.enterPassword(pw); err != nil {
 		return s.authNeeded(err)
 	}
+	s.keyEntered()
 	s.confirmWebDAVOrigin() // entered on this machine, for the server set here
 	s.em.emit(TopicSettings)
 	return nil
@@ -551,6 +565,13 @@ func (s *Service) webdavClient(user bool) (*webdavClient, model.WebDAVSettings, 
 		return nil, set, err // before the keychain is asked for anything
 	}
 	pw, err := s.readSecret(s.webdavSlot(), user)
+	if err == nil {
+		err = s.secretLost(s.webdavSlot())
+	}
+	if err != nil && user {
+		_, _ = s.readSecret(s.webdavBackupKeySlot(), true) // for the user to be asked about both at once
+		err = s.authNeeded(err)
+	}
 	if err != nil {
 		return nil, set, err
 	}
@@ -1089,7 +1110,12 @@ func (s *Service) webdavTick() {
 	}
 	s.alog.Infof("webdav: automatic %s backup due", set.AutoBackup)
 	s.goBackground(func() {
-		if err := s.backup(true); err != nil {
+		switch err := s.backup(true); {
+		case errors.Is(err, ErrSecretLocked): // likewise
+			if err := s.keyWanted(); err != nil {
+				s.skipped(string(perm.Keychain))
+			}
+		case err != nil:
 			s.tellBackupFailed(err)
 		}
 	})

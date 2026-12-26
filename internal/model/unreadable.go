@@ -10,6 +10,7 @@ type Unreadable struct {
 	// Aggregates are aggregate subscriptions; their sources cannot be entered
 	// in their place.
 	Aggregates []UnreadableItem
+	Passwords  []string // UnreadableWebDAV and so on
 	// Backups is set when there is nothing left to enter again, but what was
 	// entered is stored in the clear until the user agrees to a new key
 	// (API.NewLocalKey): how many old backups stay closed then.
@@ -18,6 +19,13 @@ type Unreadable struct {
 
 // UnreadableItem is a subscription or a manual node.
 type UnreadableItem struct{ ID, Name string }
+
+// The passwords.
+const (
+	UnreadableWebDAV    = "webdav"
+	UnreadableTailscale = "tailscale"
+	UnreadableFeedback  = "feedback"
+)
 
 // The reasons. All but the first leave the user to enter the values again.
 const (
@@ -30,7 +38,7 @@ const (
 
 // Count is how many values there are.
 func (u Unreadable) Count() int {
-	n := len(u.Links) + len(u.Nodes) + len(u.Aggregates)
+	n := len(u.Links) + len(u.Nodes) + len(u.Aggregates) + len(u.Passwords)
 	if u.Auth {
 		n++
 	}
