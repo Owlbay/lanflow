@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -57,6 +58,7 @@ type Page struct {
 	// onScreen is what the main scroll container has, a section or what the
 	// search finds; another starts from the top.
 	onScreen string
+	drawn    atomic.Value // onScreen, for Shown
 
 	// query is what the search field holds: while it is not empty, what it
 	// finds shows in place of the section (search.go). searching has a phone
@@ -232,6 +234,7 @@ func (p *Page) View(c *ui.Context) {
 	}
 	if shown != p.onScreen {
 		p.onScreen = shown
+		p.drawn.Store(shown)
 		p.scrollTop()
 	}
 
@@ -461,6 +464,30 @@ func (p *Page) requestTabThen(tab int, then func()) {
 
 // Tab returns the current tab's key.
 func (p *Page) Tab() string { return tabKeys[p.tab] }
+
+// Shown is the key of the section last drawn, "found" for what a search finds.
+// Safe from any goroutine.
+func (p *Page) Shown() string { shown, _ := p.drawn.Load().(string); return shown }
+
+// away reports, once what starts now is through, whether the user has left the
+// section they are in, which shows what was done, or, on a phone, pushed a page
+// over it. Going back to it from such a page is not leaving.
+func (p *Page) away() func() bool {
+	from, sub := p.onScreen, p.sub
+	return func() bool {
+		return p.onScreen != from || p.sub != nil && p.sub != sub || p.e.Unseen(env.Settings)
+	}
+}
+
+// sayAway is a done for Env.Try: msg in a capsule if they have (away).
+func (p *Page) sayAway(msg string) func() {
+	away := p.away()
+	return func() {
+		if away() {
+			p.e.Toast(msg, false)
+		}
+	}
+}
 
 // TabTitle is the name of the section shown, translated: what a page pushed
 // from it goes back to (PhoneSub).

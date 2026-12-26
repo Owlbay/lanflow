@@ -19,6 +19,7 @@ const waitingCore = "v1.19.34"
 func corePage(t *testing.T, form env.Form, tun bool) (*envtest.Perms, *rec, *Page, *ui.Tester) {
 	t.Helper()
 	api, r, p, tt := permPage(t, form)
+	p.e.Shows = func(env.Page) bool { return false } // the user has left by the end
 	if tun {
 		if err := api.InstallTUNHelper(); err != nil {
 			t.Fatal(err)

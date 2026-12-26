@@ -689,7 +689,7 @@ func TestLookInterrupted(t *testing.T) {
 		w.tt.ClickAt(p.X, p.Y)
 		w.run(time.Second)
 		w.changing(false)
-		if w.dark || !w.tt.HasText("磁盘已满") {
+		if w.dark || !w.tt.HasText("外观没有保存") {
 			t.Errorf("dark %v: %q", w.dark, w.tt.Texts())
 		}
 		if want := []string{"dark", "system"}; !slices.Equal(w.applied, want) {
@@ -834,7 +834,7 @@ func TestLookWhileSaving(t *testing.T) {
 			w.answer <- nil
 			next(w)
 			end(w, broken, true, "dark")
-			if !w.tt.HasText("磁盘已满") {
+			if !w.tt.HasText("外观没有保存") {
 				t.Errorf("does not tell: %q", w.tt.Texts())
 			}
 		})
@@ -901,7 +901,7 @@ func TestLookNoService(t *testing.T) {
 	w.applied = nil
 	w.choose("dark", 300, 300)
 	w.run(time.Second)
-	if want := []string{"dark", "light"}; !slices.Equal(w.applied, want) || !w.tt.HasText("连接已断开") {
+	if want := []string{"dark", "light"}; !slices.Equal(w.applied, want) || !w.tt.HasText("外观没有保存") {
 		t.Errorf("applied %q, want %q; %q", w.applied, want, w.tt.Texts())
 	}
 	if got := w.s.env.Appearance(); got != "light" {

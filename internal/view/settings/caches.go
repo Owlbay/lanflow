@@ -102,6 +102,7 @@ func (p *Page) cleanCaches(api cacheAPI) {
 	e := p.e
 	cs := &p.caches
 	cs.busy = true
+	away := p.away()
 	var freed int64
 	e.Then(func() (err error) {
 		freed, err = api.CleanCaches()
@@ -109,10 +110,15 @@ func (p *Page) cleanCaches(api cacheAPI) {
 	}, func(err error) {
 		cs.busy, cs.loaded = false, false // read again: the sizes changed
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("缓存没有清理"), err)
 			return
 		}
-		e.Toast(i18n.Tf("已清理 %s", env.FmtBytes(freed)), false)
+		switch {
+		case freed == 0: // the row stays as it was
+			e.Toast(i18n.T("没有可清理的缓存"), false)
+		case away(): // else the row tells what is left
+			e.Toast(i18n.Tf("已清理 %s", env.FmtBytes(freed)), false)
+		}
 	})
 }
 

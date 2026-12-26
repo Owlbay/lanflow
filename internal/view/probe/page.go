@@ -238,16 +238,19 @@ func (s state) groups() []group {
 func (p *Page) probeAll(target string) {
 	p.kept.Store(&target)
 	domain := strings.TrimSpace(p.leakDomain)
-	p.e.Run(func() error { return p.e.API.ProbeAll(target, domain) }, "")
+	p.e.Try(notStarted(), func() error { return p.e.API.ProbeAll(target, domain) }, nil)
 }
 
 // probeStability runs 三轮复测. Its results are about target, as a run's.
 func (p *Page) probeStability(target string) {
 	p.kept.Store(&target)
-	p.e.Run(func() error { return p.e.API.ProbeStability(target) }, "")
+	p.e.Try(i18n.T("复测没有开始"), func() error { return p.e.API.ProbeStability(target) }, nil)
 }
 
-func (p *Page) stop() { p.e.Run(p.e.API.StopProbe, "") }
+func (p *Page) stop() { p.e.Try(i18n.T("检测没有停止"), p.e.API.StopProbe, nil) }
+
+// notStarted is the title of a run of checks that did not begin.
+func notStarted() string { return i18n.T("检测没有开始") }
 
 // runGroup runs one group again. 本机泄漏 is about no exit, so it leaves
 // the page's as it is.
@@ -258,13 +261,13 @@ func (p *Page) runGroup(id, target string) {
 	switch id {
 	case groupLeak:
 		domain := strings.TrimSpace(p.leakDomain)
-		p.e.Run(func() error { return p.e.API.RunLeakCheckWith(domain) }, "")
+		p.e.Try(notStarted(), func() error { return p.e.API.RunLeakCheckWith(domain) }, nil)
 	case groupExit:
-		p.e.Run(func() error { return p.e.API.ProbeIP(target, true) }, "")
+		p.e.Try(notStarted(), func() error { return p.e.API.ProbeIP(target, true) }, nil)
 	case groupUnlock:
-		p.e.Run(func() error { return p.e.API.ProbeUnlock(target) }, "")
+		p.e.Try(notStarted(), func() error { return p.e.API.ProbeUnlock(target) }, nil)
 	case groupReach:
-		p.e.Run(func() error { return p.e.API.ProbeReach(target) }, "")
+		p.e.Try(notStarted(), func() error { return p.e.API.ProbeReach(target) }, nil)
 	}
 }
 

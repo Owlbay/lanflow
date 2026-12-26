@@ -561,7 +561,7 @@ func (p *Page) groupMenu(c *ui.Context, m *ui.Menu, v *groupView, px model.Proxy
 	}
 	main := v.Name == px.MainGroup
 	if env.Item(m, i18n.T("设为主代理组")).Checked(main).Disabled(!v.selectable()).Chosen() && !main {
-		p.e.Run(func() error { return p.e.API.SetMainGroup(v.Name) }, "")
+		p.e.Try(i18n.T("主代理组没有切换"), func() error { return p.e.API.SetMainGroup(v.Name) }, nil)
 	}
 	if env.Item(m, i18n.T("复制组名")).Chosen() {
 		c.WriteClipboard(v.Name)

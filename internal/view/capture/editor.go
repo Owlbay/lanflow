@@ -60,7 +60,7 @@ func (p *Page) intro(c *ui.Context, st model.CaptureStatus) {
 			env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("继续"), Disabled: !p.ack, OnClick: func() {
 				set := st.Settings
 				set.Acknowledged = true
-				e.Run(func() error { return e.API.SaveCaptureSettings(set) }, "")
+				e.Try(i18n.T("抓包设置没有生效"), func() error { return e.API.SaveCaptureSettings(set) }, nil)
 				p.edit(set)
 			}})
 		})
@@ -74,7 +74,7 @@ func (p *Page) loadEditor(set model.CaptureSettings) {
 	p.apps = append([]model.CaptureApp(nil), set.Apps...)
 	p.off = append([]string(nil), set.DisabledBuiltin...)
 	p.ports = set.Ports
-	p.autoOff = strconv.Itoa(autoOffShown(set))
+	p.autoOff, p.autoOffErr = strconv.Itoa(autoOffShown(set)), ""
 }
 
 func lines(s string) []string {
@@ -152,7 +152,19 @@ func (p *Page) editor(c *ui.Context) {
 	})
 	e.Kit.Section(c, i18n.T("选项"), "", func() {
 		e.Kit.Row(c, i18n.T("自动关闭（分钟）"), i18n.T("0 表示不自动关闭"), func() {
-			field(c, "autooff", i18n.T("自动关闭（分钟）"), &p.autoOff, 96)
+			ui.Column(c).Gap(4).AlignItems(ui.End).Children(func() {
+				if field(c, "autooff", i18n.T("自动关闭（分钟）"), &p.autoOff, 96).Bind(&p.autoOffBox).Changed() {
+					p.autoOffErr = ""
+				}
+				if p.autoOffErr != "" {
+					says := env.ErrorText(c, p.autoOffErr)
+					if p.autoOffSeek { // it may be out of sight
+						p.autoOffBox.Focus(c)
+						says.ScrollIntoView(ui.ScrollIntoViewOptions{Block: ui.ScrollCenter})
+					}
+				}
+				p.autoOffSeek = false
+			})
 		})
 		e.Kit.Row(c, i18n.T("端口"), i18n.T("用 / 分隔，默认 80/443/8443"), func() {
 			field(c, "ports", i18n.T("端口"), &p.ports, 176).Placeholder(model.CaptureDefaultPorts)
@@ -251,7 +263,7 @@ func (p *Page) save(prev model.CaptureSettings) {
 	set.Ports = strings.TrimSpace(p.ports)
 	n, err := strconv.Atoi(strings.TrimSpace(p.autoOff))
 	if err != nil || n < 0 {
-		e.Toast(i18n.T("自动关闭时间应为不小于 0 的分钟数"), true)
+		p.autoOffErr, p.autoOffSeek = i18n.T("自动关闭时间应为不小于 0 的分钟数"), true
 		return
 	}
 	if sameSelection(set, prev) && n == autoOffShown(prev) {
@@ -262,7 +274,7 @@ func (p *Page) save(prev model.CaptureSettings) {
 	}
 	save := func() {
 		set.AutoOffMin = n
-		e.Run(func() error { return e.API.SaveCaptureSettings(set) }, "")
+		e.Try(i18n.T("抓包设置没有生效"), func() error { return e.API.SaveCaptureSettings(set) }, nil)
 		p.editing = false
 	}
 	if n == 0 && prev.AutoOffMin != 0 {
@@ -305,7 +317,7 @@ func (p *Page) handleArg(a string, st model.CaptureStatus) {
 		if enable && !st.Enabled && !p.turn.busy() {
 			p.switchDecryption(true, job)
 		} else {
-			e.Run(job, "")
+			e.Try(i18n.T("解密列表没有生效"), job, nil)
 		}
 		p.afterAdd(st)
 	}

@@ -3,7 +3,6 @@ package settings
 import (
 	"context"
 	"errors"
-	"fmt"
 	"runtime"
 	"strings"
 	"time"
@@ -185,7 +184,7 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 	}
 	p.update.checking, p.update.err, p.update.blocked = true, "", false
 	p.mu.Unlock()
-	e.Run(func() error {
+	e.Then(func() error {
 		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 		defer cancel()
 		up, err := p.upd.Check(ctx)
@@ -208,7 +207,7 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 				p.update.err = i18n.T("此版本未配置更新源")
 				return nil
 			}
-			return fmt.Errorf(i18n.T("检查更新失败：%v。当前版本不受影响，可稍后再试。"), err)
+			return err
 		}
 		if up == nil {
 			p.update.found = nil
@@ -229,7 +228,16 @@ func (p *Page) CheckAppUpdate(quiet bool, found func(version string)) {
 			p.toast = i18n.Tf("有新版本 %s，点击「下载并重启」安装", up.Version())
 		}
 		return nil
-	}, "")
+	}, func(err error) {
+		if err == nil {
+			return
+		}
+		n := env.Failure(i18n.T("没能检查更新"), err)
+		if n.Detail == "" {
+			n.Detail = i18n.T("当前版本不受影响，可稍后再试。")
+		}
+		e.Note(n)
+	})
 }
 
 // InstallAppUpdate downloads the found version and restarts the app; on

@@ -259,14 +259,20 @@ func coreKey(version string) string {
 }
 
 // coreSwitched tells how a switch of the core ended; ok is what is said when it
-// went well.
+// went well, out of sight of the list.
 func (p *Page) coreSwitched(ok string) func(err error) {
+	return p.coreEnded(i18n.T("内核没有切换"), ok)
+}
+
+// coreEnded is coreSwitched with failed, the title of one that did not go well.
+func (p *Page) coreEnded(failed, ok string) func(err error) {
+	done := p.sayAway(ok)
 	return func(err error) {
 		p.installedStale().Mark() // the list changed, announced or not
 		if err != nil {
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(failed, err)
 		} else {
-			p.e.Toast(ok, false)
+			done()
 		}
 	}
 }
@@ -274,9 +280,10 @@ func (p *Page) coreSwitched(ok string) func(err error) {
 // removeCore deletes version, marking the list busy meanwhile.
 func (p *Page) removeCore(version string) {
 	p.cores.busy = coreKey(version)
+	ended := p.coreEnded(i18n.T("内核没有删除"), i18n.Tf("已删除内核 %s", version))
 	p.e.Then(func() error { return p.e.API.RemoveCore(version) }, func(err error) {
 		p.cores.busy = ""
-		p.coreSwitched(i18n.Tf("已删除内核 %s", version))(err)
+		ended(err)
 	})
 }
 
@@ -434,6 +441,7 @@ func (p *Page) releaseRow(c *ui.Context, r model.CoreRelease, held bool) {
 		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("安装"), Disabled: held, OnClick: func() {
 			var list []model.CoreRelease
 			listed := false
+			done := p.sayAway(i18n.Tf("内核 %s 已安装，可在列表中点「使用」切换", r.Version))
 			e.Then(func() error {
 				if err := e.API.InstallCore(r.Channel, r.Version); err != nil {
 					return err
@@ -447,13 +455,13 @@ func (p *Page) releaseRow(c *ui.Context, r model.CoreRelease, held bool) {
 			}, func(err error) {
 				p.installedStale().Mark()
 				if err != nil {
-					e.Toast(err.Error(), true)
+					e.Failed(i18n.T("内核没有安装"), err)
 					return
 				}
 				if listed {
 					p.cores.releases[r.Channel] = list
 				}
-				e.Toast(i18n.Tf("内核 %s 已安装，可在列表中点「使用」切换", r.Version), false)
+				done()
 			})
 		}})
 	})

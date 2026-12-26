@@ -22,14 +22,8 @@ func (p *Page) agentSection(c *ui.Context, s model.Settings) {
 	e := p.e
 	e.Kit.Section(c, i18n.T("Agent 接入"), i18n.T("接入后 agent 可以查看状态和设置；修改前会先请你授权，并记入审计日志"), func() {
 		e.Kit.Row(c, i18n.T("MCP 配置"), i18n.T("粘贴到 Claude Desktop 的 claude_desktop_config.json 或项目的 .mcp.json"), func() {
-			copied := func(text string) func() {
-				return func() {
-					c.WriteClipboard(text)
-					e.Toast(i18n.T("已复制"), false)
-				}
-			}
-			env.Button(c.Key("mcp-copy-cmd"), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制命令"), OnClick: copied(MCPCommand(executable()))})
-			env.Button(c.Key("mcp-copy-json"), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制 MCP 配置"), OnClick: copied(MCPConfig(executable()))})
+			env.CopyButton(c, "mcp-copy-cmd", env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制命令")}, func() string { return MCPCommand(executable()) })
+			env.CopyButton(c, "mcp-copy-json", env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制 MCP 配置")}, func() string { return MCPConfig(executable()) })
 		})
 		if len(s.AgentGrants) == 0 {
 			e.Kit.Row(c, i18n.T("已授权的 agent"), "", func() { valueText(c, i18n.T("无")) })

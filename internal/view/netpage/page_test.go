@@ -368,6 +368,7 @@ func TestSiteEditsKeepOtherSettings(t *testing.T) {
 	e, _ := testEnv(f)
 	var jobs []func() error
 	e.Run = func(job func() error, _ string) { jobs = append(jobs, job) }
+	e.RunThen = func(job func() error, _ func(error)) { jobs = append(jobs, job) }
 	p := New(e)
 	sites := len(f.Settings().Sites)
 

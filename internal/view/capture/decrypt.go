@@ -110,7 +110,7 @@ func (p *Page) decryptSwitch(c *ui.Context, st model.CaptureStatus) {
 			row(func() {
 				env.Num(c, env.TextBody, i18n.Tf("%s 后自动关闭", Remaining(st.Until))).Grow(1).Basis(0).MinWidth(0)
 				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("延长 30 分钟"), OnClick: func() {
-					p.e.Run(p.e.API.ExtendCapture, "")
+					p.e.Try(i18n.T("自动关闭时间没有延长"), p.e.API.ExtendCapture, nil)
 				}}).Shrink(0)
 			})
 		}

@@ -74,7 +74,9 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		e.Kit.Row(c, "", "", func() {
 			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重启内核"),
 				Disabled: st.Core == model.CoreMissing || st.Core == model.CoreStarting || e.Mobile && !running,
-				OnClick:  func() { e.Run(e.RestartCore, i18n.T("内核已重启")) }})
+				OnClick: func() {
+					e.Try(i18n.T("内核没有重启"), e.RestartCore, func() { e.Toast(i18n.T("内核已重启"), false) })
+				}})
 		})
 	})
 	p.geoSection(c, s, running)
@@ -94,7 +96,7 @@ func (p *Page) checkUpdate(current string) {
 	}, func(err error) {
 		p.checking = false
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("没能检查内核更新"), err)
 			return
 		}
 		latest, msg := "", i18n.T("已是最新版本")
@@ -221,7 +223,9 @@ func (p *Page) geoSection(c *ui.Context, s model.Settings, running bool) {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				env.Num(c, env.TextBody, geoUpdatedText(e.API.GeoDataInfo(), g.UpdatedAt)).TextColor(env.Tokens(c).Muted)
 				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("立即更新"), Disabled: !running,
-					OnClick: func() { e.Run(e.API.UpdateGeoData, i18n.T("地理数据库已更新")) }}).Tooltip(i18n.T("需要内核运行"))
+					OnClick: func() {
+						e.Try(i18n.T("地理数据库没有更新"), e.API.UpdateGeoData, p.sayAway(i18n.T("地理数据库已更新")))
+					}}).Tooltip(i18n.T("需要内核运行"))
 			})
 		})
 	})

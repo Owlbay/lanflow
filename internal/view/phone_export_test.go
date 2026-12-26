@@ -93,7 +93,7 @@ func testMobileExports(t *testing.T) {
 				s := New(exportAPI{api}, Options{Mobile: true})
 				t.Cleanup(s.Close)
 				handed, said := make(chan string, 1), make(chan string, 1)
-				s.env.Toast = func(msg string, _ bool) { said <- msg }
+				s.env.Notify = func(n env.Note) { said <- n.Title }
 				s.env.SaveCopy = func(path, name string) (string, error) {
 					if b, err := os.ReadFile(path); err != nil || len(b) == 0 {
 						t.Errorf("handed over %q, %v", b, err)
@@ -122,7 +122,7 @@ func testMobileExports(t *testing.T) {
 				if ok, _ := filepath.Match(x.file, name); !ok {
 					t.Errorf("handed over as %q", name)
 				}
-				if msg := <-said; msg != "已导出到 "+name {
+				if msg := <-said; msg != "已导出" {
 					t.Errorf("said %q of %q", msg, name)
 				}
 			})

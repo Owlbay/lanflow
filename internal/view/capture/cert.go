@@ -120,13 +120,15 @@ func (p *Page) certMenu(m *ui.Menu, st model.CaptureStatus) {
 	if hand {
 		if env.DeleteItem(m, i18n.T("删除根证书私钥…")).Disabled(none || retired).Chosen() {
 			e.Confirm(i18n.T("删除根证书私钥？"), i18n.T("解密会关闭。再次开启需要重新生成根证书，并让系统信任。"), i18n.T("删除"), true,
-				func() { e.Run(e.API.RemoveCACert, i18n.T("已删除根证书私钥")) })
+				func() {
+					e.Try(i18n.T("根证书私钥没有删除"), e.API.RemoveCACert, e.SayElsewhere(i18n.T("已删除根证书私钥"), env.Capture))
+				})
 		}
 		return
 	}
 	if env.DeleteItem(m, i18n.T("移除根证书并删除私钥…")).Disabled(none || retired || p.asking(perm.RemoveCertificate)).Chosen() {
 		e.Confirm(i18n.T("移除根证书？"), i18n.T("关闭解密，从系统信任中移除根证书，并删除私钥。再次开启需要重新安装。"), i18n.T("移除"), true,
-			func() { p.runCertOp(perm.RemoveCertificate, i18n.T("已移除根证书")) })
+			func() { p.runCertOp(perm.RemoveCertificate, e.SayElsewhere(i18n.T("已移除根证书"), env.Capture)) })
 	}
 }
 
@@ -141,9 +143,10 @@ func (p *Page) regenerateCert() {
 	}
 	e.Confirm(i18n.T("重新生成根证书？"), body, i18n.T("重新生成"), false,
 		func() {
-			done := i18n.T("已重新生成根证书")
+			// The page looks as it did: say it.
+			done := func() { e.Toast(i18n.T("已重新生成根证书"), false) }
 			if p.byHand() {
-				e.Run(e.API.RegenerateCA, done)
+				e.Try(i18n.T("根证书没有重新生成"), e.API.RegenerateCA, done)
 				return
 			}
 			p.runCertOp(perm.RegenerateCertificate, done)
@@ -155,13 +158,13 @@ func (p *Page) installCert() {
 	e := p.e
 	e.WithPermission(env.PermissionWork{Name: "capture-certificate", Do: e.API.InstallCACert, Done: func(err error) {
 		if _, refused := app.AuthNeeded(err); err != nil && !refused { // else the banner stays, and says it
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("根证书没有安装"), err)
 		}
 	}})
 }
 
-// runCertOp does op, for which the page has asked already. done is said once
+// runCertOp does op, for which the page has asked already. done is told once
 // all of it went through.
-func (p *Page) runCertOp(op app.PermissionOp, done string) {
-	p.e.RunConfirmedOp(op, func() { p.e.Toast(done, false) })
+func (p *Page) runCertOp(op app.PermissionOp, done func()) {
+	p.e.RunConfirmedOp(op, done)
 }

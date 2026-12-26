@@ -157,7 +157,7 @@ func (p *Page) startCore(prepare func() error) {
 func (p *Page) connected(err error) {
 	p.link.starting--
 	if !p.link.goal { // called off
-		p.failed(err)
+		p.ended(i18n.T("没能连接"), err)
 		if st := p.e.API.Status(); p.e.Mobile && err == nil && p.link.starting == 0 && st.Core == model.CoreRunning {
 			p.disconnect(p.e.API.StopCore) // as the VPN was allowed: too late for CancelStart
 		}
@@ -171,7 +171,7 @@ func (p *Page) connected(err error) {
 		env.Haptic(env.HapticError)
 	case err != nil:
 		env.Haptic(env.HapticError)
-		p.failed(err)
+		p.notify(i18n.T("没能连接"), err)
 	case st.Core == model.CoreRunning:
 		env.Haptic(env.HapticSuccess)
 	}
@@ -184,14 +184,27 @@ func (p *Page) disconnect(job func() error) {
 	p.link.stopping++
 	p.background(job, func(err error) {
 		p.link.stopping--
-		p.failed(err)
+		p.ended(i18n.T("没能断开"), err)
 	})
 }
 
-// failed notifies of err, unless the connection card gives the reason.
-func (p *Page) failed(err error) {
-	if err != nil && env.ConnStateOf(p.e.API.Status(), p.e.Mobile) != env.ConnError {
-		p.e.Toast(err.Error(), true)
+// failed notifies of err, what a switch of this page failed with.
+func (p *Page) failed(err error) { p.notify(i18n.T("开关没有切换"), err) }
+
+// ended notifies of err, with which the connection was ended: title, unless it
+// did end and only left the system proxy behind.
+func (p *Page) ended(title string, err error) {
+	if st := p.e.API.Status(); st.Core != model.CoreRunning && st.SystemProxy {
+		title = i18n.T("系统代理没有关闭")
+	}
+	p.notify(title, err)
+}
+
+// notify says that title did not happen, unless the connection card gives the
+// reason.
+func (p *Page) notify(title string, err error) {
+	if env.ConnStateOf(p.e.API.Status(), p.e.Mobile) != env.ConnError {
+		p.e.Failed(title, err)
 	}
 }
 
@@ -222,9 +235,10 @@ func (p *Page) changePort(port int) {
 	p.startCore(func() error {
 		err := app.EditSettings(p.e.API, func(s *model.Settings) { s.MixedPort = port })
 		if err != nil { // the card still tells of the old port: say this too
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.T("代理端口没有修改"), err)
+			return app.AsTold(err)
 		}
-		return err
+		return nil
 	})
 }
 

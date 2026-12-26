@@ -382,13 +382,13 @@ func (p *Page) probe() {
 	p.mu.Lock()
 	p.probing = true
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("没能探测出口"), func() error {
 		err := p.e.API.ProbeExits()
 		p.mu.Lock()
 		p.probing = false
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 // exitDraw is an exit of this frame: its route, where its marker glides,

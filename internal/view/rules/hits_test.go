@@ -551,23 +551,19 @@ func TestUnreadRulesReported(t *testing.T) {
 	eachLayout(t, func(t *testing.T, core *coreAPI, p *Page, tt *ui.Tester) {
 		p.e.API = ruleSwitchAPI{core}
 		var toasts []string
-		p.e.Toast = func(m string, bad bool) { toasts = append(toasts, m) }
-		p.e.Run = func(job func() error, _ string) {
-			if err := job(); err != nil {
-				p.e.Toast(err.Error(), true)
-			}
-		}
+		p.e.Notify = func(n env.Note) { toasts = append(toasts, n.Title+"："+n.Detail) }
 		rules := core.Rules()
 		rules[0].Disabled = true
 		core.set(nil)
 		p.setDisabled(rules[4], true)
 		p.restoreAllDisabled()
-		if want := "没有读到规则，请重试。"; len(toasts) != 2 || toasts[0] != want || toasts[1] != want {
+		want := "没有读到规则，请重试。"
+		if len(toasts) != 2 || toasts[0] != "规则没有停用："+want || toasts[1] != "停用的规则没有恢复："+want {
 			t.Fatalf("toasts %q", toasts)
 		}
 		toasts = nil
 		core.set(rules[:4])
-		if p.setDisabled(rules[4], true); len(toasts) != 1 || toasts[0] != "规则已变化，请重试。" {
+		if p.setDisabled(rules[4], true); len(toasts) != 1 || toasts[0] != "规则没有停用：规则已变化，请重试。" {
 			t.Fatalf("toasts %q", toasts)
 		}
 	})

@@ -296,12 +296,14 @@ func TestVPNAskedFromOutside(t *testing.T) {
 func TestVPNAskFails(t *testing.T) {
 	v := newVPNPage(t, env.FormPhone, perm.NotAsked)
 	v.api.Answer = func(app.Permission, app.PermissionOp) error { return errors.New("no window") }
+	var said []env.Note
+	v.e.Notify = func(n env.Note) { said = append(said, n) }
 	tapSwitch(t, v.tt, "连接 VPN")
 	v.all()
 	v.shows("未连接", vpnFirst)
 	v.hides(vpnRefused)
-	if !slices.Equal(v.r.toasts, []string{"no window"}) {
-		t.Errorf("toasts %q", v.r.toasts)
+	if len(said) != 1 || said[0].Title != "没能连接" || said[0].Raw != "no window" || said[0].Level != env.Attention || len(v.r.toasts) != 0 {
+		t.Errorf("said %+v, toasts %q", said, v.r.toasts)
 	}
 }
 

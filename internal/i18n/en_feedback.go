@@ -47,7 +47,6 @@ func init() {
 			"报告 ID：%s":                         "Report ID: %s",
 			"保存反馈报告":                           "Save Feedback Report",
 			"报告与预览中的内容相同，可以自行发送给开发者。": "The report holds exactly what the preview showed; you can send it to the developer yourself.",
-			"已保存到 %s": "Saved to %s",
 
 			// internal/view/settings/feedback.go
 			"未设置上报地址：反馈只能保存到文件": "No endpoint set: reports can only be saved to a file",
@@ -58,8 +57,6 @@ func init() {
 			"上报地址须是以 https:// 开头的完整地址": "The endpoint must be a full address starting with https://",
 			"访问令牌":    "Access token",
 			"输入令牌":    "Enter the token",
-			"令牌已保存":   "Token saved",
-			"令牌已清除":   "Token cleared",
 			"出错时自动上报": "Report errors automatically",
 		}
 	})

@@ -2,6 +2,7 @@ package view
 
 import (
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
@@ -32,7 +33,8 @@ func (s *Shell) noticeNote(n app.Notice) env.Note {
 // details, and for one that nothing here can do.
 func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 	run := func(job func() error) func() {
-		return func() { s.env.Run(job, "") } // a notice says how it goes on
+		// A notice says how it goes on, mostly: else the button's job failed.
+		return func() { s.env.Try(s.notDone(n, a), job, nil) }
 	}
 	api := s.api
 	switch a {
@@ -71,7 +73,7 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 				}, nil, func(err error) {
 					switch {
 					case err != nil:
-						s.env.Toast(err.Error(), true)
+						s.env.Failed(i18n.T("内核没有更新"), err)
 					case left:
 						s.openPlace(app.PlaceCores)
 					}
@@ -125,6 +127,30 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 		}
 	}
 	return nil
+}
+
+// notDone says what did not happen when the job of the button a of n failed.
+func (s *Shell) notDone(n app.Notice, a app.NoticeAction) string {
+	switch a {
+	case app.ActStartCore, app.ActReconnect:
+		if s.env.Mobile {
+			return i18n.T("没能连接")
+		}
+		return i18n.T("内核没有启动")
+	case app.ActProxyOff:
+		return i18n.T("系统代理没有关闭")
+	case app.ActProxyOn:
+		return i18n.T("系统代理没有开启")
+	case app.ActDecryptOn:
+		return i18n.T("抓包没有启用")
+	}
+	switch n.Event {
+	case app.EvDNSNotSet:
+		return i18n.T("没能修改系统 DNS")
+	case app.EvSubFailed, app.EvSubStale:
+		return i18n.T("有订阅没有更新")
+	}
+	return n.Title // which says it already
 }
 
 // updateCore installs the newest core and switches to it; version is that

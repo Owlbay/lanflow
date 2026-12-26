@@ -16,12 +16,12 @@ import (
 // (RefreshNetwork also re-measures the main exit), then the sites.
 func (p *Page) retest() {
 	e := p.e
-	e.Run(func() error {
+	e.Try(i18n.T("没能重新检测"), func() error {
 		if err := e.API.RefreshNetwork(); err != nil {
 			return err
 		}
 		return e.API.TestSites()
-	}, "")
+	}, nil)
 }
 
 // noAddress is what a card shows in place of its address, and why.
@@ -44,7 +44,7 @@ func (p *Page) directCard(c *ui.Context, n model.NetInfo) {
 			return
 		}
 		if env.Button(c.Key("refetch"), env.Btn{Kind: env.Plain, Icon: "refresh", IconOnly: true, Label: i18n.T("重新获取公网地址")}).Clicked() {
-			e.Run(e.API.RefreshNetwork, "")
+			e.Try(i18n.T("没能获取公网地址"), e.API.RefreshNetwork, nil)
 		}
 	}, func() {
 		if you == nil {

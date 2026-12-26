@@ -1031,6 +1031,7 @@ func TestUpdateAllProxyProvidersButton(t *testing.T) {
 	e.API = api
 	p := New(e)
 	tt := open(p, 1000, 900)
+	e.Shows = func(env.Page) bool { return false } // the user has left by the end
 	if a, ok := tt.AccessByRole(ui.RoleButton, "更新全部代理集合"); !ok || !tt.HasText("全部更新") {
 		t.Fatalf("the button: %+v (%v), %q", a, ok, tt.Texts())
 	}

@@ -15,6 +15,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
 
@@ -226,9 +227,11 @@ func TestCSVNotSaved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "no", "x.csv")
 	e.SaveDialog = func(mygo.SaveDialogOptions) (string, error) { return path, nil }
 	var err error
-	e.Run = func(job func() error, _ string) { err = job() }
+	e.RunThen = func(job func() error, done func(error)) { err = job(); done(err) }
+	var said env.Note
+	e.Notify = func(n env.Note) { said = n }
 	New(e).saveCSV(f.Connections())
-	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "导出失败：open ") {
-		t.Errorf("%v", err)
+	if !errors.Is(err, fs.ErrNotExist) || said.Title != "文件没有导出" || !strings.HasPrefix(said.Detail, "导出失败：open ") {
+		t.Errorf("%v, said %+v", err, said)
 	}
 }

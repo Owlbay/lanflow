@@ -165,14 +165,16 @@ func (failing) UpdateSettings(model.Settings, model.Settings) error {
 func TestSettingsNotSaved(t *testing.T) {
 	api, p, r, tt := open(t, 1180, 1600)
 	p.e.API = failing{api}
+	var said env.Note
+	p.e.Notify = func(n env.Note) { said = n }
 	p.openSettings()
 	settle(tt)
 	toggle(t, tt, "IPQuery")
 	if a, _ := tt.AccessByRole(ui.RoleSwitch, "IPQuery"); !a.Checked || a.Disabled {
 		t.Errorf("the switch: %+v", a)
 	}
-	if len(r.toasts) != 1 || r.toasts[0] != "磁盘已满" {
-		t.Errorf("toasts %q", r.toasts)
+	if said.Title != "检测设置没有保存" || said.Raw != "磁盘已满" || len(r.toasts) != 0 {
+		t.Errorf("said %+v, toasts %q", said, r.toasts)
 	}
 }
 

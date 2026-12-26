@@ -47,6 +47,8 @@ const (
 	// (docs/aggregate.md); its arg is "new" or a subscription ID.
 	Aggregate Page = "aggregate"
 	Settings  Page = "settings"
+	// SettingsTUN is a section of 设置, for Shows alone.
+	SettingsTUN Page = Settings + "#tun"
 )
 
 // Order is the sidebar order (⌘1…⌘9 map to the first nine).
@@ -179,8 +181,8 @@ type Env struct {
 
 	// Confirm shows a modal confirmation; onOK runs on the UI thread.
 	Confirm func(title, body, okLabel string, danger bool, onOK func())
-	// Shows reports whether p is the page the user is on; nil: it is. Safe from
-	// any goroutine.
+	// Shows reports whether p, a page or a section of 设置 (SettingsTUN), is what
+	// the user is on; nil: it is. Safe from any goroutine.
 	Shows func(p Page) bool
 	// AskKeychain, where the keychain cannot be asked about, does so elsewhere
 	// for TUN, which is to be turned on, or off: that is called off here

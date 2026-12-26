@@ -272,12 +272,12 @@ func (s *Shell) Open(arg string) {
 	case OpenConnect:
 		s.post(func() {
 			s.navigate(env.Overview, "")
-			s.env.Run(func() error { return s.env.StartCore(nil) }, "")
+			s.env.Try(i18n.T("内核没有启动"), func() error { return s.env.StartCore(nil) }, nil)
 		})
 	case OpenProxy:
 		s.post(func() {
 			s.navigate(env.Overview, "") // whose card says what becomes of the core
-			s.env.Run(func() error { return s.env.SetSystemProxy(true) }, "")
+			s.env.Try(i18n.T("系统代理没有开启"), func() error { return s.env.SetSystemProxy(true) }, nil)
 		})
 	case OpenQuit:
 		s.quit()

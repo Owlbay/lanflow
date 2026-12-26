@@ -204,7 +204,7 @@ func (p *Page) addSite() {
 	p.addOpen = false
 	// A site being deleted goes first, so that it can be added again.
 	e.FlushUndo()
-	e.Run(func() error {
+	e.Try(i18n.T("网站没有添加"), func() error {
 		return app.EditSettings(e.API, func(s *model.Settings) {
 			for _, x := range s.Sites {
 				if x.URL == url {
@@ -213,5 +213,5 @@ func (p *Page) addSite() {
 			}
 			s.Sites = append(s.Sites, model.Site{Name: name, URL: url})
 		})
-	}, "")
+	}, nil)
 }

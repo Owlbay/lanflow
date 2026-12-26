@@ -110,9 +110,9 @@ func TUNCalledOff(api app.API, on bool) func() bool {
 
 func setTUN(e *Env, on bool, done func(err error), ask func(on bool)) {
 	off := TUNCalledOff(e.API, on)
-	way, okMsg := SwitchTurningOff, i18n.T("TUN 模式已关闭")
+	way, okMsg, failed := SwitchTurningOff, i18n.T("TUN 模式已关闭"), i18n.T("TUN 模式未关闭")
 	if on {
-		way, okMsg = SwitchTurningOn, i18n.T("TUN 模式已开启")
+		way, okMsg, failed = SwitchTurningOn, i18n.T("TUN 模式已开启"), i18n.T("TUN 模式未开启")
 	}
 	tell := func(err error) {
 		switch {
@@ -122,8 +122,8 @@ func setTUN(e *Env, on bool, done func(err error), ask func(on bool)) {
 		case done != nil:
 			done(err)
 		case err != nil:
-			e.Toast(err.Error(), true)
-		default:
+			e.Failed(failed, err)
+		case e.Unseen(Overview, SettingsTUN): // which have the switch
 			e.Toast(okMsg, false)
 		}
 	}
@@ -148,7 +148,7 @@ func setTUN(e *Env, on bool, done func(err error), ask func(on bool)) {
 	}
 	stale := e.API.Status().HelperReinstall
 	if NoTUNHelper(e) && !stale && !e.API.TUNHelperInstalled() {
-		e.Toast(i18n.T("Linux 版暂不支持 TUN 模式，请先使用系统代理"), true)
+		e.Note(Note{Level: Attention, Title: failed, Detail: i18n.T("Linux 版暂不支持 TUN 模式，请先使用系统代理")})
 		e.Redraw() // the switch goes back to off
 		return
 	}

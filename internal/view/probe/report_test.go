@@ -15,6 +15,7 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
 
@@ -103,7 +104,7 @@ func TestReportRedaction(t *testing.T) {
 	if s := p.readFor(node, api.Status()).secrets(); !slices.Contains(s.exits, netip.MustParseAddr("104.28.157.42")) {
 		t.Errorf("secrets: %v", s.exits)
 	}
-	if last := r.toasts[len(r.toasts)-1]; last != "已导出到 report.md" {
+	if last := r.toasts[len(r.toasts)-1]; last != "已导出" {
 		t.Errorf("toast %q", last)
 	}
 }
@@ -244,9 +245,11 @@ func TestReportNotSaved(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "no", "x.md")
 	p.e.SaveDialog = func(mygo.SaveDialogOptions) (string, error) { return path, nil }
 	var err error
-	p.e.Run = func(job func() error, _ string) { err = job() }
+	p.e.RunThen = func(job func() error, done func(error)) { err = job(); done(err) }
+	var said env.Note
+	p.e.Notify = func(n env.Note) { said = n }
 	p.exportReport(node, false)
-	if !errors.Is(err, fs.ErrNotExist) || !strings.HasPrefix(err.Error(), "导出失败：open ") {
-		t.Errorf("%v", err)
+	if !errors.Is(err, fs.ErrNotExist) || said.Title != "文件没有导出" || !strings.HasPrefix(said.Detail, "导出失败：open ") {
+		t.Errorf("%v, said %+v", err, said)
 	}
 }

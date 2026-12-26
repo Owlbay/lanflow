@@ -9,6 +9,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
 )
 
 // TestFeedbackDialog: compose, preview everything, send only with an
@@ -42,6 +43,10 @@ func TestFeedbackDialog(t *testing.T) {
 	tt.Frame()
 	if s.fb.open || !tt.HasText("反馈已发送") {
 		t.Fatalf("after sending: %q", tt.Texts())
+	}
+	// News, not the outcome of a click that shows: a card with the report's ID.
+	if n := s.notes.cards; len(n) != 1 || n[0].Level != env.News || !strings.HasPrefix(n[0].Detail, "报告 ID：") {
+		t.Fatalf("cards %+v", n)
 	}
 	if api.FeedbackInfo().LastSentAt.IsZero() {
 		t.Fatal("not sent")

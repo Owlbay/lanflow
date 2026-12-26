@@ -2,7 +2,6 @@ package env
 
 import (
 	"os"
-	"path"
 	"path/filepath"
 
 	"github.com/egoist/mygo"
@@ -18,7 +17,7 @@ type Export struct {
 	// Write writes the file at path, off the UI thread.
 	Write func(path string) error
 	// Note is what a desktop says of the file saved at path; nil is
-	// 「已导出到」 and its name, which a phone always says.
+	// 「已导出」, which a phone always says.
 	Note func(path string) string
 	// Done, if set, runs once the export is over, whatever came of it.
 	Done func()
@@ -52,17 +51,17 @@ func (e *Env) Export(x Export) {
 	if filepath.Ext(path) == "" {
 		path += filepath.Ext(x.Name)
 	}
-	note := exportedTo(filepath.Base(path))
+	note := ""
 	if x.Note != nil {
 		note = x.Note(path)
 	}
-	e.Run(func() error {
+	e.Try(notExported(), func() error {
 		defer x.done()
 		return x.Write(path)
-	}, note)
+	}, func() { e.Exported(note, path) })
 }
 
-func exportedTo(name string) string { return i18n.Tf("已导出到 %s", name) }
+func notExported() string { return i18n.T("文件没有导出") }
 
 // exportCopy is Export on phones and tablets.
 func (e *Env) exportCopy(x Export) {
@@ -74,11 +73,9 @@ func (e *Env) exportCopy(x Export) {
 		defer x.done()
 		switch {
 		case err != nil:
-			e.Toast(err.Error(), true)
-		case path.IsAbs(saved): // iOS, a path with slashes: the user may have renamed it
-			e.Toast(exportedTo(path.Base(saved)), false)
-		case saved != "": // Android: a content URI; "" is a cancel
-			e.Toast(exportedTo(x.Name), false)
+			e.Failed(notExported(), err)
+		case saved != "": // "" is a cancel
+			e.Exported("", "")
 		}
 	})
 }

@@ -48,7 +48,8 @@ func TestCoreNoticeWhileAsked(t *testing.T) {
 	if got := api.Calls(); !asked || !slices.Equal(got, []string{"switch v1.19.34"}) || api.Settings().CoreVersion != "v1.19.34" {
 		t.Fatalf("asked %v, calls %q, core %q: %q", asked, got, api.Settings().CoreVersion, tt.Texts())
 	}
-	if api.CoreDownload().Error != "" || !tt.HasText("已切换到内核 v1.19.34") {
+	// The list, which the notice went back to, shows it.
+	if api.CoreDownload().Error != "" || s.page != env.Settings || tt.HasText("已切换到内核 v1.19.34") {
 		t.Fatalf("%q", tt.Texts())
 	}
 }

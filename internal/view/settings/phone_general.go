@@ -115,7 +115,7 @@ func (p *Page) phoneKernel(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 		})
 		// Android starts and stops the core with the VPN switch only.
 		if !env.Material() && actionRow(c, i18n.T("重启内核"), false, st.Core != model.CoreRunning).Clicked() {
-			e.Run(e.RestartCore, i18n.T("内核已重启"))
+			e.Try(i18n.T("内核没有重启"), e.RestartCore, func() { e.Toast(i18n.T("内核已重启"), false) })
 		}
 	})
 	p.phoneGeo(c, s, st.Core == model.CoreRunning)
@@ -201,7 +201,7 @@ func (p *Page) phoneGeo(c *ui.Context, s model.Settings, running bool) {
 		}
 		infoRow(c, i18n.T("上次更新"), "", geoUpdatedText(e.API.GeoDataInfo(), g.UpdatedAt))
 		if actionRow(c, i18n.T("更新地理数据库"), false, !running).Clicked() {
-			e.Run(e.API.UpdateGeoData, i18n.T("地理数据库已更新"))
+			e.Try(i18n.T("地理数据库没有更新"), e.API.UpdateGeoData, p.sayAway(i18n.T("地理数据库已更新")))
 		}
 	})
 }

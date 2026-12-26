@@ -45,21 +45,25 @@ func (p *Page) change(fn func(set *model.ProbeSettings)) {
 	}, func(err error) {
 		p.saving = false
 		if err != nil {
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.T("检测设置没有保存"), err)
 		}
 	})
 }
 
 // updateLists downloads the lists that are on.
 func (p *Page) updateLists() {
-	p.e.Run(func() error { return p.e.API.UpdateProbeLists(nil) }, "")
+	p.e.Try(i18n.T("列表没有更新"), func() error { return p.e.API.UpdateProbeLists(nil) }, nil)
 }
 
 // clearHistory deletes the records of every exit once the user agrees. done
 // is the message then, "" where the page shows that they are gone.
 func (p *Page) clearHistory(done string) {
 	p.e.Confirm(i18n.T("清除检测历史？"), i18n.T("会删除本机上全部出口的检测记录，无法撤销。"), i18n.T("清除"), true, func() {
-		p.e.Run(p.e.API.ClearProbeHistory, done)
+		var say func()
+		if done != "" {
+			say = func() { p.e.Toast(done, false) }
+		}
+		p.e.Try(i18n.T("检测历史没有清除"), p.e.API.ClearProbeHistory, say)
 	})
 }
 

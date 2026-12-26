@@ -346,9 +346,7 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 			answered = true
 			s.recovery = false
 			failed := func(err error) {
-				if err != nil {
-					s.errorToast(err.Error(), "")
-				}
+				s.env.Failed(i18n.T("系统代理没有恢复"), err)
 			}
 			if !off {
 				s.env.KeepSystemProxy(func(on bool) { s.recoveryBusy = on }, failed)

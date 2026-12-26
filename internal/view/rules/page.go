@@ -513,7 +513,7 @@ func (p *Page) content(c *ui.Context, rules []model.Rule) {
 func (p *Page) stopped(c *ui.Context, st model.Status) {
 	e := p.e
 	e.Kit.Empty(c, "rules", i18n.T("内核未启动"), "", func() {
-		b := env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核"), OnClick: func() { e.Run(func() error { return e.StartCore(nil) }, "") }}
+		b := env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核"), OnClick: func() { e.Try(i18n.T("内核没有启动"), func() error { return e.StartCore(nil) }, nil) }}
 		if st.Core == model.CoreStarting {
 			b.Label, b.Busy, b.OnClick = i18n.T("启动中"), true, nil
 		}
@@ -840,17 +840,17 @@ func (p *Page) updateAllButton(c *ui.Context) {
 }
 
 func (p *Page) updateAll() {
-	p.updateSets(p.e.API.UpdateAllRuleProviders, i18n.T("全部规则集已更新"))
+	p.updateSets(p.e.API.UpdateAllRuleProviders, i18n.T("全部规则集已更新"), i18n.T("有规则集没有更新"))
 }
 
 // updateSets runs job, and says done if the rule sets, which show when they
-// were updated, are out of sight by then.
-func (p *Page) updateSets(job func() error, done string) {
+// were updated, are out of sight by then; failed is the title of a failure.
+func (p *Page) updateSets(job func() error, done, failed string) {
 	p.e.Then(job, func(err error) {
 		switch {
 		case err != nil:
-			p.e.Toast(err.Error(), true)
-		case p.filter != showSets:
+			p.e.Failed(failed, err)
+		case p.filter != showSets || p.e.Unseen(env.Rules):
 			p.e.Toast(done, false)
 		}
 	})
@@ -886,7 +886,7 @@ func (p *Page) providerRow(c *ui.Context, pr model.RuleProvider) {
 		})
 		api, name := p.e.API, pr.Name
 		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("更新"), Busy: pr.Updating, Disabled: pr.Updating || pr.VehicleType != "HTTP", OnClick: func() {
-			p.updateSets(func() error { return api.UpdateRuleProvider(name) }, i18n.Tf("规则集「%s」已更新", name))
+			p.updateSets(func() error { return api.UpdateRuleProvider(name) }, i18n.Tf("规则集「%s」已更新", name), i18n.Tf("「%s」没有更新", name))
 		}}).Shrink(0)
 	})
 }
@@ -1035,7 +1035,7 @@ func (p *Page) restoreAllDisabled() {
 		return nil
 	}, func(err error) {
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("停用的规则没有恢复"), err)
 		} else if n > 0 { // most of them out of sight
 			e.Toast(i18n.Tf("已恢复 %d 条停用规则", n), false)
 		}

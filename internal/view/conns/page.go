@@ -406,9 +406,9 @@ func (p *Page) saveHidden(hidden []string) {
 	}
 	// Only this option is saved (app.EditSettings): the settings page, the
 	// tray or an agent may be saving others at the same moment.
-	e.Run(func() error {
+	e.Try(i18n.T("列设置没有保存"), func() error {
 		return app.EditSettings(e.API, func(set *model.Settings) { set.ConnHiddenColumns = hidden })
-	}, "")
+	}, nil)
 }
 
 // View draws the whole content area including the header.
@@ -459,7 +459,7 @@ func (p *Page) View(c *ui.Context) {
 // core starts.
 func (p *Page) startCore(c *ui.Context, st model.Status) {
 	e := p.e
-	b := env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), OnClick: func() { e.Run(func() error { return e.StartCore(nil) }, "") }}
+	b := env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), OnClick: func() { e.Try(i18n.T("内核没有启动"), func() error { return e.StartCore(nil) }, nil) }}
 	if st.Core == model.CoreStarting {
 		b.Label, b.Busy, b.OnClick = i18n.T("启动中"), true, nil
 	}
@@ -587,7 +587,7 @@ func (p *Page) closeAll(n int) {
 		p.sel = ""
 		e.Then(e.API.CloseAllConnections, func(err error) {
 			if err != nil {
-				e.Toast(err.Error(), true)
+				e.Failed(i18n.T("连接没有断开"), err)
 				return
 			}
 			p.dropPaused(func(string) bool { return true })

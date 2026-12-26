@@ -10,6 +10,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -286,7 +287,7 @@ func New(api app.API, opts Options) *Shell {
 		API:       api,
 		ProcIcons: procicon.New(api),
 		Navigate:  s.navigate,
-		Shows:     func(p env.Page) bool { shown, _ := s.shown.Load().(env.Page); return shown == p },
+		Shows:     s.shows,
 		Arg:       s.takeArg,
 		Notify:    s.toast,
 		Toast: func(msg string, isError bool) {
@@ -841,6 +842,17 @@ func (s *Shell) onChange(t app.Topic) {
 	if s.wants(t) {
 		s.redrawData()
 	}
+}
+
+// shows is env.Env.Shows.
+func (s *Shell) shows(p env.Page) bool {
+	shown, _ := s.shown.Load().(env.Page)
+	page, section, in := strings.Cut(string(p), "#")
+	if shown != env.Page(page) || !in {
+		return shown == env.Page(page)
+	}
+	set, ok := s.pageIfCreated(env.Settings).(*settings.Page)
+	return ok && set.Shown() == section
 }
 
 // wants reports whether a change of t rebuilds the page shown: the

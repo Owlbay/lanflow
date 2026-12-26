@@ -167,9 +167,7 @@ func (p *Page) closeConns(ids []string) {
 		}
 		return nil
 	}, func(err error) {
-		if err != nil {
-			e.Toast(err.Error(), true)
-		}
+		e.Failed(i18n.T("连接没有断开"), err)
 		p.dropPaused(func(id string) bool { return closed[id] })
 	})
 }

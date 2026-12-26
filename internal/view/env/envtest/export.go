@@ -18,33 +18,29 @@ type ExportCheck struct {
 	Name string   // the file name suggested, a pattern of filepath.Match
 	Has  []string // what the file holds
 	Run  func()   // exports, on the calling goroutine
-	// Note is what a computer says of the file at path; nil is 「已导出到」
-	// and its name.
+	// Note is what a computer says of the file at path; nil is 「已导出」.
 	Note func(path string) string
 }
 
 // CheckExport runs an export of e's page on a phone, a tablet and a computer.
 // On the first two the system must be handed the whole file, the user told
-// its name or why it failed, or nothing when they cancel, and no copy be left
+// that it went out or why it did not, or nothing when they cancel, and no copy be left
 // in the temporary directory. A computer asks for the place first and writes
-// the file there. e is a computer's afterwards, its toasts and dialogs the
-// check's.
+// the file there, with a button that shows it. e is a computer's afterwards,
+// its notifications and dialogs the check's.
 func CheckExport(t *testing.T, e *env.Env, x ExportCheck) {
 	t.Helper()
 	var toasts []string
-	e.Toast = func(msg string, bad bool) {
-		if bad {
-			msg = "error: " + msg
+	var said []env.Note
+	e.Notify = func(n env.Note) {
+		said = append(said, n)
+		msg := n.Title
+		if n.Level == env.Attention {
+			msg = "error: " + msg + ": " + n.Raw
 		}
 		toasts = append(toasts, msg)
 	}
-	e.Run = func(job func() error, ok string) {
-		if err := job(); err != nil {
-			e.Toast(err.Error(), true)
-		} else if ok != "" {
-			e.Toast(ok, false)
-		}
-	}
+	e.RunThen = nil // the job and what follows it, at once
 	temp := t.TempDir()
 	t.Setenv("TMPDIR", temp)
 	t.Setenv("TMP", temp) // Windows
@@ -75,13 +71,12 @@ func CheckExport(t *testing.T, e *env.Env, x ExportCheck) {
 		}
 		for _, o := range []struct {
 			name, saved string
-			says        string // "" is the name suggested
 			err         error
 		}{
-			{"saved on Android", "content://documents/document/41", "", nil},
-			{"saved on iOS", "/private/var/Files/renamed.x", "renamed.x", nil},
-			{"canceled", "", "", nil},
-			{"failed", "", "", errors.New("no room")},
+			{"saved on Android", "content://documents/document/41", nil},
+			{"saved on iOS", "/private/var/Files/renamed.x", nil},
+			{"canceled", "", nil},
+			{"failed", "", errors.New("no room")},
 		} {
 			where := device + ", " + o.name
 			name := ""
@@ -100,13 +95,14 @@ func CheckExport(t *testing.T, e *env.Env, x ExportCheck) {
 			case name == "":
 				t.Errorf("%s: nothing was handed to the system", where)
 			case o.err != nil:
-				says(where, "error: no room")
+				says(where, "error: "+i18n.T("文件没有导出")+": no room")
 			case o.saved == "":
 				says(where)
-			case o.says != "":
-				says(where, exportedTo(o.says))
 			default:
-				says(where, exportedTo(name))
+				says(where, i18n.T("已导出"))
+				if n := said[len(said)-1]; n.Action != "" {
+					t.Errorf("%s: a button %q, to a copy that is gone", where, n.Action)
+				}
 			}
 			if left, err := os.ReadDir(temp); err != nil || len(left) > 0 {
 				t.Errorf("%s: left behind %v, %v", where, left, err)
@@ -136,15 +132,23 @@ func CheckExport(t *testing.T, e *env.Env, x ExportCheck) {
 		x.Run()
 		path := filepath.Join(dir, strings.TrimSuffix(typed, ext)+ext)
 		holds("computer", path)
+		want := i18n.T("已导出")
 		if x.Note != nil {
-			says("computer", x.Note(path))
-		} else {
-			says("computer", exportedTo(filepath.Base(path)))
+			want = x.Note(path)
+		}
+		says("computer", want)
+		if len(said) == 0 {
+			continue
+		}
+		shown := ""
+		e.ShowFile = func(p string) { shown = p }
+		if n := said[len(said)-1]; n.Action != e.RevealLabel() || n.OnAction == nil {
+			t.Errorf("computer: the button %q", n.Action)
+		} else if n.OnAction(); shown != path {
+			t.Errorf("computer: it shows %q, not %q", shown, path)
 		}
 	}
 }
-
-func exportedTo(name string) string { return i18n.Tf("已导出到 %s", name) }
 
 // copyAside copies the file at path, its time too, into a new directory next
 // to its own.

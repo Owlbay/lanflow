@@ -371,10 +371,9 @@ func init() {
 			"跳过嗅探的目标地址":   "Never sniff these destinations",
 
 			// internal/view/settings/update.go
-			"此版本未配置更新源": "This build has no update source",
-			"检查更新失败：%v。当前版本不受影响，可稍后再试。": "Failed to check for updates: %v. The current version is unaffected; try again later.",
-			"有新版本 %s，点击「下载并重启」安装":       "Version %s is available; click “Download and Restart” to install",
-			"更新失败：%s。当前版本不受影响。":         "Update failed: %s. The current version is unaffected.",
+			"此版本未配置更新源":           "This build has no update source",
+			"有新版本 %s，点击「下载并重启」安装": "Version %s is available; click “Download and Restart” to install",
+			"更新失败：%s。当前版本不受影响。":   "Update failed: %s. The current version is unaffected.",
 			"应用更新": "App Updates",
 			"新版本已下载，重新打开 Lanflow 后生效": "The new version is downloaded; reopen Lanflow to use it",
 			"正在下载 %s，%d%%":            "Downloading %s, %d%%",

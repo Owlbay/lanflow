@@ -111,12 +111,17 @@ type Page struct {
 	domains string
 	bypass  string
 	autoOff string
-	ports   string
-	apps    []model.CaptureApp
-	off     []string // built-in entries turned off
-	on      []string // those left on, as their list has them
-	ack     bool
-	lanOK   string // AllowPrivate, one per line
+	// autoOffErr is why autoOff cannot be saved, shown under it; autoOffSeek
+	// has the page go to it.
+	autoOffErr  string
+	autoOffSeek bool
+	autoOffBox  ui.Handle
+	ports       string
+	apps        []model.CaptureApp
+	off         []string // built-in entries turned off
+	on          []string // those left on, as their list has them
+	ack         bool
+	lanOK       string // AllowPrivate, one per line
 
 	// the target check
 	chk struct {
@@ -242,9 +247,9 @@ func (p *Page) View(c *ui.Context) {
 			})
 			e.Kit.Empty(c, "capture", i18n.T("抓包未启用"), i18n.T("按域名或程序解密 HTTPS，查看请求和响应内容。"), func() {
 				env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("启用抓包"), OnClick: func() {
-					e.Run(func() error {
+					e.Try(i18n.T("抓包没有启用"), func() error {
 						return app.EditSettings(e.API, func(set *model.Settings) { set.CaptureEnabled = true })
-					}, "")
+					}, nil)
 				}})
 			})
 		})
@@ -392,12 +397,12 @@ func (p *Page) tools(st model.CaptureStatus) env.Tools {
 
 // pauseButton stops recording, or takes it up again.
 func (p *Page) pauseButton(st model.CaptureStatus) env.Btn {
-	b := env.Btn{Icon: "pause", Label: i18n.T("暂停")}
+	b, failed := env.Btn{Icon: "pause", Label: i18n.T("暂停")}, i18n.T("记录没有暂停")
 	if st.Settings.NoRecord {
-		b = env.Btn{Icon: "play", Label: i18n.T("继续")}
+		b, failed = env.Btn{Icon: "play", Label: i18n.T("继续")}, i18n.T("记录没有继续")
 	}
 	b.OnClick = func() {
-		p.e.Run(func() error { return p.e.API.SetCaptureRecording(st.Settings.NoRecord) }, "")
+		p.e.Try(failed, func() error { return p.e.API.SetCaptureRecording(st.Settings.NoRecord) }, nil)
 	}
 	return b
 }

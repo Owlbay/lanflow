@@ -117,12 +117,12 @@ func (p *Page) saveFeedbackToken() {
 	}
 	f.token = ""
 	f.tokenSession++
-	p.e.Run(func() error { return p.e.API.SetFeedbackToken(tok) }, i18n.T("令牌已保存"))
+	p.e.Try(i18n.T("访问令牌没有保存"), func() error { return p.e.API.SetFeedbackToken(tok) }, nil)
 }
 
 // clearFeedbackToken forgets the one stored.
 func (p *Page) clearFeedbackToken() {
-	p.e.Run(func() error { return p.e.API.SetFeedbackToken("") }, i18n.T("令牌已清除"))
+	p.e.Try(i18n.T("访问令牌没有清除"), func() error { return p.e.API.SetFeedbackToken("") }, nil)
 }
 
 // phoneFeedbackToken is the token's page on a phone: a new one to type

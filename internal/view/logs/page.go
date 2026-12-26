@@ -568,14 +568,13 @@ func ExportDiagnostics(e *env.Env) {
 	if filepath.Ext(path) == "" {
 		path += ".zip"
 	}
-	e.Run(func() error {
+	e.Try(i18n.T("诊断信息没有导出"), func() error {
 		if err := e.API.ExportDiagnostics(path); err != nil {
 			e.DropTemp(path)
 			return err
 		}
-		e.ShowSaved(path)
 		return nil
-	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
+	}, func() { e.Exported("", path) })
 }
 
 // exportFilteredLogs asks where to save the filtered log lines and writes them
@@ -596,14 +595,13 @@ func exportFilteredLogs(e *env.Env, content string, source int) {
 	if filepath.Ext(path) == "" {
 		path += ".log"
 	}
-	e.Run(func() error {
+	e.Try(i18n.T("日志没有导出"), func() error {
 		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
 			e.DropTemp(path)
 			return err
 		}
-		e.ShowSaved(path)
 		return nil
-	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
+	}, func() { e.Exported("", path) })
 }
 
 // revealLogFile selects the log file in the file manager; before it has

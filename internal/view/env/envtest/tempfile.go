@@ -4,7 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
-	"strings"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo"
@@ -116,12 +116,13 @@ func CheckImports(t *testing.T, e *env.Env, name string, run func(Pick)) {
 // CheckShared.
 type ShareCheck struct {
 	Name string          // the file name suggested, a pattern of filepath.Match
-	Run  func(fail bool) // makes and shows it, on the calling goroutine, or fails to write it
+	Run  func(fail bool) // makes it, on the calling goroutine, or fails to write it
 }
 
 // CheckShared runs x on a phone, a tablet and a computer. On the first two the
 // file must stay while another app may read it, until the next one is made,
-// and one that could not be written not at all. A computer's files stay.
+// and one that could not be written not at all. A computer's files stay, and do
+// not come up by themselves: a button of the capsule shows them (CheckExport).
 func CheckShared(t *testing.T, e *env.Env, x ShareCheck) {
 	t.Helper()
 	temp := Temp(t)
@@ -152,7 +153,11 @@ func CheckShared(t *testing.T, e *env.Env, x ShareCheck) {
 		}
 		x.Run(false)
 		x.Run(false)
-		if len(made) != 2 || strings.Join(shown, "|") != strings.Join(made, "|") {
+		want := made
+		if form == env.FormDesktop {
+			want = nil
+		}
+		if len(made) != 2 || !slices.Equal(shown, want) {
 			t.Fatalf("%s: made %q, shows %q", device, made, shown)
 		}
 		if !Exists(made[1]) {
@@ -162,7 +167,7 @@ func CheckShared(t *testing.T, e *env.Env, x ShareCheck) {
 			t.Errorf("%s: the file before it is gone: %v", device, gone)
 		}
 		x.Run(true)
-		if len(made) != 3 || len(shown) != 2 {
+		if len(made) != 3 || len(shown) != len(want) {
 			t.Errorf("%s: failed, but made %q and shows %q", device, made, shown)
 		}
 		if dirs := left(); form != env.FormDesktop && len(dirs) != 0 {

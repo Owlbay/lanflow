@@ -185,7 +185,7 @@ func TestUndo(t *testing.T) {
 			pass(t.tt, 8*time.Second)
 			check(t, d, "failed", 1, 0, true)
 			settleToast(t.tt)
-			if !t.tt.HasText("写入设置失败") {
+			if !t.tt.HasText("删除没有完成") || !t.tt.HasText("查看详情") {
 				t.Fatalf("no word of it: %q", t.tt.Texts())
 			}
 		},

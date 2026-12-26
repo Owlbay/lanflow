@@ -42,7 +42,8 @@ type androidAppsUI struct {
 	query        string
 	showSystem   bool
 	pendingMode  string
-	dialog       bool // 分应用代理 open on a tablet, in a phone's page's place
+	pendingAway  func() bool // Page.away, since that was asked for
+	dialog       bool        // 分应用代理 open on a tablet, in a phone's page's place
 	icons        map[string]ui.ImageSource
 	iconLoading  map[string]bool
 	iconFail     map[string]bool
@@ -236,12 +237,14 @@ func (p *Page) loadAndroidApps() {
 
 func (p *Page) applyAutoSelectApps(targetMode string) {
 	if !p.androidApps.loaded {
-		p.androidApps.pendingMode = targetMode
+		p.androidApps.pendingMode, p.androidApps.pendingAway = targetMode, p.away()
 		if !p.androidApps.loading {
 			p.loadAndroidApps()
 		}
 		return
 	}
+	away := p.androidApps.pendingAway
+	p.androidApps.pendingAway = nil
 	pkgs := model.AutoSelectAndroidApps(p.androidApps.apps, targetMode)
 	p.dropAppDraft()
 	next := p.current()
@@ -253,6 +256,9 @@ func (p *Page) applyAutoSelectApps(targetMode string) {
 	p.save(next, "", nil)
 	if len(pkgs) == 0 {
 		p.e.Toast(i18n.T("未匹配到常见预设应用，请手动勾选"), false)
+		return
+	}
+	if away == nil || !away() { // asked for just now, or still looked at
 		return
 	}
 	if targetMode == model.AndroidAppProxyBlocklist {
@@ -365,7 +371,7 @@ func (p *Page) phoneAndroidBattery(c *ui.Context, s model.Settings) {
 			e.Kit.Row(c, i18n.T("系统电池优化"), "", func() { e.Kit.Tag(c, state, kind) })
 			if !bat.IgnoringOptimizations {
 				if env.ActionRowNoted(c, i18n.T("请求忽略电池优化…"), i18n.T("锁屏后不容易断线"), false, p.saving).Clicked() {
-					e.Run(e.API.RequestBatteryUnrestricted, "")
+					e.Try(i18n.T("没能请求忽略电池优化"), e.API.RequestBatteryUnrestricted, nil)
 				}
 			}
 		}

@@ -164,9 +164,10 @@ func TestCertMenuSaysWhatWentThrough(t *testing.T) {
 	for _, x := range []struct {
 		item, ok, done string
 		op             app.PermissionOp
+		told           bool // the page does not show that it went through
 	}{
-		{"移除根证书并删除私钥…", "移除", "已移除根证书", perm.RemoveCertificate},
-		{"重新生成根证书…", "重新生成", "已重新生成根证书", perm.RegenerateCertificate},
+		{"移除根证书并删除私钥…", "移除", "已移除根证书", perm.RemoveCertificate, false},
+		{"重新生成根证书…", "重新生成", "已重新生成根证书", perm.RegenerateCertificate, true},
 	} {
 		for _, say := range []error{nil, app.ErrAuthCanceled, errors.New(partly)} {
 			api, s, tt := certShell(t, Options{Mac: true})
@@ -178,7 +179,7 @@ func TestCertMenuSaysWhatWentThrough(t *testing.T) {
 			if len(api.ops) != 1 || api.ops[0] != x.op {
 				t.Fatalf("%s ran %v", x.item, api.ops)
 			}
-			if tt.HasText(x.done) != (say == nil) || tt.HasText(partly) != (say != nil && say != app.ErrAuthCanceled) {
+			if tt.HasText(x.done) != (say == nil && x.told) || tt.HasText(partly) != (say != nil && say != app.ErrAuthCanceled) {
 				t.Errorf("%s, %v: %q", x.item, say, tt.Texts())
 			}
 		}

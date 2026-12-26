@@ -44,6 +44,16 @@ func TestTUNInstallsHelper(t *testing.T) {
 		if !w.api.Status().TUN || len(told) != 1 || told[0] != nil || len(w.toasts) != 0 {
 			t.Errorf("stale %v: TUN %v, told %v, toasts %q", stale, w.api.Status().TUN, told, w.toasts)
 		}
+		// Where its switch is, that shows it.
+		for _, page := range []env.Page{env.Overview, env.SettingsTUN} {
+			w.Env.Shows = func(p env.Page) bool { return p == page }
+			env.SetTUN(w.Env, false, nil)
+			env.SetTUN(w.Env, true, nil)
+			if len(w.toasts) != 0 {
+				t.Errorf("stale %v, on %s: toasts %q", stale, page, w.toasts)
+			}
+		}
+		w.Env.Shows = func(p env.Page) bool { return p == env.Logs }
 		env.SetTUN(w.Env, false, nil)
 		env.SetTUN(w.Env, true, nil)
 		if len(w.asked) != 1 || !slices.Equal(w.toasts, []string{"TUN 模式已关闭", "TUN 模式已开启"}) {

@@ -66,7 +66,8 @@ func TestRecoveryPromptReturnsWhenResolvingFails(t *testing.T) {
 	if !s.recovery || !tt.HasText("保持开启并启动内核") {
 		t.Fatalf("the prompt did not return after the failure: %q", tt.Texts())
 	}
-	if !tt.HasText("无法修改系统代理") {
+	// a card says so, the error's own text behind 查看详情
+	if !tt.HasText("系统代理没有恢复") || !tt.HasText("查看详情") {
 		t.Fatalf("the failure was not reported: %q", tt.Texts())
 	}
 }

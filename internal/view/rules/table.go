@@ -2,7 +2,6 @@ package rules
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -125,7 +124,7 @@ func (p *Page) deleteRule(r model.CustomRule) {
 func (p *Page) move(id string, delta int) {
 	api := p.e.API
 	p.e.FlushUndo()
-	p.e.Run(func() error { return api.MoveCustomRule(id, delta) }, "")
+	p.e.Try(i18n.T("规则没有移动"), func() error { return api.MoveCustomRule(id, delta) }, nil)
 }
 
 // setDisabled disables r in the core, or restores it. The core knows a rule
@@ -133,17 +132,21 @@ func (p *Page) move(id string, delta int) {
 func (p *Page) setDisabled(r model.Rule, disabled bool) {
 	api := p.e.API
 	p.e.FlushUndo()
-	p.e.Run(func() error {
+	failed := i18n.T("规则没有恢复")
+	if disabled {
+		failed = i18n.T("规则没有停用")
+	}
+	p.e.Try(failed, func() error {
 		rules, err := readRules(api)
 		if err != nil {
 			return err
 		}
 		index, ok := findRule(rules, r)
 		if !ok {
-			return errors.New(i18n.T("规则已变化，请重试。"))
+			return env.Explained(i18n.T("规则已变化，请重试。"))
 		}
 		return api.SetRuleDisabled(index, disabled)
-	}, "")
+	}, nil)
 }
 
 // readRules returns the core's rules. A running core has some: an empty list
@@ -151,7 +154,7 @@ func (p *Page) setDisabled(r model.Rule, disabled bool) {
 func readRules(api app.API) ([]model.Rule, error) {
 	rules := api.Rules()
 	if len(rules) == 0 {
-		return nil, errors.New(i18n.T("没有读到规则，请重试。"))
+		return nil, env.Explained(i18n.T("没有读到规则，请重试。"))
 	}
 	return rules, nil
 }

@@ -324,7 +324,7 @@ func (s *Shell) sendFeedback(id string) {
 		if sent.URL != "" {
 			detail += "\n" + sent.URL
 		}
-		s.toast(env.Note{Title: msg, Detail: detail})
+		s.toast(env.Note{Level: env.News, Title: msg, Detail: detail})
 	})
 }
 
@@ -348,8 +348,7 @@ func (s *Shell) saveFeedback(id string) {
 				s.env.DropTemp(path)
 				return
 			}
-			s.env.ShowSaved(path)
-			s.toast(env.Note{Title: i18n.Tf("已保存到 %s", filepath.Base(path))})
+			s.env.Exported("", path)
 		})
 	})
 }

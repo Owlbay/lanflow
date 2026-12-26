@@ -505,6 +505,7 @@ permission-on-use/T03a 要等代理认证的安全修复合入主分支；没合
 `capture/page.go:431,435`；`env/tun.go:71`；`netpage/dns.go:40`；`netpage/phone.go:150`；`overview/page.go:299,348,364,381,446,458`；`overview/welcome.go:245,247`；`probe/settings.go:62`；`proxies/providers.go:49`；`rules/page.go:853,1039`；`rules/ruleform/form.go:181`；`settings/backup.go:268,448,528,567`；`settings/caches.go:112`；`settings/configsync.go:424,554,584,612`；`settings/cores.go:248,415`；`settings/kernel.go:26`；`settings/kernel_geo.go:77,111,224`；`settings/mirror.go:261`；`settings/override.go:281,308,346,439,489`；`settings/override_editor.go:263`；`settings/override_phone.go:218,253`；`settings/page.go:463,494`；`settings/phone_android_ui.go:239,243,246`；`settings/phone_general.go:157,243`；`settings/syncpass.go:284`；`settings/tailscale_builtin.go:227`；`subs/aggregate.go:935`；`subs/aggregate_dialogs.go:540,581`；`subs/dialogs.go:400,403,405`；`subs/page.go:933,935`
 
 **导出、生成文件 → 胶囊「已导出」加「在访达中显示」（手机：分享）**（6）
+电脑上点按钮才打开文件位置。手机上经系统选择器保存的（`env.Export`）不带按钮：文件已在用户选的位置，应用里的那份随即删除。
 `env/exportfile.go:59,79,81`；`logs/page.go:570,598`；`stats/page.go:303`
 
 **失败 → 卡片：标题写哪件事没成，说明写原因，原文进详情**（45）

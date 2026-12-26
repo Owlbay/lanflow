@@ -892,16 +892,19 @@ func TestAppUpdateFlow(t *testing.T) {
 		t.Fatalf("up to date: checks=%d toasts=%q", fu.checks, r.toasts)
 	}
 
-	// Failure: the error is a toast, nothing else changes.
+	// Failure: a card says so, nothing else changes.
+	var said []env.Note
+	e.Notify = func(n env.Note) { said = append(said, n) }
 	fu.err = errors.New("dial tcp: timeout")
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(r.toasts) != 2 || !strings.Contains(r.toasts[1], "检查更新失败") || !strings.Contains(r.toasts[1], "可稍后再试") {
-		t.Fatalf("failure toasts = %q", r.toasts)
+	if len(said) != 1 || said[0].Level != env.Attention || said[0].Title != "没能检查更新" ||
+		said[0].Detail != "当前版本不受影响，可稍后再试。" || said[0].Raw != "dial tcp: timeout" || len(r.toasts) != 1 {
+		t.Fatalf("failure: %+v, toasts %q", said, r.toasts)
 	}
-	fu.err = nil
+	fu.err, e.Notify = nil, nil
 
 	// A newer version: 下载并重启 installs with progress and relaunches.
 	up := &fakeUpdate{version: "0.2.0"}

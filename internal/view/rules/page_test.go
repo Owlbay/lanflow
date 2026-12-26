@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -1464,5 +1465,41 @@ func TestTestResultSaid(t *testing.T) {
 	}
 	if got := matchWords(model.RuleMatch{Host: "a.test", RuleIndex: -1}); got != "a.test 未命中任何规则" {
 		t.Errorf("a miss is %q", got)
+	}
+}
+
+// setsFail has no rule set it can update.
+type setsFail struct{ *fake.Fake }
+
+func (setsFail) UpdateRuleProvider(string) error { return errors.New("x") }
+
+func (setsFail) UpdateAllRuleProviders() error { return errors.New("x") }
+
+// A failed update says which rule set it was of, or that it was among all.
+func TestRuleSetFailureTitles(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	e.API = setsFail{f}
+	var said []string
+	e.Notify = func(n env.Note) { said = append(said, n.Title) }
+	p := New(e)
+	p.filter = showSets
+	tt := newTester(p, 1100, 900)
+	tt.Frame()
+	for _, b := range []string{"更新", "更新全部规则集"} {
+		if err := tt.Click(b); err != nil {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	name := ""
+	for _, pr := range f.RuleProviders() {
+		if pr.VehicleType == "HTTP" {
+			name = pr.Name
+			break
+		}
+	}
+	if want := []string{"「" + name + "」没有更新", "有规则集没有更新"}; !slices.Equal(said, want) {
+		t.Errorf("%q, want %q", said, want)
 	}
 }

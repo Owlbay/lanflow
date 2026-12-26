@@ -597,7 +597,7 @@ func (p *Page) aggBulkDialog(c *ui.Context) {
 			return
 		}
 		g.bulk = false
-		p.e.Toast(i18n.Tf("已导入 %d 条规则", added), false)
+		p.e.SayElsewhere(i18n.Tf("已导入 %d 条规则", added), env.Aggregate)()
 	}
 	env.Dialog(c, &g.bulk, env.DialogOptions{Title: i18n.T("批量导入规则"), Unsaved: !blank(g.bulkText), Err: g.bulkMsg,
 		OK: &env.Btn{Label: i18n.T("导入"), Disabled: blank(g.bulkText), OnClick: imp}}, func() {
@@ -632,7 +632,7 @@ func (p *Page) aggSaveTplDialog(c *ui.Context) {
 			p.agg.dlg.saveTpl = false
 			p.agg.spec.Template = "my:" + saved.ID
 			p.agg.templates = append(p.agg.templates, saved)
-			p.e.Toast(i18n.Tf("已保存模板「%s」", saved.Name), false)
+			p.e.SayElsewhere(i18n.Tf("已保存模板「%s」", saved.Name), env.Aggregate)()
 		})
 	}
 	env.Dialog(c, &g.saveTpl, env.DialogOptions{Title: i18n.T("保存为模板"), Unsaved: g.tplName != g.tplFilled, Enter: true, Err: g.tplErr,

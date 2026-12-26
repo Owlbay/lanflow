@@ -37,7 +37,7 @@ func (p *Page) dnsSection(c *ui.Context, running bool) {
 		ui.Row(c).Gap(8).Wrap().Shrink(0).Children(func() {
 			for _, f := range p.flushes() {
 				if env.Button(c.Key(f.label), env.Btn{Kind: env.Secondary, Label: f.label, Disabled: !running}).Clicked() {
-					p.e.Run(f.job, f.done)
+					p.e.Try(f.failed, f.job, func() { p.e.Toast(f.done, false) })
 				}
 			}
 		})
@@ -57,14 +57,14 @@ func (p *Page) currentDNS(c *ui.Context) {
 }
 
 type flush struct {
-	label, done string
-	job         func() error
+	label, done, failed string
+	job                 func() error
 }
 
 func (p *Page) flushes() []flush {
 	return []flush{
-		{i18n.T("清除 DNS 缓存"), i18n.T("已清除 DNS 缓存"), p.e.API.FlushDNSCache},
-		{i18n.T("清除 Fake-IP 缓存"), i18n.T("已清除 Fake-IP 缓存"), p.e.API.FlushFakeIPCache},
+		{i18n.T("清除 DNS 缓存"), i18n.T("已清除 DNS 缓存"), i18n.T("DNS 缓存没有清除"), p.e.API.FlushDNSCache},
+		{i18n.T("清除 Fake-IP 缓存"), i18n.T("已清除 Fake-IP 缓存"), i18n.T("Fake-IP 缓存没有清除"), p.e.API.FlushFakeIPCache},
 	}
 }
 

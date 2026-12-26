@@ -116,7 +116,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		add(palActions, "bolt", hotkey.ActionName(a), note, a, func() { s.keys.run(action) })
 	}
 	job := func(icon, key, okMsg, match string, fn func() error) {
-		add(palActions, icon, i18n.T(key), "", i18n.Both(key)+" "+match, func() { s.run(fn, okMsg) })
+		add(palActions, icon, i18n.T(key), "", i18n.Both(key)+" "+match, func() { s.try(i18n.Tf("「%s」没有完成", i18n.T(key)), fn, okMsg) })
 	}
 	running := st.Core == model.CoreRunning
 	if running {
@@ -151,7 +151,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 	if running {
 		add(palActions, "close", i18n.T("关闭全部连接"), "", i18n.Both("关闭全部连接")+" close connections", func() {
 			s.ask(i18n.T("关闭全部连接？"), i18n.T("正在进行的下载、通话等会中断，应用会重新建立连接。"), i18n.T("关闭全部"), true, func() {
-				s.run(api.CloseAllConnections, i18n.T("已关闭全部连接"))
+				s.try(i18n.T("连接没有断开"), api.CloseAllConnections, i18n.T("已关闭全部连接"))
 			})
 		})
 		job("refresh", "清空 DNS 缓存", i18n.T("DNS 缓存已清空"), "flush dns cache", api.FlushDNSCache)
@@ -164,7 +164,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		})
 		add(palActions, "net", i18n.T("检测网站连通性"), "", i18n.Both("检测网站连通性")+" sites connectivity", func() {
 			s.navigate(env.Net, "")
-			s.run(api.TestSites, "")
+			s.try(i18n.T("没能重新检测"), api.TestSites, "")
 		})
 	}
 	if !mobile {
@@ -184,12 +184,12 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 	case api.CaptureStatus().Enabled:
 		add(palActions, "capture", i18n.T("关闭抓包"), "",
 			i18n.Both("关闭抓包")+" "+i18n.Both("关闭解密")+" capture mitm https decrypt stop off", func() {
-				s.run(func() error { return api.SetCapture(false) }, i18n.T("已关闭抓包"))
+				s.try(i18n.T("抓包没有关闭"), func() error { return api.SetCapture(false) }, i18n.T("已关闭抓包"))
 			})
 	default:
 		add(palActions, "capture", i18n.T("开启抓包"), "",
 			i18n.Both("开启抓包")+" "+i18n.Both("开启解密")+" capture mitm https decrypt start on", func() {
-				s.run(func() error { return api.SetCapture(true) }, i18n.T("已开启抓包"))
+				s.try(i18n.T("抓包没有启用"), func() error { return api.SetCapture(true) }, i18n.T("已开启抓包"))
 			})
 	}
 	add(palActions, "down", i18n.T("导出诊断包"), "",
@@ -199,7 +199,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 	add(palActions, "trash", i18n.T("重置流量统计"), "",
 		i18n.Both("重置流量统计")+" "+i18n.Both("重置统计")+" reset traffic stats statistics", func() {
 			s.ask(i18n.T("重置统计？"), i18n.T("会删除全部流量记录，无法恢复。"), i18n.T("重置"), true, func() {
-				s.run(api.ResetTrafficStats, i18n.T("统计已重置"))
+				s.try(i18n.T("统计没有重置"), api.ResetTrafficStats, i18n.T("统计已重置"))
 			})
 		})
 	add(palActions, "doc", i18n.T("清空日志"), "", i18n.Both("清空日志")+" clear logs", func() {
@@ -261,7 +261,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 				group := main.Name
 				sub += " · " + i18n.Tf("切换「%s」到此节点", group)
 				add(palNodes, "proxies", n, sub, p.Provider, func() {
-					s.run(func() error { return api.SelectProxy(group, name) }, i18n.Tf("已切换到 %s", name))
+					s.try(i18n.T("节点没有切换"), func() error { return api.SelectProxy(group, name) }, i18n.Tf("已切换到 %s", name))
 				})
 				continue
 			}
@@ -280,7 +280,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			continue
 		}
 		add(palSubs, "subs", sub.Name, i18n.T("切换到此订阅"), "subscription", func() {
-			s.run(func() error { return api.UseSubscription(id) }, i18n.Tf("已切换到订阅「%s」", name))
+			s.try(i18n.T("订阅没有切换"), func() error { return api.UseSubscription(id) }, i18n.Tf("已切换到订阅「%s」", name))
 		})
 	}
 
@@ -580,4 +580,14 @@ func (s *Shell) palRun(c *ui.Context, it palItem, from env.LookFrom) {
 		it.run()
 	}
 	s.Redraw()
+}
+
+// try runs a command of the search: failed is the title of one that fails, ok
+// what is said of one that went through, "" for nothing.
+func (s *Shell) try(failed string, job func() error, ok string) {
+	var done func()
+	if ok != "" {
+		done = func() { s.toast(env.Note{Title: ok}) }
+	}
+	s.env.Try(failed, job, done)
 }

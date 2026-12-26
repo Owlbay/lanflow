@@ -199,9 +199,7 @@ func (e *Env) runCommits() {
 			e.undo.list = slices.Delete(e.undo.list, i, i+1)
 		}
 		e.undo.mu.Unlock()
-		if err != nil && e.Toast != nil {
-			e.Toast(err.Error(), true)
-		}
+		e.Failed(i18n.T("删除没有完成"), err)
 		e.redraw()
 	}
 }

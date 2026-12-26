@@ -9,6 +9,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/view/env"
 )
 
 // TestCacheRowShowsSizesAndCleans: 设置 › 数据 lists the caches with their
@@ -17,6 +18,7 @@ import (
 func TestCacheRowShowsSizesAndCleans(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
+	e.Shows = func(env.Page) bool { return false } // the user has left by the end
 	p := New(e)
 	tt := ui.NewTester(p.View, 1000, 1200) // 数据 is below 菜单栏显示 on the left
 	tt.Frame()

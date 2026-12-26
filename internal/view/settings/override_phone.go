@@ -107,7 +107,6 @@ func (p *Page) pushOverride(o model.Override) {
 // phoneOverride is an entry's page: its name, its switches, what can be
 // done with it, and 删除 in red.
 func (p *Page) phoneOverride(c *ui.Context, id string) {
-	e := p.e
 	list := p.overrides()
 	index := slices.IndexFunc(list, func(o model.Override) bool { return o.ID == id })
 	if index < 0 {
@@ -155,10 +154,7 @@ func (p *Page) phoneOverride(c *ui.Context, id string) {
 			if actionRow(c, label, false, busy).Clicked() {
 				p.updateOverride(o)
 			}
-			if actionRow(c, i18n.T("复制链接"), false, false).Clicked() {
-				c.WriteClipboard(o.URL)
-				e.Toast(i18n.T("已复制"), false)
-			}
+			env.CopyRow(c, "override:"+id, i18n.T("复制链接"), func() string { return o.URL })
 		}
 	})
 	phoneActions(c, func() {
@@ -250,7 +246,7 @@ func (p *Page) pushSelection(s model.Subscription, list []model.Override) {
 			if s.ID == subID {
 				s.Overrides = ids
 				e.FlushUndo()
-				e.Run(func() error { return e.API.EditSubscription(s) }, i18n.T("已保存"))
+				e.Try(i18n.T("覆写选择没有生效"), func() error { return e.API.EditSubscription(s) }, p.sayAway(i18n.T("已保存")))
 			}
 		}
 	}
