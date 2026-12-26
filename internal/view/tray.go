@@ -358,6 +358,8 @@ func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnaps
 	fmt.Fprintf(&sig, "%p|", k)
 	fmt.Fprintf(&sig, "%s|%v|%v|%s|%s|%s|%s|%s|%v|%d|", st.Core, st.SystemProxy, st.TUN, st.TUNChanging, st.Mode, st.CurrentSubscription, acc, i18n.Lang(), capOn, len(extra))
 	fmt.Fprintf(&sig, "%v|", env.HelperAsked(tr.h.hostAPI()))
+	// What only decides an item: 打开抓包…, and whether a start can be given up.
+	fmt.Fprintf(&sig, "%v|%v|", tr.h.hostAPI().Settings().CaptureEnabled, env.CanCancelStart(st, tr.h.hostAPI().CoreDownload()))
 	for _, it := range extra {
 		sig.WriteString(it.Label + ";")
 	}
@@ -564,11 +566,21 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 		items = append(items, mygo.Separator())
 	}
 	items = append(items, []*mygo.MenuItem{
-		{ID: "core", Label: i18n.T("内核"), Type: mygo.MenuItemCheckbox, Checked: run || st.Core == model.CoreStarting, Disabled: busy,
+		{ID: "core", Label: i18n.T("内核"), Type: mygo.MenuItemCheckbox, Checked: run || st.Core == model.CoreStarting,
+			Disabled: st.Core == model.CoreMissing || st.Core == model.CoreStarting && !env.CanCancelStart(st, api.CoreDownload()),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				if wanted(it) {
+				switch {
+				case wanted(it):
 					h.runJob(api.StartCore, i18n.T("内核已启动"))
-				} else {
+				case api.Status().Core == model.CoreStarting:
+					// At once, not by runJob, which may first wait for a
+					// deletion to be carried out (the panel's cancelStart).
+					go func() {
+						if err := api.CancelStart(); err != nil {
+							h.failed(err.Error())
+						}
+					}()
+				default:
 					h.runJob(api.StopCore, i18n.T("内核已停止"))
 				}
 			}},
@@ -587,9 +599,13 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 			}},
 		{Label: i18n.T("模式"), Submenu: tr.modeItems(st)},
 	}...)
-	// HTTPS 解密 only while 抓包 is enabled (or still decrypting).
-	if api.Settings().CaptureEnabled || api.CaptureStatus().Enabled {
+	// HTTPS 解密 only while decrypting; else, with 抓包 enabled, the way to it.
+	if api.CaptureStatus().Enabled {
 		items = append(items, tr.captureItem())
+	} else if api.Settings().CaptureEnabled {
+		// Turning it on asks in the window, never from the menu alone.
+		items = append(items, &mygo.MenuItem{ID: "open-capture", Label: i18n.T("打开抓包…"),
+			Click: func(*mygo.MenuItem, *mygo.Window) { h.showWindow(OpenCapture) }})
 	}
 	if hasGroup {
 		items = append(items,
@@ -629,21 +645,15 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 	return mygo.NewMenu(items)
 }
 
-// captureItem is 「HTTPS 解密」: unchecking turns decryption off at once;
-// checking opens the 抓包 page, where turning on is confirmed.
+// captureItem is 「HTTPS 解密」, in the menu while decrypting: unchecking turns
+// decryption off at once.
 func (tr *tray) captureItem() *mygo.MenuItem {
 	h := tr.h
 	api := h.hostAPI()
-	on := api.CaptureStatus().Enabled
-	return &mygo.MenuItem{ID: "capture", Label: i18n.T("HTTPS 解密"), Type: mygo.MenuItemCheckbox, Checked: on,
+	return &mygo.MenuItem{ID: "capture", Label: i18n.T("HTTPS 解密"), Type: mygo.MenuItemCheckbox, Checked: true,
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-			if !wanted(it) {
-				h.runJob(func() error { return api.SetCapture(false) }, i18n.T("已关闭解密"))
-				return
-			}
-			// Turning it on asks in the window (the 抓包 page), never from
-			// the menu alone.
-			h.showWindow(OpenCapture)
+			wanted(it) // puts the check back until it is off
+			h.runJob(func() error { return api.SetCapture(false) }, i18n.T("已关闭解密"))
 		}}
 }
 

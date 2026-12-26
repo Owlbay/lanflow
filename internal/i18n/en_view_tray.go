@@ -20,6 +20,7 @@ func init() {
 			"该代理组暂无节点":      "No nodes in this group",
 			"当前节点，%s":       "Current node, %s",
 			"打开抓包":          "Open Capture",
+			"打开抓包…":         "Open Capture…",
 			"还有 %d 个请求":     "%d more requests",
 			"还有 %d 个请求|one": "%d more request",
 			"需重装组件":         "Reinstall helper",

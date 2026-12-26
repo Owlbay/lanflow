@@ -27,7 +27,7 @@ sh install.sh --uninstall
 
 ## 第一期支持的功能
 
-- **托盘**：用 AppIndicator 显示。GNOME 需要 AppIndicator 扩展（Ubuntu 默认已装）。单击弹出菜单，双击打开窗口。菜单里不显示快捷键。macOS 菜单栏上的流量图和文字在 Linux 上不显示。
+- **托盘**：用 AppIndicator 显示。GNOME 需要 AppIndicator 扩展（Ubuntu 默认已装）。单击弹出菜单，双击打开窗口；菜单里的「打开快捷面板…」打开快捷面板（不透明底，没有 TUN 开关）。菜单里不显示快捷键。macOS 菜单栏上的流量图和文字在 Linux 上不显示。
 - **系统代理**：写入 GNOME 的 `org.gnome.system.proxy`，用 `gsettings`，见 `internal/platform/sysproxy/gnome.go`。GNOME、Cinnamon、Budgie、MATE 以及读这套设置的应用（GLib、Chromium、Firefox 等）都会生效。PAC 模式写入 `autoconfig-url`。GNOME 用同一个 `mode` 在「手动」和「自动」之间切换，所以手动代理和 PAC 不能同时开着：关闭系统代理时只关「手动」，关闭 PAC 时只关「自动」。开启前会记下原来的设置，关闭时还原。找不到 `gsettings` 或 GNOME 的设置项，或者 dconf 不可用（GLib 退回内存后端，写了也不会保存）时，会明确报错，不会假装成功。
 - **开机启动**：写 XDG autostart 的 `.desktop` 文件。开发构建不写。
 - **控制接口**：Unix 套接字，按 `SO_PEERCRED` 识别对端进程。

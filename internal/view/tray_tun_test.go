@@ -97,6 +97,7 @@ func TestTrayCheckStaysAsItIs(t *testing.T) {
 	if err := f.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
+	decrypt(t, f) // the menu has its check only while decrypting
 	var asked []string
 	tr := &tray{h: refusingTrayHost{testTrayHost{api: f}, &asked}}
 	for _, id := range []string{"core", "sysproxy", "tun", "capture"} {
