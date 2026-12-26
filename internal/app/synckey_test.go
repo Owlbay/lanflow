@@ -1093,10 +1093,14 @@ func TestUnreadPasswordIsNotTheSame(t *testing.T) {
 		return b.s.ResolveConfigConflict(name, false)
 	}
 	for name, do := range map[string]func(*harness, string) error{"both": both, "conflict": conflict} {
+		slow := 300 * time.Millisecond // how long "being read" goes on
 		for state, prepare := range map[string]func(b *harness, ks *flakySecrets){
-			"not read":   func(*harness, *flakySecrets) {},
-			"refused":    func(_ *harness, ks *flakySecrets) { ks.refuse(1 << 30) },
-			"being read": func(b *harness, ks *flakySecrets) { b.s.cs.secrets = &slowPassword{SecretStore: ks}; b.s.WebDAVInfo() },
+			"not read": func(*harness, *flakySecrets) {},
+			"refused":  func(_ *harness, ks *flakySecrets) { ks.refuse(1 << 30) },
+			"being read": func(b *harness, ks *flakySecrets) {
+				b.s.cs.secrets = &slowPassword{SecretStore: ks, takes: slow}
+				b.s.WebDAVInfo()
+			},
 			"just allowed": func(b *harness, ks *flakySecrets) {
 				ks.refuse(1)
 				_, _ = b.s.loadPassword()
@@ -1107,15 +1111,21 @@ func TestUnreadPasswordIsNotTheSame(t *testing.T) {
 		} {
 			t.Run(name+", "+state, func(t *testing.T) {
 				a, b, ks, dir := onlyPasswordChanged(t, prepare == nil)
-				if prepare != nil {
-					prepare(b, ks)
-				}
-				if err := do(b, dir); err != nil {
-					t.Fatal(err)
-				}
-				hash := syncfile.Hash([]byte(syncBytes(t, dir)))
-				if b.s.knownHash(filepath.Join(dir, syncfile.FileName)) != hash {
-					t.Fatal("not taken for the same: nothing is tested")
+				for {
+					if prepare != nil {
+						prepare(b, ks)
+					}
+					if err := do(b, dir); err != nil {
+						t.Fatal(err)
+					}
+					if b.s.knownHash(filepath.Join(dir, syncfile.FileName)) == syncfile.Hash([]byte(syncBytes(t, dir))) {
+						break
+					}
+					if state != "being read" || slow > 10*time.Second {
+						t.Fatal("not taken for the same: nothing is tested")
+					}
+					slow *= 6 // on a busy machine it was over before the two were compared
+					a, b, ks, dir = onlyPasswordChanged(t, false)
 				}
 				due, _ := b.s.webdavDue()
 				if refused := state == "refused"; due != refused {
@@ -1137,12 +1147,13 @@ func TestUnreadPasswordIsNotTheSame(t *testing.T) {
 // slowPassword takes its time with the first read of the WebDAV password.
 type slowPassword struct {
 	SecretStore
-	once sync.Once
+	takes time.Duration
+	once  sync.Once
 }
 
 func (s *slowPassword) Get(key string) ([]byte, error) {
 	if key == webdavSecretKey {
-		s.once.Do(func() { time.Sleep(300 * time.Millisecond) })
+		s.once.Do(func() { time.Sleep(s.takes) })
 	}
 	return s.SecretStore.Get(key)
 }
