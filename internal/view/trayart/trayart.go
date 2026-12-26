@@ -36,13 +36,16 @@ const (
 // of it when traffic is taken over (system proxy or TUN), all but the tail
 // when only the core runs, none when it is stopped. A dot in the top right
 // corner marks HTTPS decryption, a red one an error; the tail bends out of
-// its way. On macOS a small traffic graph may follow the mark.
+// its way. A ring in the bottom left corner says that an agent waits for the
+// user's answer (specs/notifications §10), beside whatever else shows. On macOS
+// a small traffic graph may follow the mark.
 
 // Look is everything the icon shows.
 type Look struct {
 	State      State
 	TUN        bool      // TUN mode active: drawn in a distinct colour
 	Capture    bool      // HTTPS decryption on
+	Ask        bool      // an agent waits for the user's answer
 	Graph      []float64 // nil = no graph; else bar heights 0..1, oldest first
 	SpeedLines [2]string // optional 2-line stacked speed (macOS compact bar: [0]=up, [1]=down)
 }
@@ -53,7 +56,7 @@ func (l Look) hasSpeed() bool {
 
 func (l Look) Key() string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d|%v|%v|%v|%s|%s|", l.State, l.TUN, l.Capture, l.Graph != nil, l.SpeedLines[0], l.SpeedLines[1])
+	fmt.Fprintf(&b, "%d|%v|%v|%v|%v|%s|%s|", l.State, l.TUN, l.Capture, l.Ask, l.Graph != nil, l.SpeedLines[0], l.SpeedLines[1])
 	for _, v := range l.Graph {
 		fmt.Fprintf(&b, "%.2f,", v)
 	}
@@ -131,6 +134,9 @@ func SVG(l Look) string {
 	case l.Capture:
 		b.WriteString(`<circle cx="15.2" cy="2.8" r="2.3"/>`)
 	}
+	if l.Ask {
+		b.WriteString(`<circle cx="2.8" cy="15.7" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/>`)
+	}
 	b.WriteString(`</g>`)
 	if l.Graph != nil {
 		// bars on a faint baseline, bottom-aligned with the mark
@@ -159,6 +165,7 @@ type baseIconKey struct {
 	state   State
 	tun     bool
 	capture bool
+	ask     bool
 	col     color.NRGBA
 }
 
@@ -246,7 +253,7 @@ func Render(l Look, ink Ink) image.Image {
 	iconPx := int(math.Round(iconWidth(l) * 2))
 	var img *image.RGBA
 	if l.Graph == nil {
-		bk := baseIconKey{state: l.State, tun: l.TUN, capture: l.Capture, col: col}
+		bk := baseIconKey{state: l.State, tun: l.TUN, capture: l.Capture, ask: l.Ask, col: col}
 		baseIconMu.Lock()
 		img = baseIconCache[bk]
 		baseIconMu.Unlock()
