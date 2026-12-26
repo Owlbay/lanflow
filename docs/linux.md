@@ -30,6 +30,9 @@ sh install.sh --uninstall
 - **托盘**：用 AppIndicator 显示。GNOME 需要 AppIndicator 扩展（Ubuntu 默认已装）。单击弹出菜单，双击打开窗口；菜单里的「打开快捷面板…」打开快捷面板（不透明底，没有 TUN 开关）。菜单里不显示快捷键。macOS 菜单栏上的流量图和文字在 Linux 上不显示。
 - **系统代理**：写入 GNOME 的 `org.gnome.system.proxy`，用 `gsettings`，见 `internal/platform/sysproxy/gnome.go`。GNOME、Cinnamon、Budgie、MATE 以及读这套设置的应用（GLib、Chromium、Firefox 等）都会生效。PAC 模式写入 `autoconfig-url`。GNOME 用同一个 `mode` 在「手动」和「自动」之间切换，所以手动代理和 PAC 不能同时开着：关闭系统代理时只关「手动」，关闭 PAC 时只关「自动」。开启前会记下原来的设置，关闭时还原。找不到 `gsettings` 或 GNOME 的设置项，或者 dconf 不可用（GLib 退回内存后端，写了也不会保存）时，会明确报错，不会假装成功。
 - **开机启动**：写 XDG autostart 的 `.desktop` 文件。开发构建不写。
+- **密钥环**：订阅链接和节点密码的密钥存在密钥环里。密钥环锁着时，用到时才弹解锁框。
+- **全局快捷键（Wayland）**：默认不注册，在「设置 › 常规」点「启用」后由桌面确认。
+- **抓包用的根证书**：Lanflow 不能安装。在「抓包」页用「导出证书…」导出 `lanflow-ca.crt`，按页面写的步骤放进系统信任库（Debian、Ubuntu 用 `update-ca-certificates`，Fedora 用 `update-ca-trust`）。移除信任也要自己做。
 - **控制接口**：Unix 套接字，按 `SO_PEERCRED` 识别对端进程。
 
 ## 还不支持的功能（第二期）
@@ -38,7 +41,7 @@ sh install.sh --uninstall
 - **系统 DNS**：Ubuntu 上 systemd-resolved 会把查询转给局域网 DNS。等 TUN 能用以后，需要用 `resolvectl` 或 NetworkManager 把 DNS 引到 Lanflow。
 - **网络信息**：读取网关、DNS、Wi-Fi 名称（NetworkManager），以及物理网卡绑定（`SO_BINDTODEVICE`，出口 IP 检测会用到）。
 - **KDE 的系统代理**：要用 `kwriteconfig`。现在只写 GNOME 的设置，KDE 应用不会读。
-- **抓包用的根证书**：要用 `update-ca-certificates` 和 NSS 的 `certutil` 安装，现在不能安装。
+- **自动安装抓包根证书**：要用 `update-ca-certificates` 和 NSS 的 `certutil`。
 
 ## 验证情况
 

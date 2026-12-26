@@ -218,12 +218,13 @@ Lanflow 自身的订阅更新、内核下载不经 Mihomo，不受影响。
 | 私钥：macOS | M1 用 `main_secrets.go` 的 MyGo Secrets（登录钥匙串）。未签名应用每次升级会弹「允许访问」，见 §11；Secure Enclave 降为研究项（需 cgo+Swift 桥接或钥匙串访问组权限，未签名应用拿不到） |
 | 无凭据库 | 拒绝启用解密，不落盘明文私钥（`internal/app/backup.go` 的混淆文件回退不可用于此） |
 | 叶子 | SAN = SNI，精确名不签通配；`now-1h ~ now+7d`；会话内单独 P-256 叶子密钥；LRU 1024 张，按主机 singleflight |
-| 信任安装 | macOS `security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db`（用户域，只在 GUI 进程调用；helper 不新增证书命令）；Windows `CertAddEncodedCertificateToStore(CurrentUser\Root)`（系统强制确认框） |
+| 信任安装 | 由用户点「安装根证书」（确认框后是系统框）。Linux 和 iOS 不能由 Lanflow 安装，按钮是「导出证书…」并写明步骤；iOS 装好描述文件后还要在「证书信任设置」里打开。macOS `security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db`（用户域，只在 GUI 进程调用；helper 不新增证书命令）；Windows `CertAddEncodedCertificateToStore(CurrentUser\Root)`（系统强制确认框） |
 | 信任状态 | 用 CA 签 `trust-check.lanflow.invalid` 叶子，按系统根 `Verify` 的结果为准，**不看命令退出码**（MDM 拒绝、GPO 关闭用户根时调用可能「成功」但不生效）。这张信任叶子的有效期与根证书一致（`ca.TrustLeaf`，不是普通叶子的 7 天）：它存在 `<DataDir>/capture/` 下，在根的整个有效期内反复拿来验证，先于根过期会被误报为「根证书未受信任」。agent 每次启动回报 Ready 时都重签一张，服务换上最新的并重新判定；存着的叶子缺失或已过期（旧版本签的 7 天叶子）而判定为未信任时，先让 agent 重签再判 |
-| 旧证书扫描 | `trust.Leftovers` 列出用户信任库里除当前根以外的 Lanflow 根证书 SHA-1。服务在启动、每小时检查及安装/重签/移除根证书后刷新缓存到 `CaptureStatus.LeftoverRoots`（避免每帧重扫描外部信任库），抓包页检测到非空即显示警告横幅，点击「清理旧证书」确认后调用 `RemoveCaptureLeftoverRoots`（`trust.RemoveByHash`，危险级）逐一删除；替换根证书（重新生成或将过期自动新建）时也会自动移除旧根的信任与私钥 |
-| 自动移除 | **关闭解密 7 天后自动移除信任并销毁私钥**；下次开启重新生成（多一次授权弹窗）。移除失败（系统每次可能要授权，用户可能拒绝）按退避重试：2、4、8、16 小时，之后每天一次 |
-| 重新生成 | 新 CA → 安装信任 → 移除旧信任与私钥 → 清空叶子缓存 → 断开解密连接 |
-| 卸载 | macOS 设置页「移除根证书并删除私钥」；Windows 卸载程序调用 `lanflow ca-remove`，但提权安装程序的 CurrentUser 可能是管理员，故提示用户先在应用内移除，或下次登录时清理 |
+| 旧证书扫描 | `trust.Leftovers` 列出用户信任库里除当前根以外的 Lanflow 根证书 SHA-1。服务在启动、每小时检查及安装/重签/移除根证书后刷新缓存到 `CaptureStatus.LeftoverRoots`（避免每帧重扫描外部信任库），抓包页检测到非空即显示警告横幅（Linux、iOS 上不扫描），点击「清理旧证书」确认后调用 `RemoveCaptureLeftoverRoots`（`trust.RemoveByHash`，危险级）逐一删除；agent 自行新建根证书（打不开旧私钥，或旧根 7 天内过期）时只删旧私钥，旧根的信任留着，算作残留，由用户点「清理旧证书」 |
+| 到期 | **关闭解密 7 天或根证书过期后，后台只删私钥，不动系统信任，不弹框**；下次开启重新生成。删除失败按退避重试：2、4、8、16 小时，之后每天一次。系统里还留着信任时保留证书，抓包页横幅和「设置 › 授权」给「移除…」，系统框由用户这一下点击引出 |
+| 移除 | 移除后按系统是否还信任来判断结果；只成功一部分时说明剩下什么（信任还在、私钥没删、证书还在钥匙串里） |
+| 重新生成 | 用户点了并同意后：新 CA → 安装信任 → 移除旧信任与私钥（可能询问两次）→ 清空叶子缓存 → 断开解密连接。询问前把新证书记在 `capture/pending.pem`，用户同意后才换掉旧的；取消时删掉新私钥和这个文件，中途退出的下次启动时按系统是否信任来处理 |
+| 卸载 | macOS、Windows 用抓包页 ⋯ 里的「移除根证书并删除私钥…」，或「设置 › 授权」里抓包根证书「更多」的「移除…」；Linux、iOS 只能「删除根证书私钥…」，系统里的信任由用户移除；Windows 卸载程序不处理根证书，要先在应用内移除 |
 | 排除 | 私钥不写日志、不进 WebDAV 备份（`backup.go`）、不进诊断包；「导出 CA」只导出证书 PEM |
 
 不可导出只防带走、不防滥用：本机恶意代码仍可让 CNG/钥匙串替它签名（签名预言机），文档写明。
@@ -301,7 +302,7 @@ Lanflow 自身的订阅更新、内核下载不经 Mihomo，不受影响。
 | 订阅/覆写引用解密出站（`MATCH,…`、组、`url-test`+`include-all`、listener、tunnels、sub-rules） | 任意乃至全部流量被解密；无限回环（已复现） | 随机出站名；`scrubCaptureRefs`；`exclude-filter` 追加；agent 执行选择集；回环熔断 |
 | GLOBAL 组选中解密出站 | 全部流量进解密层并回环 | 代理页隐藏；reload 后重置；随机名使 `store-selected` 失效；熔断 |
 | allow-lan 下局域网设备 | 他人流量被解密或全部证书报错 | 规则来源限定 + agent 二次校验 |
-| CA 私钥被盗 | 网络中间人长期冒充任意站点（受名称约束的域除外），即使解密已关闭 | 90 天有效期；关闭 7 天后自动移除信任与私钥；Windows CNG 不可导出；`excludedSubtrees`（macOS 是否执行待验证）；只装用户域 |
+| CA 私钥被盗 | 网络中间人长期冒充任意站点（受名称约束的域除外），即使解密已关闭 | 90 天有效期；关闭 7 天或过期后自动删私钥，没有私钥就无法再签发；Windows CNG 不可导出；`excludedSubtrees`（macOS 是否执行待验证）；只装用户域 |
 | 本机其他用户访问 agent / 回流入口 | 借道解密或冒充回流 | 只监听 127.0.0.1；每次启动随机口令（运行时配置 0600、目录 0700）；常量时间比较 |
 | 同一用户下的恶意代码 | 读配置、改规则（能访问 controller 即能 `PUT /configs`）、用私钥签名 | 不承诺防护，文档写明「同一用户 = 完全受信」 |
 | 明文落点：诊断包 | `diag.go` 附带 `config/runtime.yaml`，`redactConfig` 不打码 inline payload（选中域名、程序路径）；`mihomo.log` info 级逐条记 `using LANFLOW-MITM` | diag 对抓包层专门打码（只留是否启用与数量）；抓包期间 log-level 限制为 warning 或 diag 过滤相关行 |
@@ -352,7 +353,7 @@ Lanflow 自身的订阅更新、内核下载不经 Mihomo，不受影响。
 | 阶段 | 内容 | 估算 |
 | --- | --- | --- |
 | **M0 验证** | 内核语法、防环、inline provider、多端口、listener 口令、回环出站（非 TUN）、`/connections` 字段、reload 行为均**已完成**。剩余：TUN 回环出站可达与 TUN 下 reload 20 次开关（VM，`scripts/vm-e2e.sh`）；macOS 名称约束；QUIC 拒绝后 Chrome 回落耗时；GREASE ECH 识别与 ECH 安全降级；Chrome 预连接对固定检测的误判率；回环熔断 N/K | 1 周 |
-| **M1 最小可用** | compose 抓包层（随机出站名、来源限定、引用清理、`exclude-filter`、GLOBAL 处理、黄金测试）；`lanflow capture-agent` 子进程（执行选择集、熔断、ClientHello 重放透传覆盖上游证书错误/mTLS/未知 ALPN/ECH、h1+h2 字节透传与旁路解析、内存环形缓冲）；CA（90 天、excluded 约束、用户域信任、Windows CNG、macOS 钥匙串、关闭 7 天自动移除）；**仅按域名、仅本机流量、仅规则模式**；自动关闭、指示、首次说明页；只读界面（列表、头、文本/JSON 正文）；diag/日志脱敏；**无 HAR / cURL 导出，无 Agent 访问**；HTTP/3 仅在 UI 说明 | 5–6 周 |
+| **M1 最小可用** | compose 抓包层（随机出站名、来源限定、引用清理、`exclude-filter`、GLOBAL 处理、黄金测试）；`lanflow capture-agent` 子进程（执行选择集、熔断、ClientHello 重放透传覆盖上游证书错误/mTLS/未知 ALPN/ECH、h1+h2 字节透传与旁路解析、内存环形缓冲）；CA（90 天、excluded 约束、用户域信任、Windows CNG、macOS 钥匙串、关闭 7 天自动删私钥）；**仅按域名、仅本机流量、仅规则模式**；自动关闭、指示、首次说明页；只读界面（列表、头、文本/JSON 正文）；diag/日志脱敏；**无 HAR / cURL 导出，无 Agent 访问**；HTTP/3 仅在 UI 说明 | 5–6 周 |
 | **M2 程序选择与归因** | 按程序选择（`.app/*` 通配、`find-process-mode` 依赖）、每选择项独立口令、`PROCESS-*` 规则改写、进程归属关联、连接页折叠与统计去重、UDP 443 拒绝、hosts 回流修正、加密溢写、过滤搜索与更多查看器、复制原值确认 | 余下约 5–7 周 |
 | **M3 导出与扩展** | HAR（默认无正文）与 cURL、WebSocket 帧、mTLS PKCS#12 导入、名称约束「严格模式」（仅域名选择，CA 带 `permitted`）、加密会话保存、敏感标记与审计高亮、Agent L1/L2 落地；硬件密钥（Secure Enclave）为研究项、uTLS 指纹为可选项 | 待 M2 后估算 |
 
@@ -381,7 +382,6 @@ Lanflow 自身的订阅更新、内核下载不经 Mihomo，不受影响。
 
 | 问题 | 选项 | 倾向 / 依据 |
 | --- | --- | --- |
-| 关闭解密时的信任策略默认值 | A：关闭 7 天后自动移除（本文默认）；B：关闭即移除，提供「保留信任」选项 | 评审两者皆可，A 少弹窗，B 暴露面更小 |
 | agent 不可用时的兜底 | 把出站包进 `fallback` 组后备 DIRECT（应用不断网，但可能违背分流意图）/ 不兜底，靠 GUI 立即 reload | 默认不兜底，fallback 作为可选项是否提供待定 |
 | IPv6 关闭时的规则位置 | 规则 ② 加 `NOT IP-CIDR6` / 关闭 IPv6 时把抓包规则排到 `ipv6RejectRule` 之后 | **已定**：规则 ② 加 `(NOT,((IP-CIDR6,::/0,no-resolve)))`，`mihomo -t` 通过，抓包仍排在自定义规则前（`compose_capture_test.go`） |
 | 银行与支付域名 | 内置 Top 50 / 只在首次命中银行类域名时提示 | 待定 |
@@ -432,10 +432,10 @@ Lanflow 自身的订阅更新、内核下载不经 Mihomo，不受影响。
 | `internal/capture/agent` | `lanflow capture-agent`：CONNECT 口令（常量时间）、ClientHello 解析（含模糊测试）、选择集自检、本机来源与进程归属（内核 `/connections`）、域名还原、ECH / GREASE 判定、证书固定临时跳过、首包指纹回环熔断 + 速率兜底、上游证书无效 / 要求客户端证书 / 任何上游握手失败时重放透传、h1 / h2 / WebSocket 旁路解析、环形缓冲 + 加密溢写、正文搜索（`GET /search`，扫描头、解压非二进制正文与 WebSocket 文本）、控制接口（127.0.0.1 + 随机 token） |
 | `internal/capture/trust` | macOS `security add-trusted-cert -r trustRoot -p ssl -k login.keychain-db` / `remove-trusted-cert` / `delete-certificate`（支持按证书与 SHA-1 移除）；Windows `CurrentUser\Root`；信任状态一律以叶子验证为准 |
 | `internal/capture/redact`、`har` | 显示、HAR 与 agent 共用的打码；HAR 1.2（默认不含正文，`_lanflow` 扩展） |
-| `internal/app/capture.go`、`streams.go`、`stats.go`、`exits.go` | 选择项文件 `<DataDir>/capture/settings.json`（不进同步、不进备份）、agent 生命周期（崩溃按原端口重启，1 分钟内第 4 次退出则关闭解密并恢复分流）、开关顺序、30 分钟自动关闭、关闭 7 天或根证书过期后自动移除信任与私钥、旧版根证书缓存检测与 `RemoveCaptureLeftoverRoots` 清理、GLOBAL 选中解密出站时重置为 DIRECT、代理页隐藏解密出站、诊断包隐藏选择项与内核日志中的解密行、回流连接（`lanflow-mitm-up`）1:1 折叠到解密入口连接并将流量/速率/统计/拓扑与出口归因到真实出站链路 |
+| `internal/app/capture.go`、`streams.go`、`stats.go`、`exits.go` | 选择项文件 `<DataDir>/capture/settings.json`（不进同步、不进备份）、agent 生命周期（崩溃按原端口重启，1 分钟内第 4 次退出则关闭解密并恢复分流）、开关顺序、30 分钟自动关闭、关闭 7 天或根证书过期后自动删私钥（信任由用户移除）、旧版根证书缓存检测与 `RemoveCaptureLeftoverRoots` 清理、GLOBAL 选中解密出站时重置为 DIRECT、代理页隐藏解密出站、诊断包隐藏选择项与内核日志中的解密行、回流连接（`lanflow-mitm-up`）1:1 折叠到解密入口连接并将流量/速率/统计/拓扑与出口归因到真实出站链路 |
 | `internal/view/capture`、`conns`、`tray.go`、`shell*.go` | 「抓包」页（首次说明与确认、根证书与旧证书残留横幅、解密卡、选择范围、列表 + 详情页签、正文查看器、「搜正文」后台检索、默认打码、HAR 导出）；连接页折叠显示「已解密 · 回流经 …」及真实节点链路与默认规则目标、行菜单「解密此主机… / 解密此程序…」；侧栏「解密中」标签与状态行、托盘「HTTPS 解密」开关与图标圆点、窗口标题「· 解密中」 |
 
-测试：`internal/capture/agent/e2e_test.go` 用真实 `bin/mihomo`（127.0.0.1 随机端口、临时 `-d`）覆盖：未选中主机拿到原证书且不进 agent；选中主机 h1 / h2 解密与记录（正文、TLS、归属）且上游收到的字节与客户端逐字节相同；覆写引用解密出站被清除；回流 listener 指向解密出站时第 3 个 accept 即熔断；局域网来源被规则拦下，去掉规则的来源条件后由 agent 二次拒绝；关闭后在途解密请求被断开、新连接拿到原证书、内核中无残留解密连接；上游证书无效时原样透传；按程序选择时本进程与 `curl` 分别归属到各自的选择项；真实 ECH 透传、GREASE 照常解密。`internal/app/capture_test.go` 以测试二进制充当 agent 子进程（文件密钥库，不碰钥匙串）覆盖安装、开关、崩溃重启、关闭断连、自动关闭、7 天移除。
+测试：`internal/capture/agent/e2e_test.go` 用真实 `bin/mihomo`（127.0.0.1 随机端口、临时 `-d`）覆盖：未选中主机拿到原证书且不进 agent；选中主机 h1 / h2 解密与记录（正文、TLS、归属）且上游收到的字节与客户端逐字节相同；覆写引用解密出站被清除；回流 listener 指向解密出站时第 3 个 accept 即熔断；局域网来源被规则拦下，去掉规则的来源条件后由 agent 二次拒绝；关闭后在途解密请求被断开、新连接拿到原证书、内核中无残留解密连接；上游证书无效时原样透传；按程序选择时本进程与 `curl` 分别归属到各自的选择项；真实 ECH 透传、GREASE 照常解密。`internal/app/capture_test.go` 以测试二进制充当 agent 子进程（文件密钥库，不碰钥匙串）覆盖安装、开关、崩溃重启、关闭断连、自动关闭；`capture_root_test.go` 覆盖 7 天没用或过期后只删私钥、移除、重新生成和中途退出。
 
 未做 / 与设计的差异：
 

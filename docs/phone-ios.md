@@ -115,7 +115,7 @@ codesign -dv --entitlements - build/ios-simulator/Lanflow.app
 3. App ID `com.lanflow.app.PacketTunnel`：打开 Network Extensions 与 App Groups，不需要 iCloud 和 Access Wi-Fi Information。
 4. 证书：开发用 Apple Development，TestFlight / App Store 用 Apple Distribution，装进钥匙串。为两个 App ID 各做一个描述文件（开发用选 Development 并勾选测试设备；TestFlight 与上架都用 App Store），下载安装（双击，或放进 `~/Library/Developer/Xcode/UserData/Provisioning Profiles`）。改了 App ID 的功能后，描述文件要重新生成。
 5. 在 `mygo.json` 的 `ios` 一节填 `team`（以及需要时的 `provisioningProfile`、`distribution`），然后用 `LANFLOW_IOS_EXT_PROFILE` 指向扩展的描述文件运行 `scripts/build-ios.sh device`。
-6. 用 Xcode 的 Devices 窗口或 `xcrun devicectl device install app` 安装 `.ipa`，首次连接时系统会请求允许添加 VPN 配置。
+6. 用 Xcode 的 Devices 窗口或 `xcrun devicectl device install app` 安装 `.ipa`，首次连接时系统会请求允许添加 VPN 配置。只有用户点连接才会请求；导入订阅、同步、断开后的自动重启都不请求。
 
 ### 上传到 TestFlight
 
@@ -138,6 +138,10 @@ MYGO_ASC_KEY_ID=<密钥 ID> MYGO_ASC_ISSUER_ID=<Issuer ID> MYGO_ASC_KEY=/path/to
 - 审核规则要求 VPN 类 App 由以组织身份注册的开发者账号提交，外部测试的审核同样适用；中国大陆的商店不提供 VPN 类 App。
 - MyGo 只为主 App 生成隐私清单；扩展里的 Go 代码同样调用 `stat` 等需要说明理由的 API。若 App Store Connect 来信提示缺少 API 声明（ITMS-91053），再给扩展补 `PrivacyInfo.xcprivacy`。
 - 许可证问题见下面「已知限制」。
+
+## 按 Wi-Fi 切换订阅
+
+读当前 Wi-Fi 名不另外授权，但要有 VPN 配置和上面的 `wifi-info` 权限；没连接过时设置里写「先连接一次，才能读取 Wi-Fi 名称」。系统会挂起 App，所以只在 Lanflow 打开着或回到 Lanflow 时切换。
 
 ## 已知限制
 

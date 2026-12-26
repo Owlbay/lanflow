@@ -105,7 +105,7 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
 
 本地签名构建：`LANFLOW_ANDROID_KEYSTORE=<jks> MYGO_ANDROID_KEYSTORE_PASSWORD=<密码> scripts/build-android.sh`（只在这次构建里把 `android.keystore` 写进 `mygo.json`，结束后还原）。
 
-`versionCode` 由 MyGo 从版本号算出（主×10000 + 次×100 + 修订，0.1.22 为 122），只要版本号递增，覆盖安装就成立。应用内支持检查并一键下载更新（`设置 › 关于`）：从 GitHub Release 的 `SHA256SUMS.txt` 读取最新 `lanflow-<版本>-android-arm64.apk` 及其校验值，按「VPN 代理 → GitHub 下载镜像 → 直连」回退下载并支持断点续传，校验 SHA-256 及 APK 包名/签名证书一致后，复用 MyGo 内置 `FileProvider` 弹出系统安装界面点击更新（首次需授予「安装未知应用」权限），旧版本缓存 APK 在下次启动时自动清理。
+`versionCode` 由 MyGo 从版本号算出（主×10000 + 次×100 + 修订，0.1.22 为 122），只要版本号递增，覆盖安装就成立。应用内支持检查并一键下载更新（`设置 › 关于`）：从 GitHub Release 的 `SHA256SUMS.txt` 读取最新 `lanflow-<版本>-android-arm64.apk` 及其校验值，按「VPN 代理 → GitHub 下载镜像 → 直连」回退下载并支持断点续传，校验 SHA-256 及 APK 包名/签名证书一致后，复用 MyGo 内置 `FileProvider` 弹出系统安装界面点击更新（首次需授予「安装未知应用」权限，见「已知限制」），旧版本缓存 APK 在下次启动时自动清理。
 
 调试时 `go tool mygo dev -platform android -device emulator-5554` 装可调试版（包名 `com.lanflow.app.dev`），可以 `adb shell run-as com.lanflow.app.dev cat files/Lanflow/logs/mihomo.log` 看内核日志。
 
@@ -150,4 +150,5 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
 - 只打 arm64-v8a。
 - 应用自身流量不经 VPN（见上）。
 - "始终开启的 VPN"由系统拉起服务时，服务直接退出：内核只由应用启动。
-- 首次授权弹框若停留过久，服务层的启动时限会先到，需再点一次启动。
+- 按 Wi-Fi 切换订阅在安卓上没有，从别的设备同步来的规则保留但不执行。
+- 应用内更新要先允许「安装未知应用」：先弹确认框说明，打开系统设置，返回且已允许后接着安装。安卓 11 打开这项权限时系统可能结束 Lanflow，返回后不会自动继续（按系统源码推断，未在设备上验证）。

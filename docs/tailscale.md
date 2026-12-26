@@ -27,7 +27,7 @@ proxies:
     type: tailscale
     udp: true
     hostname: <设置的设备名，或「本机名-lanflow」>
-    auth-key: <钥匙串里的 auth key，有才写>
+    auth-key: <本机保存的 auth key，有才写>
     control-url: <Headscale 地址，有才写>
     state-dir: tailscale            # 退出登录后为 tailscale-N
     accept-routes: false            # 总是写出，节点会记住上次的偏好
