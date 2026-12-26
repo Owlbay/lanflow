@@ -7,6 +7,8 @@ import (
 
 	"github.com/egoist/mygo"
 
+	"lanflow/internal/app"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -44,6 +46,13 @@ func newTrayWork(h host) *trayWork {
 		// The only question asked here is TUN's, of its helper (env.SetTUN):
 		// the panel puts it in its card, in words of its own.
 		Confirm: func(_, _, ok string, _ bool, onOK func()) { w.ask(ok, onOK) },
+		// The keychain is not for that card.
+		AskKeychain: func(on bool) {
+			if h.startWindow(tunArg(on)) != nil {
+				title, _ := app.PermissionText(perm.Keychain)
+				h.failed(title)
+			}
+		},
 	}
 	if h != nil {
 		w.e.API, w.e.Run = h.hostAPI(), h.runJob
@@ -153,19 +162,21 @@ func (w *trayWork) redraw() {
 	}
 }
 
-// ask puts the question about TUN's helper into the panel that shows.
+// ask puts the question about TUN's helper, which is to turn it on, into the
+// panel that shows. Where that has closed meanwhile the window asks.
 func (w *trayWork) ask(ok string, onOK func()) {
-	if p := w.shown(); p != nil {
-		p.tunAsk = &trayAsk{reinstall: w.e.API.Status().HelperReinstall, ok: ok, onOK: onOK}
-		w.redraw()
+	p := w.shown()
+	if p == nil {
+		w.h.showWindow(OpenTUN)
+		return
 	}
+	p.tunAsk = &trayAsk{reinstall: w.e.API.Status().HelperReinstall, ok: ok, onOK: onOK}
+	w.redraw()
 }
 
 // turnTUN switches TUN, asking about its helper first when that is missing or
 // has to be installed anew.
-func (w *trayWork) turnTUN(on bool) {
-	env.SetTUN(w.e, on, w.tunDone(on))
-}
+func (w *trayWork) turnTUN(on bool) { env.SetTUN(w.e, on, w.tunDone(on)) }
 
 // tunDone tells how it went; that the user closed the system's prompt is nothing
 // to tell.

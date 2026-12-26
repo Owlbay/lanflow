@@ -10,12 +10,28 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
+
+// snapKeychain has the core wait for the keychain, with a click on the button.
+func snapKeychain(st perm.State, asked bool) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+		api.NeedKeychain(app.PermissionStatus{State: st})
+		tt.Frame()
+		if asked {
+			click(t, tt, i18n.T("继续|授权"))
+			waitText(t, tt, i18n.T("需要访问钥匙串"))
+		}
+	}
+}
 
 // overviewSnapshots are those of 概览.
 var overviewSnapshots = []snapshot{
 	{name: "overview", page: env.Overview},
+	{name: "overview-keychain", page: env.Overview, desktop: true, prep: snapKeychain(perm.Denied, false)},
+	{name: "overview-keychain-asked", page: env.Overview, desktop: true, prep: snapKeychain(perm.Denied, true)},
+	{name: "overview-keychain-blocked", page: env.Overview, desktop: true, prep: snapKeychain(perm.Blocked, false)},
 	// After a check of the exit: its kind and quality.
 	{name: "overview-checked", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
 		if err := api.ProbeIP("东京 03", true); err != nil {

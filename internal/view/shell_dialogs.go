@@ -291,20 +291,29 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	// that failed: this dialog is the only place that answers it) and
 	// goes when it was answered elsewhere (ctl, a new service process
 	// that took over the core). It hides while an answer is applied.
+	// Nor does it cover a question of ours that an answer led to.
 	if !s.recoveryBusy {
 		// iOS and Android have no system proxy to recover (docs/phone-ui.md).
-		s.recovery = st.PendingRecovery && !s.opts.Mobile
+		s.recovery = st.PendingRecovery && !s.opts.Mobile && len(s.confirms) == 0
 	}
 	if s.recovery {
 		answered := false
 		resolve := func(off bool) {
 			answered = true
-			s.recovery, s.recoveryBusy = false, true
-			s.runThen(func() error { return s.api.ResolveRecovery(off) }, func(err error) {
-				s.recoveryBusy = false
+			s.recovery = false
+			failed := func(err error) {
 				if err != nil {
 					s.errorToast(err.Error(), "")
 				}
+			}
+			if !off {
+				s.env.KeepSystemProxy(func(on bool) { s.recoveryBusy = on }, failed)
+				return
+			}
+			s.recoveryBusy = true
+			s.runThen(func() error { return s.api.ResolveRecovery(true) }, func(err error) {
+				s.recoveryBusy = false
+				failed(err)
 			})
 		}
 		port := st.MixedPort

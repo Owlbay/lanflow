@@ -68,6 +68,7 @@ func (h testTrayHost) beginJob() func(string)       { return func(string) {} }
 func (h testTrayHost) note(string)                  {}
 func (h testTrayHost) failed(string)                {}
 func (h testTrayHost) showWindow(string)            {}
+func (h testTrayHost) startWindow(string) error     { return nil }
 func (h testTrayHost) toggleWindow()                {}
 func (h testTrayHost) setTUN(bool)                  {}
 func (h testTrayHost) live() bool                   { return false }

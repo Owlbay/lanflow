@@ -120,6 +120,29 @@ func (f *Fake) needVPN() error {
 	return nil
 }
 
+// NeedKeychain stops the core until the keychain is allowed, which stands at
+// state.
+func (f *Fake) NeedKeychain(state app.PermissionStatus) {
+	f.mu.Lock()
+	state.ID = perm.Keychain
+	f.setPermLocked(state)
+	f.st.Core, f.st.CoreError, f.st.CoreErrorKind = model.CoreStopped, "", ""
+	f.st.SystemProxy, f.st.TUN, f.st.NeedsKeychain = false, false, true
+	f.mu.Unlock()
+	f.emit(app.TopicPerms, app.TopicStatus)
+}
+
+// needKeychain is what a start lacks after NeedKeychain.
+func (f *Fake) needKeychain() error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if st := f.perms[perm.Keychain].State; f.st.NeedsKeychain && !st.Given() {
+		return &app.AuthError{Permission: perm.Keychain, State: st}
+	}
+	f.st.NeedsKeychain = false
+	return nil
+}
+
 // RunPermissionOp implements app.API: the user agrees.
 func (f *Fake) RunPermissionOp(op app.PermissionOp) error {
 	f.wait()

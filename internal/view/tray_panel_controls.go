@@ -106,7 +106,7 @@ func (p *trayPanel) proxyCell(c *ui.Context, name string, st model.Status, set m
 			p.mu.Lock()
 			p.pendingProxy = &next
 			p.mu.Unlock()
-			p.runWithClear(turnSystemProxy(p.h.hostAPI(), next), systemProxyDone(next), func() {
+			p.runWithClear(turnSystemProxy(p.h.hostAPI(), next, p.askWindow), systemProxyDone(next), func() {
 				p.mu.Lock()
 				p.pendingProxy = nil
 				p.mu.Unlock()

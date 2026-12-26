@@ -581,7 +581,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 				switch {
 				case wanted(it):
-					h.runJob(startsCore(api, api.StartCore), i18n.T("内核已启动"))
+					h.runJob(startsCore(api, func() error { return askInWindow(api.StartCore(), h.startWindow, OpenConnect) }), i18n.T("内核已启动"))
 				case api.Status().Core == model.CoreStarting:
 					// At once, not by runJob, which may first wait for a
 					// deletion to be carried out (the panel's cancelStart).

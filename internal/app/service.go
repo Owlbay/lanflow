@@ -141,6 +141,10 @@ type Service struct {
 	// settingsUnread: settings.json is there and could not be read at the
 	// start, so the settings are the defaults (writeSettings); settingsMu.
 	settingsUnread bool
+	// sealedAuth are the entries of Advanced.Authentication as settings.json has
+	// had them in this run: one that comes back is the same text (sealAuth).
+	// settingsMu.
+	sealedAuth []profile.Stored
 
 	// bgMu guards closing against wg.Add: once Shutdown sets closing, no
 	// new background goroutine or timer callback joins wg (Add racing Wait).
@@ -279,18 +283,23 @@ type state struct {
 	geoInfo   model.GeoDataInfo // geo file times (geoinfo.go), re-read when geoInfoAt is stale
 	geoInfoAt time.Time
 
-	overrides    model.Overrides
-	runtimeHash  [32]byte
-	hasRuntime   bool
-	runtimeDNS   runtimeDNS // the dns keys of runtimeYAML, parsed once per commit (network.go)
-	runtimeLines []model.RuntimeLine
-	groupIcons   map[string]string // proxy-group name → icon reference of the runtime config (icons.go)
-	dialers      dialerMap         // the dialer-proxy settings of the runtime config (exits.go)
-	icons        *iconCache        // decoded / downloaded icons (icons.go), allocated lazily
-	procIcons    *procIconCache    // application icons by process path (procicon.go), allocated lazily
+	overrides   model.Overrides
+	runtimeHash [32]byte
+	// runtimeLayers are the hashes of layersOf in runtime.yaml; nil: as
+	// runtimeInputs has them (keystart.go).
+	runtimeLayers map[string]string
+	hasRuntime    bool
+	runtimeDNS    runtimeDNS // the dns keys of runtimeYAML, parsed once per commit (network.go)
+	runtimeLines  []model.RuntimeLine
+	groupIcons    map[string]string // proxy-group name → icon reference of the runtime config (icons.go)
+	dialers       dialerMap         // the dialer-proxy settings of the runtime config (exits.go)
+	icons         *iconCache        // decoded / downloaded icons (icons.go), allocated lazily
+	procIcons     *procIconCache    // application icons by process path (procicon.go), allocated lazily
 
 	coreBin          string // resolved binary ("" when missing)
 	probePort        int
+	awaited          string                       // the CoreError with which awaitHelperLocked waits; "" for no wait
+	keyHeld          bool                         // the last start was held back for the keychain (keystart.go)
 	leftoverUnread   bool                         // whether the system proxy a previous run set is still there could not be read yet (leftoverProxy)
 	weSetProxy       bool                         // Lanflow pointed the system proxy at itself
 	tunRunner        bool                         // the manager currently uses the helper runner
@@ -315,6 +324,7 @@ type state struct {
 	crashTimer       *time.Timer                  // pending exponential-backoff restart timer
 	vpnRevoked       bool                         // the core is down because Android revoked its VPN, and nothing was asked of it since
 	autoFail         map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
+	autoHeld         map[string]time.Time         // … → the last one whose content waits for the keychain (subs.go)
 	youDone          bool                         // You() fetched (or being fetched) for this start
 	youBusy          bool                         // a fetchYou loop is running
 	youGen           int                          // bumps to stop an older fetchYou loop
@@ -793,6 +803,9 @@ func (s *Service) bootstrap() {
 		return // the recovery answer decides whether to start
 	}
 	if !s.mayStartItself(startFirst) {
+		if !onPhone() {
+			return // it waits for the keychain, and the card says so
+		}
 		s.RecheckPermissions() // the connection card says whether the system will ask
 		s.adoptVPN()
 		return
@@ -913,6 +926,7 @@ func (s *Service) noteHelper(err error) bool {
 	}
 	if changed {
 		s.em.emit(TopicStatus)
+		s.lookHeldAgain()
 	}
 	return ok
 }
@@ -1054,6 +1068,7 @@ func (s *Service) refreshStore(topics ...Topic) {
 	s.state.effDNS, s.state.effSnf = dns, snf
 	s.mu.Unlock()
 	s.em.emit(append(topics, TopicStatus)...)
+	s.lookHeldAgain()
 }
 
 // detectRecovery checks whether a previous run left the system proxy
@@ -1208,6 +1223,12 @@ func visibleGroupCount(groups []model.ProxyGroup) int {
 }
 
 func (s *Service) Status() model.Status {
+	st := s.status()
+	st.NeedsKeychain = s.waitsForKey()
+	return st
+}
+
+func (s *Service) status() model.Status {
 	s.mu.RLock()
 	needHintSave := s.state.st.SystemProxy && !s.state.hintDone
 	if !needHintSave {

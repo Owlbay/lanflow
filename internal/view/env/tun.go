@@ -7,6 +7,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
 )
 
@@ -57,6 +58,10 @@ func (e *Env) TUNTurning() (way SwitchState, busy bool) {
 	case "off":
 		return SwitchTurningOff, true
 	}
+	return e.tunTurningHere()
+}
+
+func (e *Env) tunTurningHere() (way SwitchState, busy bool) {
 	tunJobs.Lock()
 	way, busy = tunJobs.way[e]
 	tunJobs.Unlock()
@@ -75,12 +80,36 @@ func (e *Env) TUNTurning() (way SwitchState, busy bool) {
 //
 // done is told the outcome on the UI thread, by a page that shows it itself;
 // nil has it notified. Neither is when another program switched TUN first,
-// whose switch shows by itself, nor when the user closed a prompt: nothing
-// happened.
-func SetTUN(e *Env, on bool, done func(err error)) {
-	if _, busy := e.TUNTurning(); busy {
-		return
+// whose switch shows by itself, nor when the user closed a prompt or called off
+// the start of the core that TUN takes. A keychain that is not opened is told here (keychainRefused).
+func SetTUN(e *Env, on bool, done func(err error)) { SetTUNOutside(e, on, done, e.AskKeychain) }
+
+// SetTUNOutside is SetTUN for a click outside the window e is of, which may be
+// covered: ask has it come up to ask about the keychain.
+func SetTUNOutside(e *Env, on bool, done func(err error), ask func(on bool)) {
+	if _, busy := e.TUNTurning(); !busy {
+		setTUN(e, on, done, ask)
 	}
+}
+
+// SetTUNAgain is SetTUN for a switch that the service has just tried and has
+// this window ask about. That it was under way may still be all the window knows
+// (Status.TUNChanging), so only what is asked here is in its way.
+func SetTUNAgain(e *Env, on bool) {
+	if _, busy := e.tunTurningHere(); !busy {
+		setTUN(e, on, nil, e.AskKeychain)
+	}
+}
+
+// TUNCalledOff reports, once TUN is turned on, whether the user called off the
+// start of the core that takes, which ran before.
+func TUNCalledOff(api app.API, on bool) func() bool {
+	ran := api.Status().Core == model.CoreRunning
+	return func() bool { return on && ran && api.Status().Core != model.CoreRunning }
+}
+
+func setTUN(e *Env, on bool, done func(err error), ask func(on bool)) {
+	off := TUNCalledOff(e.API, on)
 	way, okMsg := SwitchTurningOff, i18n.T("TUN 模式已关闭")
 	if on {
 		way, okMsg = SwitchTurningOn, i18n.T("TUN 模式已开启")
@@ -88,6 +117,8 @@ func SetTUN(e *Env, on bool, done func(err error)) {
 	tell := func(err error) {
 		switch {
 		case errors.Is(err, app.ErrTUNChanging):
+		case err == nil && off():
+		case e.keychainRefused(err, func() { SetTUN(e, on, done) }):
 		case done != nil:
 			done(err)
 		case err != nil:
@@ -96,6 +127,10 @@ func SetTUN(e *Env, on bool, done func(err error)) {
 			e.Toast(okMsg, false)
 		}
 	}
+	var askKeychain func()
+	if ask != nil {
+		askKeychain = func() { ask(on) }
+	}
 	if !on {
 		if !e.tunJob(way) {
 			return
@@ -103,6 +138,10 @@ func SetTUN(e *Env, on bool, done func(err error)) {
 		e.redraw()
 		e.Then(func() error { return e.API.SetTUN(false) }, func(err error) {
 			e.tunJob(SwitchOff)
+			if NeedsKeychain(err) { // the core starts anew without it
+				e.WithPermission(PermissionWork{Name: "tun", Do: func() error { return e.API.SetTUN(false) }, Done: tell, AskKeychain: askKeychain})
+				return
+			}
 			tell(err)
 		})
 		return
@@ -122,6 +161,8 @@ func SetTUN(e *Env, on bool, done func(err error)) {
 		Do:     func() error { return e.API.SetTUN(true) },
 		Done:   tell,
 		Action: action,
+
+		AskKeychain: askKeychain,
 		Busy: func(on bool) {
 			if on {
 				e.tunJob(way)

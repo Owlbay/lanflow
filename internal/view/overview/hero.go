@@ -264,6 +264,10 @@ func (p *Page) heroCard(c *ui.Context, st model.Status, rs []route) ui.Element {
 		ui.Row(c).Gap(16).GapY(12).Wrap().Justify(ui.SpaceBetween).AlignItems(ui.End).MinHeight(z.Control).Children(func() {
 			switch state {
 			case env.ConnOff:
+				if st.NeedsKeychain {
+					p.heroMissing(c, p.e.KeychainNote(func() { p.startCore(nil) }))
+					return
+				}
 				if p.heroVPN(c, vpn, asked) {
 					return
 				}
@@ -459,11 +463,7 @@ func (p *Page) heroError(c *ui.Context, st model.Status) {
 func (p *Page) heroVPN(c *ui.Context, vpn env.PermissionNote, state perm.State) bool {
 	switch {
 	case vpn.Missing || vpn.Restricted:
-		env.Text(c, env.TextBodyStrong, vpn.Text).Role(ui.RoleAlert).
-			Grow(1).Shrink(1).Basis(heroReasonWidth).MinWidth(0).AlignSelf(ui.Center)
-		if vpn.Missing {
-			p.heroButtons(c, func() { env.PermissionButton(c, vpn) })
-		}
+		p.heroMissing(c, vpn)
 	case state == perm.NotAsked || state == perm.Dismissed:
 		env.Text(c, env.TextCaption, i18n.T("首次连接，系统会询问是否允许 VPN。流量在本机处理。")).
 			TextColor(env.Tokens(c).Muted).Grow(1).Basis(0).MinWidth(0)
@@ -471,6 +471,16 @@ func (p *Page) heroVPN(c *ui.Context, vpn env.PermissionNote, state perm.State) 
 		return false
 	}
 	return true
+}
+
+// heroMissing is the permission that keeps the core from starting, with its
+// button.
+func (p *Page) heroMissing(c *ui.Context, n env.PermissionNote) {
+	env.Text(c, env.TextBodyStrong, n.Text).Role(ui.RoleAlert).
+		Grow(1).Shrink(1).Basis(heroReasonWidth).MinWidth(0).AlignSelf(ui.Center)
+	if !n.Restricted {
+		p.heroButtons(c, func() { env.PermissionButton(c, n) })
+	}
 }
 
 // firstSentence is what s says first, in any of the languages: they end a

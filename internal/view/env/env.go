@@ -179,6 +179,13 @@ type Env struct {
 
 	// Confirm shows a modal confirmation; onOK runs on the UI thread.
 	Confirm func(title, body, okLabel string, danger bool, onOK func())
+	// Shows reports whether p is the page the user is on; nil: it is. Safe from
+	// any goroutine.
+	Shows func(p Page) bool
+	// AskKeychain, where the keychain cannot be asked about, does so elsewhere
+	// for TUN, which is to be turned on, or off: that is called off here
+	// (PermissionWork.AskKeychain). nil asks as for any permission.
+	AskKeychain func(on bool)
 	// ConfirmOnce is Confirm for a question that is asked once however often
 	// it comes up while it waits, told by key; nil uses Confirm.
 	ConfirmOnce func(key, title, body, okLabel string, onOK func())

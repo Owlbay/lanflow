@@ -126,12 +126,12 @@ func (s *Service) applyOverrideChangeLocked(o model.Override, prep *prepared) er
 }
 
 // overridesUndo returns what takes a change of the overrides from here on back
-// when err, what the reload for it returned, asks for that (tunKept). It
+// when err, what the reload for it returned, asks for that (takenBack). It
 // returns err. opMu must be held.
 func (s *Service) overridesUndo() func(err error) error {
 	list, subs := s.d.store.Overrides(), s.d.store.List()
 	return func(err error) error {
-		if !keptTUN(err) {
+		if !takenBack(err) {
 			return err
 		}
 		uerr := s.storeOverrides(list)

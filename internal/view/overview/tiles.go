@@ -313,7 +313,7 @@ func (p *Page) turn(key string, on bool) (settle func()) {
 // setProxy turns the system proxy on or off. On starts the core first.
 func (p *Page) setProxy(on bool) {
 	settle := p.turn("proxy", on)
-	p.background(func() error { return p.e.API.SetSystemProxy(on) }, func(err error) {
+	p.background(func() error { return p.e.SetSystemProxy(on) }, func(err error) {
 		settle()
 		p.failed(err)
 	})

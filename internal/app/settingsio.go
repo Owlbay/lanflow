@@ -441,6 +441,7 @@ func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 	if added == 0 {
 		return 0, nil
 	}
+	profile.AssignNodeIDs(next)
 
 	s.mu.Lock()
 	bin := s.state.coreBin

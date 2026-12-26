@@ -268,7 +268,7 @@ func (s *Service) helperGiven(context.Context) error {
 		if down {
 			s.tellConnDown("", err, coreGone{ours: ours})
 		}
-		return fmt.Errorf(i18n.T("切换 TUN 模式失败：%v"), err)
+		return heldOr(err, fmt.Errorf(i18n.T("切换 TUN 模式失败：%v"), err))
 	}
 	return nil
 }

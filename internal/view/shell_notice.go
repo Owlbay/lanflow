@@ -51,7 +51,7 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 		case app.EvTUNFailed:
 			return func() { env.SetTUN(s.env, true, nil) }
 		case app.EvProxyBypass:
-			return run(func() error { return api.SetSystemProxy(true) })
+			return run(func() error { return s.env.SetSystemProxy(true) })
 		case app.EvDNSNotSet, app.EvDNSNotRestored, app.EvApplyLayer, app.EvSyncDataFailed:
 			return run(func() error { return api.RetryNotice(n.Event, n.Subject) })
 		case app.EvSubFailed, app.EvSubStale:
@@ -87,7 +87,7 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 	case app.ActProxyOff:
 		return run(func() error { return api.SetSystemProxy(false) })
 	case app.ActProxyOn:
-		return run(func() error { return api.SetSystemProxy(true) })
+		return run(func() error { return s.env.SetSystemProxy(true) })
 	case app.ActTUNOff:
 		return func() { env.SetTUN(s.env, false, nil) }
 	case app.ActReinstall:

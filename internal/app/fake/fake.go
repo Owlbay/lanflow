@@ -7,6 +7,7 @@ package fake
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
@@ -883,7 +884,7 @@ func ended(c chan struct{}) bool {
 
 func (f *Fake) StartCore() error {
 	cancel := f.startScope()
-	if err := f.needVPN(); err != nil {
+	if err := cmp.Or(f.needVPN(), f.needKeychain()); err != nil {
 		return err
 	}
 	return f.startCore(cancel)
@@ -925,7 +926,7 @@ func (f *Fake) StopCore() error {
 }
 func (f *Fake) RestartCore() error {
 	cancel := f.startScope()
-	if err := f.needVPN(); err != nil {
+	if err := cmp.Or(f.needVPN(), f.needKeychain()); err != nil {
 		return err
 	}
 	_ = f.StopCore()

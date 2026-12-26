@@ -8,6 +8,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
 )
 
@@ -27,6 +28,10 @@ type permissions struct {
 	failed map[permissionKey]bool    // asking went wrong the last time, in this window
 	later  app.Unfinished            // what waits for one given in the system settings
 	runs   map[string]*permissionRun // by PermissionWork.Name
+
+	// keychain are our questions about the keychain, of which one may be up
+	// (askKeychainQuestion).
+	keychain []*keychainQuestion
 
 	coreFrom string                 // SwitchCore's, of the last click
 	core     atomic.Pointer[string] // the version that click came to
@@ -66,6 +71,9 @@ type PermissionWork struct {
 	// Action is the confirmation's button where it does more than give the
 	// permission: 安装并开启. "" names what is done to the permission.
 	Action string
+	// AskKeychain, instead of our question about the keychain, has it asked
+	// about elsewhere, for the same to be done there: this is called off.
+	AskKeychain func()
 	// PageOpen reports whether what was clicked is still there, and Conflict
 	// whether something changed since that the work would undo; nil: it is,
 	// and nothing did. Neither is done after it, nor after ten minutes.
@@ -97,6 +105,8 @@ type permissionRun struct {
 	question permissionKey // what our question is about, and
 	yes      func()        // what a yes does
 	agreed   permissionKey // the yes came while Do ran for another click
+
+	next func(err error) // what waited for the same yes, once this is done
 }
 
 // WithPermission does w, for what the user clicked just now, and asks for the
@@ -150,6 +160,10 @@ func (e *Env) doPermitted(r *permissionRun) {
 	e.Then(w.Do, func(err error) {
 		r.doing = false
 		w.busy(false)
+		if next := r.next; next != nil {
+			r.next = nil
+			defer next(err)
+		}
 		need, ok := app.AuthNeeded(err)
 		if ok {
 			key := permissionKey{need.Permission, need.Op}
@@ -169,6 +183,9 @@ func (e *Env) doPermitted(r *permissionRun) {
 func (e *Env) permit(r *permissionRun, key permissionKey, need *app.AuthError) {
 	q := e.permissionQuestion(key)
 	switch {
+	case key.id == perm.Keychain && r.w.AskKeychain != nil:
+		e.endPermissionRun(r)
+		r.w.AskKeychain()
 	case q.leaves && need.State.UserCanGive():
 		e.askForRun(r, key, q, func() {
 			// The wait starts as the user leaves, however long what came
@@ -185,7 +202,7 @@ func (e *Env) permit(r *permissionRun, key permissionKey, need *app.AuthError) {
 		e.endPermissionRun(r)
 		r.w.tell(need)
 	case q.title != "":
-		if r.w.Action != "" {
+		if r.w.Action != "" && key.id != perm.Keychain { // which Action is not about
 			q.ok = r.w.Action
 		}
 		e.askForRun(r, key, q, func() { e.promptForRun(r, key) })
@@ -203,6 +220,10 @@ func (e *Env) askForRun(r *permissionRun, key permissionKey, q permissionQuestio
 	}
 	r.question, r.yes = key, yes
 	name := r.w.Name
+	if key == (permissionKey{id: perm.Keychain}) {
+		e.askKeychainQuestion(q, name, nil)
+		return
+	}
 	e.askPermissionQuestion(name, key, q, func() {
 		switch r := e.permissions.runs[name]; {
 		case r == nil:
@@ -214,6 +235,58 @@ func (e *Env) askForRun(r *permissionRun, key permissionKey, q permissionQuestio
 			yes()
 		}
 	})
+}
+
+// keychainQuestion is our question about the keychain, with what waits for its
+// yes: a run by its name, or what is to be called.
+type keychainQuestion struct {
+	runs  []string
+	calls []func()
+}
+
+// askKeychainQuestion asks q, which is the same whatever needs the keychain:
+// one is up at a time, and its yes is for all. name is of the run it is asked
+// for, "" for none, which has call.
+//
+// Nobody tells that the user closed it. One that is up still takes the new
+// asker along, and the shell drops the new question; one that was closed never
+// gets a yes, and what waited for that is not in the new one.
+func (e *Env) askKeychainQuestion(q permissionQuestion, name string, call func()) {
+	p := &e.permissions
+	now := &keychainQuestion{}
+	p.keychain = append(p.keychain, now)
+	for _, k := range p.keychain {
+		switch {
+		case name == "":
+			k.calls = append(k.calls, call)
+		case !slices.Contains(k.runs, name):
+			k.runs = append(k.runs, name)
+		}
+	}
+	yes := func() {
+		p.keychain = nil
+		key := permissionKey{id: perm.Keychain}
+		var runs []*permissionRun
+		for _, name := range now.runs {
+			switch r := p.runs[name]; {
+			case r == nil:
+			case r.doing:
+				r.agreed = key
+			case r.question == key && r.yes != nil:
+				r.yes = nil
+				runs = append(runs, r)
+			}
+		}
+		e.promptForRuns(runs, key)
+		for _, call := range now.calls {
+			call()
+		}
+	}
+	if e.ConfirmOnce == nil {
+		e.Confirm(q.title, q.body, q.ok, false, yes)
+		return
+	}
+	e.ConfirmOnce("permission\x00"+string(perm.Keychain), q.title, q.body, q.ok, yes)
 }
 
 // askPermissionQuestion asks q for what is called name, once however often it
@@ -229,34 +302,67 @@ func (e *Env) askPermissionQuestion(name string, key permissionKey, q permission
 // promptForRun has the system prompt for key, and goes on with r. When it is
 // given already that only waits for what the service does upon it.
 func (e *Env) promptForRun(r *permissionRun, key permissionKey) {
-	r.asking = true
-	r.w.busy(true)
+	e.promptForRuns([]*permissionRun{r}, key)
+}
+
+// promptForRuns is promptForRun for all that waited for one answer, one after
+// the other. For an operation there is one.
+func (e *Env) promptForRuns(runs []*permissionRun, key permissionKey) {
+	if len(runs) == 0 {
+		return
+	}
+	for _, r := range runs {
+		r.asking = true
+		r.w.busy(true)
+	}
 	var prompt func() error
 	if key.op != "" {
-		prompt = r.w.Prompt
+		prompt = runs[0].w.Prompt
 	}
-	e.awaitPermission(key, prompt, func(err error) {
-		w := r.w // a later click's, it may be
-		r.asking = false
-		w.busy(false)
-		if err == nil && (w.PageOpen == nil || w.PageOpen()) && (w.Conflict == nil || !w.Conflict()) {
-			e.doPermitted(r)
+	e.awaitPermission(key, prompt, func(err error) { e.answerRuns(runs, key, err) })
+}
+
+// answerRuns goes on with runs, for err of the system's prompt for key.
+func (e *Env) answerRuns(runs []*permissionRun, key permissionKey, err error) {
+	if len(runs) == 0 {
+		return
+	}
+	r, next := runs[0], func() { e.answerRuns(runs[1:], key, err) }
+	goOn := func(err error) {
+		if err != nil || key.id != perm.Keychain || e.API.Status().Core == model.CoreRunning {
+			next()
 			return
 		}
-		if refused, no := app.AuthNeeded(err); no && refused.State.UserCanGive() {
-			e.keepPermissionRun(r, key)
+		// What takes the keychain takes the core to run. The user called its
+		// start off, and with it that of the rest.
+		for _, r := range runs[1:] {
+			r.asking = false
+			r.w.busy(false)
+			e.endPermissionRun(r)
 		}
-		e.endPermissionRun(r)
-		if err != nil {
-			w.tell(err)
-		}
-	})
+	}
+	w := r.w // a later click's, it may be
+	r.asking = false
+	w.busy(false)
+	if err == nil && (w.PageOpen == nil || w.PageOpen()) && (w.Conflict == nil || !w.Conflict()) {
+		r.next = goOn
+		e.doPermitted(r)
+		return
+	}
+	if refused, no := app.AuthNeeded(err); no && refused.State.UserCanGive() {
+		e.keepPermissionRun(r, key)
+	}
+	e.endPermissionRun(r)
+	if err != nil {
+		w.tell(err)
+	}
+	next()
 }
 
 // keepPermissionRun has r done should the user give key in the system
-// settings.
+// settings, which have nothing for the keychain.
 func (e *Env) keepPermissionRun(r *permissionRun, key permissionKey) {
-	if key.op != "" {
+	if key.op != "" || key.id == perm.Keychain {
 		return
 	}
 	w, at, had := r.w, r.at, r.had
@@ -356,12 +462,17 @@ func (e *Env) askPermission(key permissionKey, from []PermissionAsker) {
 		ask()
 		return
 	}
-	e.askPermissionQuestion("", key, q, func() {
+	agreed := func() {
 		if by.Agreed != nil {
 			by.Agreed()
 		}
 		ask()
-	})
+	}
+	if key == (permissionKey{id: perm.Keychain}) {
+		e.askKeychainQuestion(q, "", agreed)
+		return
+	}
+	e.askPermissionQuestion("", key, q, agreed)
 }
 
 // CancelPermission stops waiting for the user's answer about id.

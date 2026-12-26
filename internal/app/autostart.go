@@ -43,8 +43,14 @@ const (
 // mayStartItself reports whether Lanflow may start the core without the user
 // asking for it. All such starts go through it; it never makes the system
 // prompt. When it does not allow startAgain the core stays down, which is no
-// failure: handleExternalStopLocked.
+// failure: handleExternalStopLocked. The card says when it waits for the
+// keychain (keyHold), on any system.
 func (s *Service) mayStartItself(why autoStart) bool {
+	if err := s.keyHold(s.rootCtx); err != nil {
+		s.noteHeld()
+		s.alog.Infof("the core does not start: %v", err)
+		return false
+	}
 	if !onPhone() {
 		return true
 	}

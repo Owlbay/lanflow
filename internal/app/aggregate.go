@@ -156,7 +156,7 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 	} else {
 		err = s.reloadLocked()
 	}
-	if keptTUN(err) && hadSpec && derr == nil { // or the next change would start the VPN again
+	if takenBack(err) && hadSpec && derr == nil { // or the next change would start the VPN again
 		uerr := errors.Join(s.d.store.SetAggregateSpec(id, oldSpec), s.d.store.SetContent(id, oldData))
 		sub, merr := s.mergeSub(id, func(cur *model.Subscription) { *cur = was })
 		if uerr = errors.Join(uerr, merr); uerr != nil {

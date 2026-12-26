@@ -225,13 +225,26 @@ func (s *Service) tailscaleAuthKey() string {
 
 // SetTailscaleAuthKey implements API: "" removes the key. A running core
 // is reloaded when the node is in its config (a node already logged in
-// ignores the key).
+// ignores the key), and one that could not be, for want of the keychain, keeps
+// the key it has: an AuthError.
 func (s *Service) SetTailscaleAuthKey(key string) (err error) {
 	defer func() { s.logOp("set tailscale auth key", err) }()
 	key = strings.TrimSpace(key)
 	if key != "" && (strings.ContainsAny(key, " \t\r\n") || len(key) > 512) {
 		return i18n.Error("auth key 格式不正确（不能含空白，通常以 tskey- 开头）。")
 	}
+	s.opMu.Lock()
+	s.mu.Lock()
+	uses := s.tailscaleLocked().Node != nil && s.state.st.Core == model.CoreRunning
+	s.mu.Unlock()
+	if uses && s.ranLayers().only {
+		err = s.keyWanted()
+	}
+	s.opMu.Unlock()
+	if err != nil {
+		return err
+	}
+	was, rerr := s.readSecret(s.tsKeySlot(), false)
 	if err := s.writeSecret(s.tsKeySlot(), key); err != nil {
 		return err
 	}
@@ -239,6 +252,9 @@ func (s *Service) SetTailscaleAuthKey(key string) (err error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
 	defer s.byUser()()
+	if rerr != nil || strings.TrimSpace(was) != key {
+		s.forgetAuthKeyLocked()
+	}
 	s.mu.Lock()
 	on := s.tailscaleLocked().Node != nil
 	s.mu.Unlock()
@@ -304,12 +320,21 @@ func builtinStatus(set model.Settings, i tailscale.Info, ts profile.Tailscale, c
 }
 
 // setTailscaleStatusLocked stores Status.Tailscale for a detection result
-// and the layer built from it. Call with mu held.
-func (s *Service) setTailscaleStatusLocked(i tailscale.Info, ts profile.Tailscale) {
+// and the layer built from it, and reports whether the core has that layer, or
+// comes to (ranLayers). One that has to wait is not applied, and the built-in
+// node stays what it was. Call with mu held.
+func (s *Service) setTailscaleStatusLocked(i tailscale.Info, ts profile.Tailscale, ran runLayers) bool {
 	prev := s.state.st.Tailscale.Builtin
+	has := ran.has(layerTailscale, layersOf(profile.Coexist{}, ts))
+	if has {
+		prev = builtinStatus(s.state.settings, i, ts, prev)
+	} else {
+		ts = profile.Tailscale{}
+	}
 	st := tailscaleStatus(i, ts)
-	st.Builtin = builtinStatus(s.state.settings, i, ts, prev)
+	st.Builtin = prev
 	s.state.st.Tailscale = st
+	return has
 }
 
 // tailscaleAfterConfig runs after every start and reload: with the node in
@@ -317,10 +342,10 @@ func (s *Service) setTailscaleStatusLocked(i tailscale.Info, ts profile.Tailscal
 // log is read in detail for a while, and the probe makes the core start
 // it.
 func (s *Service) tailscaleAfterConfig() {
+	ran := s.ranLayers()
 	s.mu.Lock()
 	ts := s.tailscaleLocked()
-	on := ts.Node != nil
-	s.setTailscaleStatusLocked(s.state.tailscale, ts)
+	on := s.setTailscaleStatusLocked(s.state.tailscale, ts, ran) && ts.Node != nil
 	b := &s.state.st.Tailscale.Builtin
 	if on {
 		// the node starts over: what its log said before no longer holds

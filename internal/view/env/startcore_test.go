@@ -2,6 +2,7 @@ package env_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"lanflow/internal/app"
@@ -110,4 +111,58 @@ func errText(err error) string {
 		return ""
 	}
 	return err.Error()
+}
+
+type keychainTUN struct {
+	*envtest.Perms
+	done []bool
+}
+
+func (a *keychainTUN) SetTUN(on bool) error {
+	for _, p := range a.Permissions() {
+		if p.ID == perm.Keychain && !p.State.Given() {
+			return &app.AuthError{Permission: p.ID, State: p.State}
+		}
+	}
+	a.done = append(a.done, on)
+	return nil
+}
+
+// TUN starts the core anew, both ways: the keychain is asked for in its own
+// words, not those of TUN's helper.
+func TestTUNKeychain(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		api := &keychainTUN{Perms: envtest.NewPerms()}
+		api.SetPermission(perm.Helper, perm.Allowed, false)
+		api.SetPermission(perm.Keychain, perm.Denied, false)
+		var asked []string
+		e := &env.Env{API: api, Toast: func(string, bool) {}, Redraw: func() {},
+			Confirm: func(title, _, ok string, _ bool, yes func()) { asked = append(asked, title+"/"+ok); yes() }}
+		env.SetTUN(e, on, func(err error) {
+			if err != nil {
+				t.Errorf("on=%v: %v", on, err)
+			}
+		})
+		if !slices.Equal(asked, []string{"需要访问钥匙串/继续"}) || !slices.Equal(api.done, []bool{on}) {
+			t.Errorf("on=%v: asked %q, done %v", on, asked, api.done)
+		}
+	}
+}
+
+// A click outside the window has that come up to ask, and nothing is asked
+// where it may be covered.
+func TestTUNOutsideKeychain(t *testing.T) {
+	for _, on := range []bool{true, false} {
+		api := &keychainTUN{Perms: envtest.NewPerms()}
+		api.SetPermission(perm.Helper, perm.Allowed, false)
+		api.SetPermission(perm.Keychain, perm.Denied, false)
+		var asked, opened []bool
+		e := &env.Env{API: api, Redraw: func() {},
+			Toast:   func(msg string, _ bool) { t.Errorf("on=%v: told %q", on, msg) },
+			Confirm: func(string, string, string, bool, func()) { asked = append(asked, on) }}
+		env.SetTUNOutside(e, on, nil, func(on bool) { opened = append(opened, on) })
+		if _, busy := e.TUNTurning(); busy || len(asked) != 0 || !slices.Equal(opened, []bool{on}) || len(api.done) != 0 {
+			t.Errorf("on=%v: asked %v, opened for %v, done %v, busy %v", on, asked, opened, api.done, busy)
+		}
+	}
 }

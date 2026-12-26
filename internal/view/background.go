@@ -52,7 +52,7 @@ type Background struct {
 type BackgroundOptions struct {
 	Mac bool
 	// ShowWindow brings up the window process (starting it when needed);
-	// arg is what it should open (OpenFeedback, OpenTUN, OpenLogs, a link).
+	// arg is what it should open (one of Open…, a link).
 	ShowWindow func(arg string)
 	// StartWindow is ShowWindow, but says when no window can be started; nil
 	// for a ShowWindow that does not tell.
@@ -367,5 +367,5 @@ func (b *Background) setTUN(on bool) {
 		b.showWindow(OpenTUN)
 		return
 	}
-	b.runJob(turnTUN(b.api, on), tunDone(on))
+	b.runJob(turnTUN(b.api, on, b.startWindow), tunDone(on))
 }

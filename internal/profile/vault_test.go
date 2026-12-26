@@ -145,7 +145,7 @@ func TestDiskFormatUnchanged(t *testing.T) {
 		{ID: "a", Kind: model.AggSourceURL, URL: "u"}, {ID: "b", Kind: model.AggSourceLinks, Links: "l"},
 		{ID: "c", Kind: model.AggSourceYAML, YAML: "y"}}}
 	entry := indexEntry{ID: "x", Name: "x", Source: "url", URL: "u"}
-	s := &store{locked: lockedFields{}}
+	s := &store{locked: lockedFields{}, sealed: map[string]Stored{}, sealedBefore: map[string]Stored{}}
 	nodes, err := s.sealManualNodes([]model.ManualNode{node, {ID: "n2"}})
 	if err != nil {
 		t.Fatal(err)

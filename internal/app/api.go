@@ -140,7 +140,8 @@ type API interface {
 	// ---- core & switches ----
 	// StartCore starts the core, for a user who asks to connect: on a phone it
 	// returns an AuthError, with nothing done, while the VPN has yet to be
-	// allowed.
+	// allowed. So it does while the core needs a password that the keychain
+	// does not give before the user allows it (Status.NeedsKeychain).
 	StartCore() error
 	StopCore() error // also turns the system proxy off if Lanflow set it
 	RestartCore() error

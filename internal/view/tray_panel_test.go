@@ -51,6 +51,7 @@ func (h *panelTestHost) beginJob() func(okMsg string) {
 func (h *panelTestHost) note(msg string)              { h.notes = append(h.notes, msg) }
 func (h *panelTestHost) failedMsg(msg string)         { h.failed = append(h.failed, msg) }
 func (h *panelTestHost) showWindow(arg string)        { h.opened = append(h.opened, arg) }
+func (h *panelTestHost) startWindow(arg string) error { h.showWindow(arg); return nil }
 func (h *panelTestHost) toggleWindow()                {}
 func (h *panelTestHost) setTUN(on bool)               { _ = h.api.SetTUN(on) }
 func (h *panelTestHost) live() bool                   { return false }

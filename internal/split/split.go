@@ -22,7 +22,7 @@ const (
 	// window unless Settings.SilentStart.
 	LoginFlag = "--login"
 	// OpenFlag asks a window process to open something once up
-	// (view.OpenFeedback, view.OpenTUN, view.OpenLogs, a deep link).
+	// (one of view.Open…, a deep link).
 	OpenFlag = "--open="
 	// FallbackFlag marks a window process that could not reach the
 	// service and tries the single process instead; a service that gets

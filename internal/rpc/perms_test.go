@@ -32,6 +32,8 @@ func (l *lacking) StartCore() error { return l.err }
 
 func (l *lacking) InstallTUNHelper() error { return l.err }
 
+func (l *lacking) SetTUN(bool) error { return l.err }
+
 func (l *lacking) SkippedForAgent(e *app.AuthError) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
@@ -71,6 +73,7 @@ func TestAuthErrorCrossesProcesses(t *testing.T) {
 	for _, want := range []app.AuthError{
 		{Permission: perm.VPN, State: perm.NotAsked},
 		{Permission: perm.VPN, State: perm.Blocked},
+		{Permission: perm.Keychain, State: perm.Denied},
 		{Permission: perm.Helper, State: perm.Allowed, Op: perm.RegisterCore},
 	} {
 		st := want.State
@@ -85,10 +88,11 @@ func TestAuthErrorCrossesProcesses(t *testing.T) {
 			return c
 		}
 		check := func(who string, api app.API) {
-			err := api.StartCore()
-			e, ok := app.AuthNeeded(err)
-			if !ok || !errors.Is(err, app.ErrAuthNeeded) || *e != want || e.CanAsk() != (st != perm.Blocked) || err.Error() != l.err.Error() {
-				t.Fatalf("%s, %s: %#v", who, st, err)
+			for name, err := range map[string]error{"StartCore": api.StartCore(), "SetTUN": api.SetTUN(false)} {
+				e, ok := app.AuthNeeded(err)
+				if !ok || !errors.Is(err, app.ErrAuthNeeded) || *e != want || e.CanAsk() != (st != perm.Blocked) || err.Error() != l.err.Error() {
+					t.Fatalf("%s, %s, %s: %#v", name, who, st, err)
+				}
 			}
 		}
 		ui := dial("ui")
@@ -98,7 +102,7 @@ func TestAuthErrorCrossesProcesses(t *testing.T) {
 		}
 		ctl := dial("ctl")
 		check("ctl", ctl)
-		if len(l.skipped) != 1 || l.skipped[0] != want {
+		if len(l.skipped) != 2 || l.skipped[0] != want || l.skipped[1] != want {
 			t.Fatalf("%s: skipped %v", st, l.skipped)
 		}
 		for _, id := range perm.All {

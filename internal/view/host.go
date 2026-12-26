@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"slices"
 	"time"
 
@@ -11,6 +12,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/helper/protocol"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -29,8 +31,10 @@ type host interface {
 	note(msg string)   // a short confirmation, e.g. 已复制
 	failed(msg string) // an error the user should see
 	// showWindow brings up the window; arg asks it to open something
-	// (OpenFeedback, OpenTUN, OpenLogs, a deep link).
+	// (one of Open…, a deep link).
 	showWindow(arg string)
+	// startWindow is showWindow, but says when there is no window to be had.
+	startWindow(arg string) error
 	toggleWindow()
 	setTUN(on bool)
 	// live reports whether the app runs (shortcuts are registered with
@@ -48,6 +52,9 @@ const (
 	OpenTUN      = "tun"      // turn TUN on, installing the helper first (asks)
 	OpenLogs     = "logs"     // the 日志 page
 	OpenCapture  = "capture"  // the 抓包 page, where decryption is turned on
+	OpenConnect  = "connect"  // start the core, asking for what that lacks first
+	OpenProxy    = "sysproxy" // turn the system proxy on, asking likewise
+	OpenTUNOff   = "tun-off"  // turn TUN off, asking likewise
 	OpenQuit     = "quit"     // confirm quitting Lanflow in the window
 )
 
@@ -59,15 +66,15 @@ func toggleSystemProxy(h host) {
 
 // runSystemProxy turns the system proxy on or off for the tray or a shortcut.
 func runSystemProxy(h host, on bool) {
-	h.runJob(turnSystemProxy(h.hostAPI(), on), systemProxyDone(on))
+	h.runJob(turnSystemProxy(h.hostAPI(), on, h.startWindow), systemProxyDone(on))
 }
 
 // turnSystemProxy is API.SetSystemProxy as a job. Turning it on may have to start
 // the core: when that was called off, neither is on, which is no error of the
-// API's, but nothing to tell as done either.
-func turnSystemProxy(api app.API, on bool) func() error {
+// API's, but nothing to tell as done either. open is askInWindow's.
+func turnSystemProxy(api app.API, on bool, open func(arg string) error) func() error {
 	return func() error {
-		if err := api.SetSystemProxy(on); err != nil || !on || api.Status().SystemProxy {
+		if err := askInWindow(api.SetSystemProxy(on), open, OpenProxy); err != nil || !on || api.Status().SystemProxy {
 			return err
 		}
 		return app.ErrAuthCanceled
@@ -81,35 +88,41 @@ func systemProxyDone(on bool) string {
 	return i18n.T("系统代理已关闭")
 }
 
+// askInWindow returns err, unless that is the keychain: the user is asked about
+// it in the window, which open brings up to do the same (arg), and there is
+// nothing to tell here (app.ErrAuthCanceled).
+func askInWindow(err error, open func(arg string) error, arg string) error {
+	if !env.NeedsKeychain(err) {
+		return err
+	}
+	if open(arg) != nil { // no window to ask in: that it was not given is all to tell
+		title, _ := app.PermissionText(perm.Keychain)
+		return errors.New(title)
+	}
+	return app.ErrAuthCanceled
+}
+
 // turnTUN is API.SetTUN as a job, likewise.
-func turnTUN(api app.API, on bool) func() error {
+func turnTUN(api app.API, on bool, open func(arg string) error) func() error {
 	return func() error {
-		off := tunCalledOff(api, on)
-		if err := api.SetTUN(on); err != nil || !off() {
+		off := env.TUNCalledOff(api, on)
+		if err := askInWindow(api.SetTUN(on), open, tunArg(on)); err != nil || !off() {
 			return err
 		}
 		return app.ErrAuthCanceled
 	}
 }
 
-// tunCalledOff reports, once TUN is turned on, whether the user called off the
-// start of the core that takes, which ran before.
-func tunCalledOff(api app.API, on bool) func() bool {
-	ran := api.Status().Core == model.CoreRunning
-	return func() bool { return on && ran && api.Status().Core != model.CoreRunning }
-}
-
 // tunWent is what env.SetTUN tells how the switch that begins now went, for the
 // tray and the shortcuts.
 func tunWent(h host, on bool, failed func(msg string)) func(err error) {
-	done, off := h.beginJob(), tunCalledOff(h.hostAPI(), on)
+	done := h.beginJob()
 	return func(err error) {
-		switch {
-		case err != nil:
+		if err != nil {
 			failed(err.Error())
-		case !off():
-			done(tunDone(on))
+			return
 		}
+		done(tunDone(on))
 	}
 }
 
@@ -131,24 +144,35 @@ func tunDone(on bool) string {
 	return i18n.T("TUN 模式已关闭")
 }
 
+// tunArg is what has the window switch TUN.
+func tunArg(on bool) string {
+	if on {
+		return OpenTUN
+	}
+	return OpenTUNOff
+}
+
 // ---- the shell as host ----
 
-func (s *Shell) hostAPI() app.API      { return s.api }
-func (s *Shell) mac() bool             { return s.opts.Mac }
-func (s *Shell) note(msg string)       { s.toast(env.Note{Title: msg}) }
-func (s *Shell) failed(msg string)     { s.errorToast(msg, "") }
-func (s *Shell) live() bool            { return s.win != nil }
-func (s *Shell) quit()                 { mygo.App.Quit() }
-func (s *Shell) showWindow(arg string) { s.ShowWindow(); s.Open(arg) }
+func (s *Shell) hostAPI() app.API             { return s.api }
+func (s *Shell) mac() bool                    { return s.opts.Mac }
+func (s *Shell) note(msg string)              { s.toast(env.Note{Title: msg}) }
+func (s *Shell) failed(msg string)            { s.errorToast(msg, "") }
+func (s *Shell) live() bool                   { return s.win != nil }
+func (s *Shell) quit()                        { mygo.App.Quit() }
+func (s *Shell) showWindow(arg string)        { s.ShowWindow(); s.Open(arg) }
+func (s *Shell) startWindow(arg string) error { s.showWindow(arg); return nil }
 func (s *Shell) setTUN(on bool) {
-	if on && !s.api.TUNHelperInstalled() {
+	if on && (!s.api.TUNHelperInstalled() || s.api.Status().HelperReinstall) {
 		s.ShowWindow() // the helper install asks in the window first
 	}
-	if s.jobs == nil {
-		env.SetTUN(s.env, on, nil)
-		return
+	var done func(err error)
+	if s.jobs != nil {
+		done = tunWent(s, on, s.jobs.fail) // told where the user is, as runJob's
 	}
-	env.SetTUN(s.env, on, tunWent(s, on, s.jobs.fail)) // told where the user is, as runJob's
+	// Its switch shows this at once. The window may be behind another
+	// program's, and comes to the front to ask about the keychain.
+	env.SetTUNOutside(s.env, on, done, func(on bool) { s.showWindow(tunArg(on)) })
 }
 
 // runJob is for the tray and the shortcuts; the window's own jobs are Env.Run's.
@@ -227,8 +251,7 @@ func (s *Shell) toggleWindow() {
 	s.ShowWindow()
 }
 
-// Open acts on what the window was asked to open (OpenFeedback, OpenTUN,
-// OpenLogs, a clicked notification, a lanflow:// or clash:// link); "" does
+// Open acts on what the window was asked to open (one of Open…, a clicked notification, a lanflow:// or clash:// link); "" does
 // nothing. Safe from any goroutine.
 func (s *Shell) Open(arg string) {
 	if s.openClicked(arg) {
@@ -239,11 +262,23 @@ func (s *Shell) Open(arg string) {
 	case OpenFeedback:
 		s.OpenFeedback("")
 	case OpenTUN:
-		s.post(func() { env.SetTUN(s.env, true, nil) })
+		s.post(func() { env.SetTUNAgain(s.env, true) })
+	case OpenTUNOff:
+		s.post(func() { env.SetTUNAgain(s.env, false) })
 	case OpenLogs:
 		s.post(func() { s.navigate(env.Logs, "") })
 	case OpenCapture:
 		s.post(func() { s.navigate(env.Capture, "") })
+	case OpenConnect:
+		s.post(func() {
+			s.navigate(env.Overview, "")
+			s.env.Run(func() error { return s.env.StartCore(nil) }, "")
+		})
+	case OpenProxy:
+		s.post(func() {
+			s.navigate(env.Overview, "") // whose card says what becomes of the core
+			s.env.Run(func() error { return s.env.SetSystemProxy(true) }, "")
+		})
 	case OpenQuit:
 		s.quit()
 	default:

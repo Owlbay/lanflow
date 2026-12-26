@@ -47,6 +47,8 @@ func (p *trayPanel) hero(c *ui.Context, st model.Status, px model.ProxySnapshot,
 			}
 			p.heroNode(c, st, px, main, node, run)
 			switch {
+			case conn == env.ConnOff && st.NeedsKeychain:
+				p.heroKeychain(c)
 			case cancel:
 				env.Text(c, env.TextCaption, i18n.T("再点一次可取消")).TextColor(tk.Nav).LineHeight(trayCaptionLine)
 			case run:
@@ -181,6 +183,18 @@ func (p *trayPanel) heroError(c *ui.Context, st model.Status) {
 	})
 }
 
+// heroKeychain says that the core waits for the keychain. The window asks for
+// it: the system's prompt would close the panel, and its question with it.
+func (p *trayPanel) heroKeychain(c *ui.Context) {
+	n := p.work.e.KeychainNote(p.startCore)
+	env.Text(c, env.TextBodyStrong, n.Text).LineHeight(trayBodyLine).MarginTop(2).Role(ui.RoleAlert)
+	if n.Button != "" {
+		ui.Row(c).MarginTop(6).Children(func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: n.Button, Busy: n.Busy, OnClick: n.OnTap})
+		})
+	}
+}
+
 // noSubscription is the head without a subscription: there is nothing to
 // connect with yet.
 func (p *trayPanel) noSubscription(c *ui.Context) {
@@ -225,13 +239,30 @@ func (p *trayPanel) changePort(port int) {
 		if !p.coreWanted() { // called off meanwhile
 			return nil
 		}
-		return api.StartCore()
+		return p.start()
 	})
 }
 
 func (p *trayPanel) startCore() {
 	p.work.portFor = ""
-	p.coreCall(true, p.h.hostAPI().StartCore)
+	p.coreCall(true, p.start)
+}
+
+// start is StartCore for a job. When that takes the keychain, the window asks
+// for it.
+func (p *trayPanel) start() error {
+	return askInWindow(p.h.hostAPI().StartCore(), p.askWindow, OpenConnect)
+}
+
+// askWindow is openWindow for askInWindow, off the UI thread: the window takes
+// the panel's place.
+func (p *trayPanel) askWindow(arg string) error {
+	p.work.post(func() {
+		if p.close != nil {
+			p.close()
+		}
+	})
+	return p.h.startWindow(arg)
 }
 
 // trayNode follows the choice of the main group, which it returns too, through

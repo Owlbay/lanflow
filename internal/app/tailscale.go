@@ -82,6 +82,7 @@ func (s *Service) detectTailscale() bool {
 // row. A changed address alone refreshes the status. Never call with mu
 // held.
 func (s *Service) storeTailscale(info tailscale.Info, settle bool) bool {
+	ran := s.ranLayers()
 	s.mu.Lock()
 	set := s.state.settings
 	watched := tailscaleWatched(set)
@@ -108,7 +109,7 @@ func (s *Service) storeTailscale(info tailscale.Info, settle bool) bool {
 		addrs := !slices.Equal(info.Addrs, prev.Addrs)
 		s.state.tailscale = info
 		if addrs {
-			s.setTailscaleStatusLocked(info, tailscaleInput(info, set, s.state.net.DNS))
+			s.setTailscaleStatusLocked(info, tailscaleInput(info, set, s.state.net.DNS), ran)
 		}
 		s.mu.Unlock()
 		if addrs {
@@ -121,13 +122,13 @@ func (s *Service) storeTailscale(info tailscale.Info, settle bool) bool {
 	}
 	s.state.tailscale = info
 	ts := tailscaleInput(info, set, s.state.net.DNS)
-	s.setTailscaleStatusLocked(info, ts)
+	is := s.setTailscaleStatusLocked(info, ts, ran)
 	tunOn := set.TUN
-	first := info.Running() && set.TailscaleCompat && !s.state.tsNotified
+	first := is && info.Running() && set.TailscaleCompat && !s.state.tsNotified
 	if first {
 		s.state.tsNotified = true
 	}
-	paused := set.TailscaleBuiltin.Enabled && info.Running() != prev.Running()
+	paused := is && set.TailscaleBuiltin.Enabled && info.Running() != prev.Running()
 	s.mu.Unlock()
 	if info.Running() {
 		s.alog.Infof("Tailscale: interface %s, suffix %q, MagicDNS %v, exit node %v, routes %v, resolvers %d", info.Iface, info.Suffix, info.MagicDNS, info.ExitNode, info.Routes, len(info.Resolvers))
@@ -311,20 +312,21 @@ func (s *Service) tailscaleOwn() func(string) bool {
 }
 
 // tailscaleSettingsChanged reports whether going from old to in (already
-// stored) changes the layer, and refreshes Status.Tailscale when it does.
-// Never call with mu held.
+// stored) changes the layer, and refreshes Status.Tailscale when it does: as
+// coexistSettingsChanged. Never call with mu held.
 func (s *Service) tailscaleSettingsChanged(old, in model.Settings) bool {
 	if reflect.DeepEqual(old.Tailscale, in.Tailscale) && old.TailscaleCompat == in.TailscaleCompat && old.TailscaleBuiltin == in.TailscaleBuiltin {
 		return false
 	}
+	ran := s.ranLayers()
 	s.mu.Lock()
 	info, sysDNS := s.state.tailscale, s.state.net.DNS
 	before, after := tailscaleInput(info, old, sysDNS), tailscaleInput(info, in, sysDNS)
 	if reflect.DeepEqual(before, after) {
 		s.mu.Unlock()
-		return false
+		return !ran.has(layerTailscale, layersOf(profile.Coexist{}, after))
 	}
-	s.setTailscaleStatusLocked(info, after)
+	s.setTailscaleStatusLocked(info, after, ran)
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
 	return true

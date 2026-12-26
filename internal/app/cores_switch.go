@@ -13,6 +13,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
+	"lanflow/internal/profile"
 )
 
 // Hot switch between installed cores (API.UseCore). Mihomo cannot replace
@@ -186,6 +187,14 @@ func (s *Service) switchCoreLocked(t coreTarget, lost bool) error {
 		return err
 	}
 
+	if wasRunning && !lost {
+		if err := s.switchHold(ctx, target); err != nil {
+			return err // the one that runs goes on
+		}
+	}
+	_, statErr := os.Stat(s.runtime)
+	start := s.relaunchLocked
+
 	// 2. Stop the old core. The system proxy and DNS are left as they are.
 	phase(phaseInstall)
 	if wasRunning {
@@ -218,7 +227,7 @@ func (s *Service) switchCoreLocked(t coreTarget, lost bool) error {
 	use := func(path, version string) {
 		s.setActiveCore(path, version)
 		if (helperOK || stale || lost) && s.wantsTUN() {
-			s.refreshHelper()
+			s.askHelperAgain()
 		}
 	}
 	rollback := func() { use(prevPath, prevVersion) }
@@ -228,7 +237,7 @@ func (s *Service) switchCoreLocked(t coreTarget, lost bool) error {
 	s.mu.Unlock()
 	if resolved != target {
 		rollback()
-		return s.afterSwapFailure(wasRunning, errors.New(i18n.T("下载的内核文件无法使用，已恢复原内核。")))
+		return s.afterSwapFailure(wasRunning, start, errors.New(i18n.T("下载的内核文件无法使用，已恢复原内核。")))
 	}
 
 	// 4. Start the new core on the same config, or just record its version.
@@ -236,22 +245,25 @@ func (s *Service) switchCoreLocked(t coreTarget, lost bool) error {
 	to := describeCore(version, desiredPath)
 	if wasRunning {
 		phase(phaseStart)
-		if err := s.relaunchLocked(); err != nil {
+		// One that had something to run and was stopped for this is to run on:
+		// that the new one waits for the keychain is no switch then.
+		if err := start(); err != nil && !((lost || statErr != nil) && s.heldDownLocked(err)) {
 			rollback()
 			s.alog.Errorf("core switch %s → %s failed, rolled back: %v", from, to, err)
-			if rerr := s.relaunchLocked(); rerr != nil {
+			if rerr := s.bringBackLocked(start); rerr != nil {
 				return fmt.Errorf(i18n.T("新内核启动失败：%v。已恢复原内核，但原内核也未能启动：%v"), err, rerr)
 			}
-			return fmt.Errorf(i18n.T("新内核启动失败：%v。已恢复并重新启动原内核。"), err)
+			return heldOr(err, fmt.Errorf(i18n.T("新内核启动失败：%v。已恢复并重新启动原内核。"), err))
 		}
 	} else if retryStart {
 		phase(phaseStart)
-		if err := s.startLocked(); err != nil {
+		if err := s.startLocked(); err != nil && !s.heldDownLocked(err) {
 			rollback()
 			s.alog.Errorf("core switch %s → %s: start failed, rolled back: %v", from, to, err)
 			return fmt.Errorf(i18n.T("新内核启动失败：%v。已恢复原内核。"), err)
 		}
-	} else {
+	}
+	if !s.running() {
 		s.mu.Lock()
 		s.state.st.CoreVersion = normalizeVersion(reported)
 		s.mu.Unlock()
@@ -281,14 +293,41 @@ func describeCore(version, path string) string {
 	return "bundled"
 }
 
-// afterSwapFailure starts the previous core again when the switch failed
-// after it was stopped, and returns err.
-func (s *Service) afterSwapFailure(wasRunning bool, err error) error {
+// askHelperAgain is refreshHelper for the core that was just switched to, or
+// back to: a helper that is slow to answer counts as before (helperTakes).
+func (s *Service) askHelperAgain() {
+	s.mu.Lock()
+	bin := s.state.coreBin
+	s.mu.Unlock()
+	if bin == "" {
+		s.refreshHelper()
+		return
+	}
+	s.learnBundledHelper()
+	s.helperTakes(s.rootCtx, bin)
+}
+
+// afterSwapFailure has start bring the previous core up again when the switch
+// failed after it was stopped, and returns err.
+func (s *Service) afterSwapFailure(wasRunning bool, start func() error, err error) error {
 	if wasRunning {
-		if rerr := s.relaunchLocked(); rerr != nil {
+		if rerr := s.bringBackLocked(start); rerr != nil {
 			return fmt.Errorf(i18n.T("%v 原内核重新启动也失败了：%v"), err, rerr)
 		}
 	}
+	return err
+}
+
+// bringBackLocked has start, relaunchLocked most often, bring up the core that
+// ran before a switch that failed. When that does not come up either, nothing
+// is left pointing at it. opMu must be held.
+func (s *Service) bringBackLocked(start func() error) error {
+	err := start()
+	if err == nil || s.running() {
+		return err
+	}
+	err = s.leftDownLocked(err)
+	s.heldDownLocked(err)
 	return err
 }
 
@@ -303,9 +342,37 @@ func (s *Service) setActiveCore(path, version string) {
 	s.em.emit(TopicSettings, TopicStatus)
 }
 
+// switchHold is keyWanted while no core would come up after a switch to bin,
+// for want of the keychain (relaunchLocked). A runtime.yaml that is gone is no
+// reason to stay with the core that runs: nothing is, to start it on again.
+func (s *Service) switchHold(ctx context.Context, bin string) error {
+	if _, err := os.Stat(s.runtime); err != nil || s.keyWanted() == nil {
+		return nil
+	}
+	s.mu.Lock()
+	tun, helperOK := s.state.settings.TUN, s.state.helperOK
+	s.mu.Unlock()
+	if tun { // as helperTakes, of which nobody is to hear yet
+		cctx, cancel := s.ctrlCtx(ctx, 5*time.Second)
+		err := s.d.helper.Check(cctx)
+		if err == nil {
+			err = s.d.helper.CheckCore(cctx, bin)
+		}
+		cancel()
+		helperOK = err == nil || isSlow(err) && helperOK
+	}
+	if !s.lacksLockedAuth(s.runtime) && (!tun || helperOK && hasTUN(s.runtime)) {
+		if _, err := s.toldRuntime(); err == nil {
+			return nil
+		}
+	}
+	return s.keyHoldFor(tun && helperOK)
+}
+
 // relaunchLocked starts the resolved core on the runtime config that is
 // already on disk, skipping the recompose startLocked does; opMu must be
-// held. Without a runtime config yet it falls back to a full start.
+// held. What the core was told since that was written is in it already
+// (writeToldLocked). Without a runtime config yet it falls back to a full start.
 func (s *Service) relaunchLocked() error {
 	if s.rootCtx.Err() != nil {
 		return errors.New(i18n.T("Lanflow 正在退出，内核不再启动。"))
@@ -338,7 +405,33 @@ func (s *Service) relaunchLocked() error {
 	if err := s.waitStartPort(set, helperOK, model.CoreStopped); err != nil {
 		return s.failStart(err, model.CoreError)
 	}
+	s.mu.Lock()
+	s.state.keyHeld = false
+	s.mu.Unlock()
 	return s.launchLocked(bin, set, helperOK, model.CoreStopped)
+}
+
+// toldRuntime is runtime.yaml with what the core has been told since that was
+// written (hotInputs). When nothing can be composed any more the settings alone
+// say that, as far as they do.
+func (s *Service) toldRuntime() ([]byte, error) {
+	last, err := os.ReadFile(s.runtime)
+	if err != nil {
+		return nil, err
+	}
+	var now profile.Output
+	in, _, err := s.buildInput(composeArgs{})
+	if err == nil {
+		in.SkipLines = true
+		now, err = s.d.prof.Compose(in)
+	}
+	if err != nil {
+		if now, err = s.d.prof.Compose(settingsInput(s.Settings())); err != nil {
+			return nil, err
+		}
+		return withHotSet(last, now.YAML)
+	}
+	return withHot(last, now.YAML)
 }
 
 // hasTUN reports whether the runtime config at path switches TUN on.

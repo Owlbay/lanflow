@@ -14,6 +14,7 @@ import (
 	"lanflow/internal/controller"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/syncfile"
 )
 
@@ -111,6 +112,7 @@ func (s *Service) saveSettingsFor(edit func(cur model.Settings) model.Settings, 
 	old := copySettings(s.state.settings)
 	running := s.state.st.Core == model.CoreRunning
 	ours := s.state.weSetProxy
+	putBack := s.layersLocked()
 	s.mu.Unlock()
 	defer func() { // whatever was stored in the end
 		s.followCoreSettings(old)
@@ -182,7 +184,9 @@ func (s *Service) saveSettingsFor(edit func(cur model.Settings) model.Settings, 
 		err = s.applySettingsHot(old, in)
 	}
 	if err != nil {
-		return s.revertSettings(old, in, err)
+		err = s.revertSettings(old, in, err)
+		putBack()
+		return err
 	}
 	if !needRestart && in.Android.WakeLock != old.Android.WakeLock {
 		s.applyAndroidAppProxy(in.Android) // the running VPN takes or drops it
@@ -354,6 +358,7 @@ func (s *Service) applySettingsHot(old, in model.Settings) error {
 			return fmt.Errorf(i18n.T("应用设置失败：%v。已恢复原设置。"), err)
 		}
 	}
+	s.toldLocked(in)
 	s.mu.Lock()
 	s.state.st.Mode, s.state.st.MixedPort, s.state.st.AllowLAN = in.Mode, in.MixedPort, in.AllowLAN
 	s.mu.Unlock()
@@ -475,13 +480,14 @@ func (s *Service) SaveOverride(key, typ, text string) (err error) {
 	if err != nil {
 		return err
 	}
+	undo := s.overridesUndo()
 	if err := s.d.store.SetOverride(key, args.ov.Type, text); err != nil {
 		if prep != nil {
 			prep.discard()
 		}
 		return fmt.Errorf(i18n.T("保存覆写失败：%v"), err)
 	}
-	return s.applyOverrideChangeLocked(*args.ov, prep)
+	return undo(s.applyOverrideChangeLocked(*args.ov, prep))
 }
 
 // PreviewOverride diffs the current runtime config against the config
@@ -509,12 +515,14 @@ func (s *Service) PreviewOverride(key, typ, text string) ([]model.DiffLine, erro
 
 // currentYAML returns the runtime YAML (the last composed one when the
 // subscription matches, else a fresh composition with the stored overrides).
+// While passwords wait for the keychain the core may run on a config that has
+// them, which nothing composed now does: then it is a fresh one too.
 func (s *Service) currentYAML(subID string) ([]byte, error) {
 	s.mu.Lock()
 	has := s.state.hasRuntime
 	curID := s.state.st.CurrentSubscription
 	s.mu.Unlock()
-	if has && (subID == "" || subID == curID) {
+	if has && (subID == "" || subID == curID) && !s.ranLayers().only {
 		if y, err := os.ReadFile(s.runtime); err == nil && len(y) > 0 {
 			return y, nil
 		}
@@ -533,7 +541,9 @@ func (s *Service) currentYAML(subID string) ([]byte, error) {
 
 // RuntimeConfig returns the last composed runtime config, annotated by layer.
 // The annotation is composed on demand (and kept until the next commit)
-// rather than with every start and reload: most runs never show it.
+// rather than with every start and reload: most runs never show it. A config
+// that cannot be composed anew for want of the keychain, and is what the core
+// runs, or would, comes without.
 func (s *Service) RuntimeConfig() ([]model.RuntimeLine, error) {
 	s.mu.Lock()
 	lines := s.state.runtimeLines
@@ -551,11 +561,36 @@ func (s *Service) RuntimeConfig() ([]model.RuntimeLine, error) {
 	}
 	sum := sha256.Sum256(out.YAML)
 	s.mu.Lock()
-	if s.state.hasRuntime && sum == s.state.runtimeHash {
+	has := s.state.hasRuntime
+	same := has && sum == s.state.runtimeHash
+	if same {
 		s.state.runtimeLines = out.Lines // the running config: keep it
 	}
 	s.mu.Unlock()
+	if has && !same && s.ranLayers().only {
+		if runs := s.heldConfig(in, out.YAML); runs != nil {
+			for line := range strings.Lines(string(runs)) {
+				lines = append(lines, model.RuntimeLine{Text: strings.TrimRight(line, "\n")})
+			}
+			return lines, nil
+		}
+	}
 	return append([]model.RuntimeLine(nil), out.Lines...), nil
+}
+
+// heldConfig is the config that the core runs while passwords wait for the
+// keychain, or, stopped, would run when started now. nil: that is now, made of
+// in, or nothing.
+func (s *Service) heldConfig(in profile.Input, now []byte) []byte {
+	if s.running() {
+		config, err := s.toldRuntime()
+		if err != nil {
+			config, _ = os.ReadFile(s.runtime)
+		}
+		return config
+	}
+	_, config, _ := s.runtimeFits(in, inputsOf(in, s.Settings()), composeArgs{}, now)
+	return config
 }
 
 // UpdateGeoData asks the running core to download the geo databases.

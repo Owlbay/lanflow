@@ -87,15 +87,18 @@ func (e indexEntry) toModel(current string) model.Subscription {
 // kept in memory and written through; content and override files are read
 // from disk on demand. mu guards both the memory and the files.
 type store struct {
-	dir         string
-	mu          sync.RWMutex
-	vault       *Vault
-	locked      lockedFields // sealed values the vault does not open (locked.go)
-	index       fileIndex
-	rules       []model.CustomRule
-	manualNodes []model.ManualNode
-	chains      []model.ProxyChain
-	ovs         []model.Override // the ordered override list (overrides.go)
+	dir    string
+	mu     sync.RWMutex
+	vault  *Vault
+	locked lockedFields      // sealed values the vault does not open (locked.go)
+	sealed map[string]Stored // the others as the disk has them, by AAD
+	// sealedBefore is what the disk had before that.
+	sealedBefore map[string]Stored
+	index        fileIndex
+	rules        []model.CustomRule
+	manualNodes  []model.ManualNode
+	chains       []model.ProxyChain
+	ovs          []model.Override // the ordered override list (overrides.go)
 }
 
 func openStore(dir string) (*store, error) {
@@ -111,7 +114,7 @@ func openStoreWithVault(dir string, v *Vault) (*store, error) {
 			return nil, fmt.Errorf(i18n.T("无法创建配置目录 %s：%w"), d, err)
 		}
 	}
-	s := &store{dir: dir, vault: v, locked: lockedFields{}}
+	s := &store{dir: dir, vault: v, locked: lockedFields{}, sealed: map[string]Stored{}, sealedBefore: map[string]Stored{}}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
@@ -131,7 +134,7 @@ func (s *store) setVault(v *Vault) error {
 	// meanwhile stays.
 	open := func(aad string, p *string) (err error) {
 		if kept := was[aad]; kept.Sealed() && *p == "" {
-			*p, err = s.locked.open(v, aad, kept)
+			*p, err = s.openField(v, aad, kept)
 		}
 		return err
 	}
@@ -162,7 +165,7 @@ func (s *store) openIndexEntries(disk []diskEntry) ([]indexEntry, error) {
 	for i, d := range disk {
 		e := d.indexEntry
 		var err error
-		if e.URL, err = s.locked.open(s.vault, profileURLAAD(e.ID), d.URL); err != nil && first == nil {
+		if e.URL, err = s.openField(s.vault, profileURLAAD(e.ID), d.URL); err != nil && first == nil {
 			first = err
 		}
 		out[i] = e
@@ -175,7 +178,7 @@ func (s *store) sealIndexEntries(entries []indexEntry) ([]diskEntry, error) {
 	for i, e := range entries {
 		var err error
 		out[i].indexEntry = e
-		if out[i].URL, err = s.locked.seal(s.vault, profileURLAAD(e.ID), e.URL); err != nil {
+		if out[i].URL, err = s.sealField(profileURLAAD(e.ID), e.URL); err != nil {
 			return nil, err
 		}
 	}
@@ -190,7 +193,7 @@ func (s *store) openManualNodes(disk []diskNode) ([]model.ManualNode, error) {
 		n, stored := disk[i].ManualNode, disk[i].stored()
 		for j, f := range manualNodeSecretFields(&n) {
 			var err error
-			if *f.ptr, err = s.locked.open(s.vault, manualNodeFieldAAD(n.ID, f.name), *stored[j]); err != nil && first == nil {
+			if *f.ptr, err = s.openField(s.vault, manualNodeFieldAAD(n.ID, f.name), *stored[j]); err != nil && first == nil {
 				first = err
 			}
 		}
@@ -206,7 +209,7 @@ func (s *store) sealManualNodes(nodes []model.ManualNode) ([]diskNode, error) {
 		stored := out[i].stored()
 		for j, f := range manualNodeSecretFields(&n) {
 			var err error
-			if *stored[j], err = s.locked.seal(s.vault, manualNodeFieldAAD(n.ID, f.name), *f.ptr); err != nil {
+			if *stored[j], err = s.sealField(manualNodeFieldAAD(n.ID, f.name), *f.ptr); err != nil {
 				return nil, err
 			}
 		}
@@ -354,6 +357,29 @@ func newID(taken func(string) bool) string {
 		id := hex.EncodeToString(b[:])
 		if !taken(id) {
 			return id
+		}
+	}
+}
+
+// AssignNodeIDs gives those of nodes that have no ID one, as storing them does.
+func AssignNodeIDs(nodes []model.ManualNode) {
+	assignIDs(nodes, func(n *model.ManualNode) *string { return &n.ID })
+}
+
+// AssignChainIDs is AssignNodeIDs for chains.
+func AssignChainIDs(chains []model.ProxyChain) {
+	assignIDs(chains, func(c *model.ProxyChain) *string { return &c.ID })
+}
+
+func assignIDs[T any](list []T, id func(*T) *string) {
+	taken := map[string]bool{}
+	for i := range list {
+		taken[*id(&list[i])] = true
+	}
+	for i := range list {
+		if p := id(&list[i]); *p == "" {
+			*p = newID(func(id string) bool { return taken[id] })
+			taken[*p] = true
 		}
 	}
 }
@@ -720,18 +746,7 @@ func (s *store) setCustomRules(r []model.CustomRule) ([]model.CustomRule, error)
 	defer s.mu.Unlock()
 	out := make([]model.CustomRule, len(r))
 	copy(out, r)
-	taken := map[string]bool{}
-	for _, c := range out {
-		if c.ID != "" {
-			taken[c.ID] = true
-		}
-	}
-	for i := range out {
-		if out[i].ID == "" {
-			out[i].ID = newID(func(id string) bool { return taken[id] })
-			taken[out[i].ID] = true
-		}
-	}
+	assignIDs(out, func(c *model.CustomRule) *string { return &c.ID })
 	backup := s.rules
 	s.rules = out
 	if err := s.saveRules(); err != nil {
@@ -754,18 +769,7 @@ func (s *store) setManualNodes(nodes []model.ManualNode) ([]model.ManualNode, er
 	if out == nil {
 		out = []model.ManualNode{}
 	}
-	taken := map[string]bool{}
-	for _, n := range out {
-		if n.ID != "" {
-			taken[n.ID] = true
-		}
-	}
-	for i := range out {
-		if out[i].ID == "" {
-			out[i].ID = newID(func(id string) bool { return taken[id] })
-			taken[out[i].ID] = true
-		}
-	}
+	AssignNodeIDs(out)
 	backup := s.manualNodes
 	s.manualNodes = out
 	if err := s.saveManualNodes(); err != nil {
@@ -789,18 +793,7 @@ func (s *store) setProxyChains(chains []model.ProxyChain) ([]model.ProxyChain, e
 	if out == nil {
 		out = []model.ProxyChain{}
 	}
-	taken := map[string]bool{}
-	for _, c := range out {
-		if c.ID != "" {
-			taken[c.ID] = true
-		}
-	}
-	for i := range out {
-		if out[i].ID == "" {
-			out[i].ID = newID(func(id string) bool { return taken[id] })
-			taken[out[i].ID] = true
-		}
-	}
+	AssignChainIDs(out)
 	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return nil, err

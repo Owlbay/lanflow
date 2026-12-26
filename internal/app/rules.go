@@ -316,7 +316,7 @@ func (s *Service) applyCustomRules(old, rules []model.CustomRule) ([]model.Custo
 	if err := s.reloadLocked(); err != nil {
 		_, _ = s.d.store.SetCustomRules(old)
 		s.refreshStore(TopicRules)
-		return nil, fmt.Errorf(i18n.T("规则已撤销：%v"), err)
+		return nil, heldOr(err, fmt.Errorf(i18n.T("规则已撤销：%v"), err))
 	}
 	return saved, nil
 }

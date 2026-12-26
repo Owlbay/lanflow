@@ -290,9 +290,16 @@ func saveSettings(dir string, s model.Settings) error {
 // kept are the sealed entries that could not be opened (readSettings),
 // written back as they are.
 func saveSettingsWithVault(dir string, s model.Settings, vault *profile.Vault, kept ...profile.Stored) error {
+	was, _ := storedAuth(dir) // a file that cannot be read has nothing to keep
+	return saveSettingsSealed(dir, s, vault, was, kept)
+}
+
+// saveSettingsSealed is saveSettingsWithVault; was are the entries that stay as
+// they are sealed there (sealAuth).
+func saveSettingsSealed(dir string, s model.Settings, vault *profile.Vault, was, kept []profile.Stored) error {
 	disk := diskSettings{Settings: s, Advanced: diskAdvanced{AdvancedSettings: s.Advanced, Authentication: slices.Clone(kept)}}
 	for _, entry := range s.Advanced.Authentication {
-		v, err := vault.SealString(settingsAuthAAD, entry)
+		v, err := sealAuth(vault, entry, was)
 		if err != nil {
 			return fmt.Errorf(i18n.T("保存设置失败：%v"), err)
 		}
@@ -308,11 +315,41 @@ func saveSettingsWithVault(dir string, s model.Settings, vault *profile.Vault, k
 	return nil
 }
 
+// storedAuth are the entries of Advanced.Authentication as settings.json has
+// them.
+func storedAuth(dir string) ([]profile.Stored, error) {
+	data, err := os.ReadFile(filepath.Join(dir, settingsFile))
+	if os.IsNotExist(err) {
+		return nil, nil
+	}
+	var disk struct {
+		Advanced struct {
+			Authentication []profile.Stored `json:"authentication"`
+		}
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &disk)
+	}
+	return disk.Advanced.Authentication, err
+}
+
+// sealAuth seals an entry of Advanced.Authentication. One that is among was,
+// what the disk has or had, stays as it is there: runtimeFits goes by that.
+func sealAuth(vault *profile.Vault, entry string, was []profile.Stored) (profile.Stored, error) {
+	for _, w := range was {
+		if v, err := vault.SealStringAs(w, settingsAuthAAD, entry); err != nil || v == w {
+			return v, err
+		}
+	}
+	return vault.SealString(settingsAuthAAD, entry)
+}
+
 // persistSettings writes the in-memory settings to settings.json.
 // settingsMu serializes "snapshot + write", so concurrent callers can never
 // write an older snapshot after a newer one: the file always ends up with
 // the latest state. Call without mu held.
 func (s *Service) persistSettings() error {
+	defer s.lookHeldAgain()
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	s.mu.Lock()
@@ -362,8 +399,12 @@ func (s *Service) updateSettings(fn func(*model.Settings)) error {
 	err := s.writeSettings(set)
 	s.settingsMu.Unlock()
 	s.settleBySettings(set, hadTUN && !set.TUN)
+	s.lookHeldAgain()
 	return err
 }
+
+// maxSealedAuth is how many entries Service.sealedAuth has at most.
+const maxSealedAuth = 32
 
 // writeSettings writes set to settings.json with the authentication that
 // cannot be read; settingsMu held.
@@ -379,7 +420,14 @@ func (s *Service) writeSettings(set model.Settings) error {
 			s.alog.Warnf("settings file: the one that could not be read is kept as %s", filepath.Base(aside))
 		}
 	}
-	err := saveSettingsWithVault(s.opt.DataDir, set, s.localVault(), s.lockedAuth.kept(set.Advanced.Authentication)...)
+	was, _ := storedAuth(s.opt.DataDir) // a file that cannot be read has nothing to keep
+	for _, v := range was {
+		if v.Sealed() && !slices.Contains(s.sealedAuth, v) {
+			s.sealedAuth = append(s.sealedAuth, v)
+		}
+	}
+	s.sealedAuth = s.sealedAuth[max(0, len(s.sealedAuth)-maxSealedAuth):]
+	err := saveSettingsSealed(s.opt.DataDir, set, s.localVault(), append(was, s.sealedAuth...), s.lockedAuth.kept(set.Advanced.Authentication))
 	if err == nil {
 		s.settingsUnread = false
 	}

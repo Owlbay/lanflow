@@ -279,6 +279,16 @@ func (s *Service) ResolveRecovery(restore bool) (err error) {
 	s.mu.Lock()
 	s.resetCrashRecoveryLocked()
 	pending := s.state.st.PendingRecovery
+	s.mu.Unlock()
+	if pending && !restore {
+		// The question stands while the core waits for the keychain: the
+		// system proxy points at it.
+		if err := s.keyHold(s.rootCtx); err != nil {
+			s.noteHeld()
+			return err
+		}
+	}
+	s.mu.Lock()
 	s.state.st.PendingRecovery = false
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
@@ -298,6 +308,12 @@ func (s *Service) ResolveRecovery(restore bool) (err error) {
 		return nil
 	}
 	if err := s.startLocked(); err != nil {
+		if heldBack(err) { // since
+			s.mu.Lock()
+			s.state.st.PendingRecovery = true
+			s.mu.Unlock()
+			s.em.emit(TopicStatus)
+		}
 		return err
 	}
 	return s.reclaimProxyLocked()
@@ -445,7 +461,7 @@ func (s *Service) setTUNLocked(on bool) error {
 			s.alog.Warnf("TUN: restore the stored mode: %v", rerr)
 		}
 		s.em.emit(TopicSettings)
-		return fmt.Errorf(i18n.T("切换 TUN 模式失败：%v"), err)
+		return heldOr(err, fmt.Errorf(i18n.T("切换 TUN 模式失败：%v"), err))
 	}
 	return nil
 }
@@ -534,6 +550,7 @@ func (s *Service) SetMode(m model.Mode) (err error) {
 			s.em.emit(TopicSettings)
 			return fmt.Errorf(i18n.T("切换模式失败：%v"), err)
 		}
+		s.toldLocked(s.Settings())
 		if m == model.ModeGlobal {
 			s.ensureGlobalExit()
 		}

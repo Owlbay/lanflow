@@ -459,7 +459,7 @@ func (by subAsker) itself() bool { return by == forLanflow || by == forRule }
 // tellInvalid says that the content of sub does not work, and returns err as
 // what the caller returns.
 func (s *Service) tellInvalid(sub model.Subscription, detail string, err error, by subAsker) error {
-	if by == forCaller || by == forRule {
+	if by == forCaller || by == forRule || heldBack(err) { // the content is not to blame
 		return err
 	}
 	n := NewNotice(EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", sub.Name), detail).About(sub.ID)
@@ -795,7 +795,9 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 	} else {
 		err = s.reloadForLocked(by.itself())
 	}
-	if keptTUN(err) && werr == nil { // or each change of anything would start the VPN again
+	// Else each change of anything would start the VPN again. What the server
+	// says beside the content (the traffic, say) is kept.
+	if takenBack(err) && werr == nil {
 		uerr := s.d.store.SetContent(id, was)
 		_, merr := s.mergeSub(id, func(now *model.Subscription) {
 			now.UpdatedAt, now.ETag, now.LastModified, now.ContentHash = cur.UpdatedAt, cur.ETag, cur.LastModified, cur.ContentHash
@@ -803,6 +805,9 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 		if uerr = errors.Join(uerr, merr); uerr != nil {
 			s.alog.Warnf("take the subscription's new content back: %v", uerr)
 		}
+	}
+	if heldBack(err) {
+		return err
 	}
 	if err != nil {
 		return fail(err)
@@ -963,7 +968,11 @@ func (s *Service) runAutoUpdates() {
 		}
 		s.mu.Lock()
 		f, failed := s.state.autoFail[sub.ID]
+		heldAt, held := s.state.autoHeld[sub.ID]
 		s.mu.Unlock()
+		if held && now.Sub(heldAt) < interval && s.running() && s.ranLayers().only {
+			continue
+		}
 		if failed && now.Sub(f.lastAttempt) < retryAfter(f.failures, interval) {
 			continue
 		}
@@ -976,9 +985,20 @@ func (s *Service) runAutoUpdates() {
 			continue // another update for this subscription is already in flight
 		}
 		s.mu.Lock()
-		if err == nil {
+		if wait := heldBack(err); err == nil || wait {
 			delete(s.state.autoFail, sub.ID)
+			if wait {
+				if s.state.autoHeld == nil {
+					s.state.autoHeld = map[string]time.Time{}
+				}
+				s.state.autoHeld[sub.ID] = now
+			} else {
+				delete(s.state.autoHeld, sub.ID)
+			}
 			s.mu.Unlock()
+			if wait && !held { // once
+				s.alog.Infof("subscription %q: its new content waits for the keychain", sub.Name)
+			}
 			continue
 		}
 		if s.state.autoFail == nil {
@@ -1245,7 +1265,7 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 	default:
 		p.discard()
 	}
-	if keptTUN(err) {
+	if takenBack(err) {
 		if _, merr := s.mergeSub(sub.ID, func(now *model.Subscription) { *now = was }); merr != nil {
 			s.alog.Warnf("take the change of the subscription back: %v", merr)
 		}

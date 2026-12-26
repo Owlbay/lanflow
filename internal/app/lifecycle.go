@@ -67,6 +67,7 @@ type composeArgs struct {
 	content        []byte          // nil = stored content of subID
 	itself         bool            // for no user: prepared.itself
 	says           bool            // prepared.says
+	tun            *bool           // whether TUN is on; nil = composesTUNLocked
 }
 
 // buildInput assembles profile.Input from the store and settings. It reads
@@ -106,6 +107,9 @@ func (s *Service) buildInput(a composeArgs) (profile.Input, model.Subscription, 
 	}
 	tun := s.composesTUNLocked(set)
 	s.mu.Unlock()
+	if a.tun != nil {
+		tun = *a.tun
+	}
 	set.Advanced.Authentication = s.lockedAuth.effective(set.Advanced.Authentication)
 	layerSub := sub
 	if a.subOverrides != nil {
@@ -189,6 +193,15 @@ type prepared struct {
 	// itself: Lanflow loads it without anybody asking (renewTUNLocked), and
 	// says: who has it loaded tells the user when the VPN is down after it.
 	itself, says bool
+	// inputs, layers, tun and node are what out was made of (runtimeInputs). last: out is
+	// what runtime.yaml has already; held: it lacks passwords that the user
+	// could have read, and does not run, for that reason (keystart.go).
+	inputs map[string]string
+	layers map[string]string
+	tun    bool
+	node   bool
+	last   bool
+	held   error
 }
 
 // discard removes a prepared file that will not be committed.
@@ -223,7 +236,27 @@ func (s *Service) prepareCtx(ctx context.Context, a composeArgs) (prepared, erro
 	}
 	s.mu.Lock()
 	bin := s.state.coreBin
+	set := copySettings(s.state.settings)
 	s.mu.Unlock()
+	if a.settings != nil {
+		set = *a.settings
+	}
+	p := prepared{ids: composedRuleIDs(in.CustomRules, out), itself: a.itself, says: a.says,
+		inputs: inputsOf(in, set), layers: layersOf(in.Coexist, in.Tailscale), tun: in.Managed.TUN, node: in.Tailscale.Node != nil}
+	if usesSealed(in) {
+		want := s.keyWanted()
+		if want != nil {
+			var kept runtimeInputs
+			var config []byte
+			if kept, config, p.last = s.runtimeFits(in, p.inputs, a, out.YAML); p.last {
+				p.layers, p.node, out.YAML = kept.Layers, kept.Node, config
+			}
+		}
+		if !p.last {
+			p.held, p.inputs = want, nil
+		}
+	}
+	p.out = out
 	if bin == "" {
 		return prepared{}, errors.New(coreMissingText(s.Settings().CorePath, core.ErrNotFound))
 	}
@@ -234,7 +267,7 @@ func (s *Service) prepareCtx(ctx context.Context, a composeArgs) (prepared, erro
 	if err != nil {
 		return prepared{}, fmt.Errorf(i18n.T("写入运行时配置失败：%v"), err)
 	}
-	p := prepared{out: out, ids: composedRuleIDs(in.CustomRules, out), tmp: f.Name(), itself: a.itself, says: a.says}
+	p.tmp = f.Name()
 	_, werr := f.Write(out.YAML)
 	if werr == nil {
 		werr = f.Sync() // commit is then a bare rename
@@ -261,6 +294,10 @@ func (s *Service) prepareCtx(ctx context.Context, a composeArgs) (prepared, erro
 // config yet: state.ruleIDs stays until it has (setRunningRules). opMu must
 // be held.
 func (s *Service) commit(p prepared) error {
+	if p.held != nil {
+		p.discard()
+		return p.held
+	}
 	bak := s.runtime + ".bak"
 	kept := ruleMaps{}
 	if old, err := os.ReadFile(s.runtime); err == nil {
@@ -287,6 +324,7 @@ func (s *Service) commit(p prepared) error {
 	sum := sha256.Sum256(p.out.YAML)
 	s.mu.Lock()
 	s.state.runtimeHash = sum
+	s.state.runtimeLayers = p.layers
 	s.state.hasRuntime = true
 	s.state.runtimeDNS = rd
 	s.state.runtimeLines = nil // annotated on demand (RuntimeConfig): one entry per line adds up
@@ -373,6 +411,7 @@ func (s *Service) readRuntimeLocked() {
 	sum := sha256.Sum256(raw)
 	s.mu.Lock()
 	s.state.runtimeHash, s.state.hasRuntime, s.state.runtimeLines = sum, true, nil
+	s.state.runtimeLayers = nil
 	s.state.runtimeDNS, s.state.groupIcons = rd, icons
 	s.state.dialers = dialers
 	s.mu.Unlock()
@@ -388,6 +427,9 @@ func (s *Service) rollback() error {
 	if err := fsx.Rename(bak, s.runtime); err != nil {
 		return fmt.Errorf("restore runtime config: %w", err) // logged only
 	}
+	s.mu.Lock()
+	s.state.runtimeLayers = nil
+	s.mu.Unlock()
 	return nil
 }
 
@@ -526,6 +568,11 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	s.resolveBinaryLocked()
+	s.mu.Unlock()
+	if err := s.keyHold(ctx); err != nil {
+		return s.heldLocked(err)
+	}
+	s.mu.Lock()
 	bin := s.state.coreBin
 	set := copySettings(s.state.settings)
 	helperOK := false
@@ -570,7 +617,19 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 		p.discard()
 		return errStartCancelled
 	}
+	if p.held != nil { // the helper went, or something was saved, since keyHold
+		p.discard()
+		s.noteHeld()
+		return fail(p.held, model.CoreStopped)
+	}
+	if p.last {
+		p.ids = s.runtimeRuleIDsLocked()
+		s.mu.Lock()
+		s.state.probePort = probePortOf(p.out.YAML)
+		s.mu.Unlock()
+	}
 	s.mu.Lock()
+	s.state.keyHeld = false
 	prevHash := s.state.runtimeHash
 	prevHas := s.state.hasRuntime
 	prevDNS := s.state.runtimeDNS
@@ -588,6 +647,7 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	if launchErr == nil {
 		if s.running() {
 			s.tookConfig(p.out.YAML)
+			s.ranLocked(p)
 		}
 		return nil
 	}
@@ -679,6 +739,7 @@ func rolledBack(err error, raw string) Notice {
 // none); mu must be held.
 func (s *Service) setCoreLocked(st model.CoreState, msg string) {
 	s.state.vpnRevoked = false
+	s.state.awaited = "" // awaitHelperLocked sets it after this
 	s.state.st.Core, s.state.st.CoreError, s.state.st.CoreErrorKind = st, msg, ""
 }
 
@@ -691,6 +752,24 @@ func (s *Service) failStartOf(ctx context.Context) func(error, model.CoreState) 
 		}
 		return s.failStart(err, st)
 	}
+}
+
+// heldLocked is the end of a start before it did anything, for err of keyHold:
+// a core that runs goes on, as does the wait for a helper with which it needs no
+// keychain, and one that does not is stopped, which is no failure. opMu must be
+// held.
+func (s *Service) heldLocked(err error) error {
+	if s.running() || s.awaitsHelper() {
+		return err
+	}
+	s.noteHeld()
+	s.mu.Lock()
+	s.setCoreLocked(model.CoreStopped, "")
+	s.mu.Unlock()
+	s.em.emit(TopicStatus)
+	s.Settle(UntilReconnected)
+	s.pushAndroidExternalState()
+	return err
 }
 
 // failStart records a failed start in Status and returns err.
@@ -1051,7 +1130,9 @@ func (s *Service) restartCore(user bool) error {
 	s.mu.Unlock()
 	if !user {
 		if !s.mayStartItself(startAgain) {
-			return s.stopLocked()
+			err := s.stopLocked()
+			s.mayStartItself(startAgain) // has Status say what for, now that it does not run
+			return err
 		}
 		return s.restartLockedCtx(ctx)
 	}
@@ -1107,6 +1188,11 @@ func (s *Service) restartLockedCtx(ctx context.Context) (err error) {
 			s.logOp("restart core", err)
 		}
 	}()
+	if s.running() && !s.goesWithHelper() && !s.helperLost() || s.awaitsHelper() {
+		if err := s.keyHold(ctx); err != nil {
+			return err // before what runs is stopped, or the wait ends
+		}
+	}
 	s.endProbeRunsFor(endedByReload)
 	s.stopStreams()
 	drainCtx, drainCancel := context.WithTimeout(context.Background(), s.drainTotalTimeout(false))
@@ -1141,6 +1227,13 @@ func (s *Service) restartLockedCtx(ctx context.Context) (err error) {
 	if err = s.startLockedCtx(ctx); err == nil {
 		return nil
 	}
+	return s.leftDownLocked(err)
+}
+
+// leftDownLocked lets go of the system proxy, TUN and DNS after a core that was
+// stopped for another one did not come back, for err, and returns that with
+// what became of the system proxy. opMu must be held.
+func (s *Service) leftDownLocked(err error) error {
 	s.mu.Lock()
 	s.state.st.Up, s.state.st.Down, s.state.st.Connections = 0, 0, 0
 	s.setConnsLocked(nil)
@@ -1264,9 +1357,13 @@ func (s *Service) reloadPrepared(p prepared) error {
 // On a phone a config that the VPN has no fitting TUN for starts the VPN again
 // (renewTUNLocked), composed of what is stored: callers store before this.
 func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Context, restoring bool) error) (err error) {
-	if !s.running() {
+	if !s.running() || p.last { // what runs is what p says
 		p.discard()
 		return nil
+	}
+	if p.held != nil {
+		p.discard()
+		return p.held
 	}
 	if runs, _ := os.ReadFile(s.runtime); !s.keepsTUN(runs, p.out.YAML) {
 		p.discard()
@@ -1365,6 +1462,7 @@ func (s *Service) reloadPreparedChecked(p prepared, check func(ctx context.Conte
 	s.em.emit(TopicStatus)
 	s.settleRunning()
 	s.tookConfig(p.out.YAML)
+	s.ranLocked(p)
 	s.syncDNS()
 	s.afterConfigChange()
 	return nil
@@ -1403,6 +1501,7 @@ func (s *Service) afterConfigChange() {
 	s.refreshProviders()
 	s.rebuildRoutes()
 	s.captureAfterReload()   // capture.go
+	s.coexistAfterConfig()   // coexist.go
 	s.tailscaleAfterConfig() // tailscale_builtin.go
 	// Mihomo opens its REST controller socket before finishing provider
 	// initialization, so an immediate GET /proxies after a fast startup can
@@ -1611,7 +1710,11 @@ func (s *Service) handleCrash(cause error) {
 	if s.vpnLeftLocked(cause) {
 		return
 	}
-	if !s.mayStartItself(startAgain) {
+	// One that may run on without the helper is stopped first, below; and a
+	// helper that ended with its core is waited for, as TUN is.
+	withHelper := errors.Is(cause, core.ErrStateUnknown) ||
+		!errors.Is(cause, helper.ErrNotRunning) && s.wantsTUN() && s.helperLost()
+	if withHelper = withHelper && s.d.stray != nil && !onPhone(); !withHelper && !s.mayStartItself(startAgain) {
 		s.handleExternalStopLocked(cause)
 		return
 	}
@@ -1789,11 +1892,12 @@ func (s *Service) coreDownLocked() coreGone {
 
 // restartAfterCrashLocked starts the core again after it went away and
 // says so; false when the start failed. A start the user cancelled is left
-// at that: the core stays stopped. opMu must be held.
+// at that, as is one that waits for the keychain: the core stays stopped. opMu
+// must be held.
 func (s *Service) restartAfterCrashLocked(g coreGone) bool {
 	ctx := s.startScope()
 	if err := s.startLockedCtx(ctx); err != nil {
-		return false
+		return s.heldDownLocked(err)
 	}
 	if !s.running() {
 		return true
@@ -1842,9 +1946,13 @@ var (
 // keeps asking the helper to stop the core; once that works the core is
 // started again, or without the helper when that is gone (helperGoneAfter), or
 // not needed any more. It gives up when the user starts or stops the core
-// meanwhile, or after helperRecoverWindow. opMu must be held.
+// meanwhile, but not for a start that the keychain held back, or after
+// helperRecoverWindow. opMu must be held.
 func (s *Service) awaitHelperLocked(msg string, cause error, g coreGone) {
 	s.tellHelperSilent(cause, g)
+	s.mu.Lock()
+	s.state.awaited = msg
+	s.mu.Unlock()
 	deadline := time.Now().Add(helperRecoverWindow)
 	s.goBackground(func() {
 		answered := time.Now() // or was slow to
@@ -1886,6 +1994,21 @@ func (s *Service) waitsForHelper(msg string) bool {
 	return s.state.st.Core == model.CoreError && s.state.st.CoreError == msg && !s.d.mgr.Running()
 }
 
+// awaitsHelper reports whether awaitHelperLocked waits. Never call with mu held.
+func (s *Service) awaitsHelper() bool {
+	s.mu.Lock()
+	msg := s.state.awaited
+	s.mu.Unlock()
+	return msg != "" && s.waitsForHelper(msg)
+}
+
+// endAwaitLocked is the end of awaitHelperLocked's wait. opMu must be held.
+func (s *Service) endAwaitLocked() {
+	s.mu.Lock()
+	s.state.awaited = ""
+	s.mu.Unlock()
+}
+
 // giveUpOnHelper says that the core stays down, instead of that it is
 // started again once the helper answers.
 func (s *Service) giveUpOnHelper(msg string, cause error, g coreGone) {
@@ -1898,6 +2021,7 @@ func (s *Service) giveUpOnHelper(msg string, cause error, g coreGone) {
 	if !s.waitsForHelper(msg) {
 		return
 	}
+	s.endAwaitLocked()
 	s.tellConnDown(i18n.T("内核意外退出，重新启动失败。"), cause, g)
 }
 
@@ -1933,10 +2057,15 @@ func (s *Service) recoverFromSilentHelper(msg string, cause error, g coreGone, g
 	if err != nil {
 		s.helperWent()
 	}
+	s.endAwaitLocked()
 	s.Settle(UntilHelperAnswers)
 	s.alog.Infof("starting the core of unknown state again (the helper is gone: %v)", gone)
 	if g.helper {
 		s.noteRootStopped()
+	}
+	if !s.mayStartItself(startAgain) {
+		s.handleExternalStopLocked(cause)
+		return true
 	}
 	if !s.restartAfterCrashLocked(g) {
 		s.crashedLocked(cause, msg, g)

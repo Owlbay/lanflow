@@ -101,6 +101,18 @@ func (v *Vault) SealString(aad, plaintext string) (Stored, error) {
 	return Stored{SealedPrefix + base64.StdEncoding.EncodeToString(out)}, nil
 }
 
+// SealStringAs is SealString for a value that the disk holds as was: that
+// stays while it is still what was sealed. Sealed anew it would be another
+// text for the same value.
+func (v *Vault) SealStringAs(was Stored, aad, plaintext string) (Stored, error) {
+	if was.Sealed() && plaintext != "" {
+		if plain, err := v.OpenString(aad, was); err == nil && plain == plaintext {
+			return was, nil
+		}
+	}
+	return v.SealString(aad, plaintext)
+}
+
 // OpenString decrypts a value produced by SealString using aad. Plaintext
 // values without the "enc:v1:" prefix are returned as-is for transparent
 // migration from legacy files. A nil Vault opens no sealed value

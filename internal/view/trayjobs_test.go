@@ -345,13 +345,15 @@ func TestTrayTUNKeepsLaterFailure(t *testing.T) {
 // calls off, is not said to be on.
 func TestTrayTUNCalledOff(t *testing.T) {
 	x := newTrayAway(t, true)
+	if err := x.InstallTUNHelper(); err != nil {
+		t.Fatal(err)
+	}
 	stopped := func(on bool) error { return x.StopCore() }
 	for name, turn := range map[string]func(){
-		"shortcut": func() { x.b.jobs.run(turnTUN(stopsCore{x.Fake, stopped}, true), tunDone(true)) },
+		"shortcut": func() { x.b.jobs.run(turnTUN(stopsCore{x.Fake, stopped}, true, nil), tunDone(true)) },
 		"panel": func() {
-			done := tunWent(x.b, true, x.b.failed)
-			_ = x.StopCore()
-			done(nil)
+			x.b.api = stopsCore{x.Fake, stopped}
+			newTrayPanel(x.b.tray, x.b).work.turnTUN(true)
 		},
 	} {
 		if err := x.StartCore(); err != nil {

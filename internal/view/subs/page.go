@@ -884,7 +884,7 @@ func importSub(e *env.Env, first bool, add func() (model.Subscription, error)) (
 	switch {
 	case e.Mobile:
 	case first:
-		r.Started, r.StartErr = startFirst(api, before, started.Load())
+		r.Started, r.StartErr = startFirst(e, before, started.Load())
 	default:
 		r.StartErr = coreNotStarted(api, before, sub.ID)
 	}
@@ -921,17 +921,19 @@ func coreNotStarted(api app.API, before model.Status, id string) error {
 // reports whether it runs; before is the status before the import. The
 // import has started it already: StartCore would then restart a core that
 // runs. When that start (tried) failed, or the user cancelled it, it is not
-// tried again. A start cancelled is no error.
-func startFirst(api app.API, before model.Status, tried bool) (running bool, err error) {
+// tried again. A start cancelled is no error, nor is one that waits for the
+// keychain: the user is asked about that.
+func startFirst(e *env.Env, before model.Status, tried bool) (running bool, err error) {
+	api := e.API
 	switch st := api.Status(); {
 	case st.Core == model.CoreRunning:
 		return true, nil
 	case st.Core == model.CoreError && (tried || before.Core != model.CoreError):
 		return false, errors.New(st.CoreError)
-	case tried && st.Core == model.CoreStopped:
+	case tried && st.Core == model.CoreStopped && !st.NeedsKeychain:
 		return false, nil
 	}
-	if err := api.StartCore(); err != nil {
+	if err := e.StartCore(nil); err != nil {
 		return false, err
 	}
 	return api.Status().Core == model.CoreRunning, nil

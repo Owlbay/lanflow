@@ -138,6 +138,7 @@ func (s *Service) SetProxyChains(in []model.ProxyChain) ([]model.ProxyChain, err
 		}
 	}
 
+	profile.AssignChainIDs(next)
 	var p prepared
 	if bin != "" {
 		var err error
@@ -188,7 +189,7 @@ func (s *Service) SetProxyChains(in []model.ProxyChain) ([]model.ProxyChain, err
 	}
 	if err != nil {
 		undo()
-		return nil, fmt.Errorf(i18n.T("链式代理已撤销：%v"), err)
+		return nil, heldOr(err, fmt.Errorf(i18n.T("链式代理已撤销：%v"), err))
 	}
 	if rulesChanged {
 		s.refreshRules()

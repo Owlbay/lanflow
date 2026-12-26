@@ -719,3 +719,85 @@ func TestTrayPanelHelperElsewhere(t *testing.T) {
 		t.Errorf("a click then did %q", calls)
 	}
 }
+
+// TestTrayPanelKeychain: a core that waits for the keychain is 未连接 with the
+// reason, and the window asks for it, whatever was clicked (specs/tray-panel
+// §3).
+func TestTrayPanelKeychain(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		known bool // that it waits, before the click
+		click string
+		opens string
+	}{{"button", true, "继续", OpenConnect}, {"switch", true, "内核开关", OpenConnect}, {"proxy", true, "系统代理", OpenProxy}, {"first start", false, "内核开关", OpenConnect}} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newTrayAPI(t)
+			trayNeedsKeychain(t, a)
+			if !tc.known {
+				a.edit = func(st *model.Status) { st.NeedsKeychain = false }
+			}
+			h, _, tt := newTrayState(t, a, "")
+			const line = "启动需要读取节点密码"
+			if tt.HasText(line) != tc.known || !tt.HasText("未连接") || tt.HasText("连接失败") {
+				t.Fatalf("%q", tt.Texts())
+			}
+			if tc.name == "button" {
+				trayClick(t, tt, tc.click)
+			} else {
+				clickSwitch(t, tt, tc.click)
+			}
+			waitUntil(t, func() bool { tt.Frame(); return len(h.opened) > 0 })
+			if !slices.Equal(h.opened, []string{tc.opens}) || len(h.failed) != 0 {
+				t.Errorf("opened %q, failed %q", h.opened, h.failed)
+			}
+			if calls := a.Calls(); slices.Contains(calls, "request keychain") || a.Status().Core != model.CoreStopped {
+				t.Errorf("the panel asked by itself: %q", calls)
+			}
+		})
+	}
+}
+
+type keychainTUN struct{ *trayAPI }
+
+func (keychainTUN) SetTUN(bool) error {
+	return &app.AuthError{Permission: perm.Keychain, State: perm.Denied}
+}
+
+// TestTrayTUNKeychain: nor does the panel ask on the way to TUN, in the words
+// it has for TUN's helper.
+func TestTrayTUNKeychain(t *testing.T) {
+	for on, want := range map[bool]string{true: OpenTUN, false: OpenTUNOff} {
+		h := &panelTestHost{api: keychainTUN{newTrayAPI(t)}, macOS: true}
+		w := newTrayWork(panelHostAdapter{h})
+		p := &trayPanel{}
+		w.shows(p)
+		w.turnTUN(on)
+		waitUntil(t, func() bool { w.drain(); return len(h.opened) > 0 })
+		if !slices.Equal(h.opened, []string{want}) || p.tunAsk != nil || len(h.failed) != 0 {
+			t.Errorf("on=%v: opened %q, asked %+v, failed %q", on, h.opened, p.tunAsk, h.failed)
+		}
+	}
+}
+
+// TestOpenConnect: the window that the panel opens asks, and connects.
+func TestOpenConnect(t *testing.T) {
+	api, s, tt := newTest(t)
+	api.NeedKeychain(app.PermissionStatus{State: perm.Denied})
+	s.navigate(env.Rules, "")
+	s.Open(OpenConnect)
+	waitText(t, tt, "需要访问钥匙串")
+	if api.Status().Core != model.CoreStopped || s.page != env.Overview {
+		t.Fatalf("core %v, on %v", api.Status().Core, s.page)
+	}
+	waitText(t, tt, "启动需要读取节点密码") // on the card, under the question
+	pass(tt, time.Second)         // the question is in place
+	tt.Frame()
+	var yes ui.Rect // the question's, over the card's
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleButton && a.Name == "继续" {
+			yes = a.Bounds
+		}
+	}
+	tt.ClickAt(yes.X+yes.W/2, yes.Y+yes.H/2)
+	waitUntil(t, func() bool { tt.Frame(); return api.Status().Core == model.CoreRunning })
+}

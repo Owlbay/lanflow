@@ -281,6 +281,7 @@ func New(api app.API, opts Options) *Shell {
 		API:       api,
 		ProcIcons: procicon.New(api),
 		Navigate:  s.navigate,
+		Shows:     func(p env.Page) bool { shown, _ := s.shown.Load().(env.Page); return shown == p },
 		Arg:       s.takeArg,
 		Notify:    s.toast,
 		Toast: func(msg string, isError bool) {
@@ -302,6 +303,9 @@ func New(api app.API, opts Options) *Shell {
 		Go:      s.goDo,
 		Confirm: s.ask,
 		ConfirmOnce: func(key, title, body, okLabel string, onOK func()) {
+			if s.win != nil && !s.win.IsVisible() { // clicked in the tray, or a shortcut
+				s.ShowWindow()
+			}
 			s.askReq(&confirmReq{title: title, body: body, ok: okLabel, onOK: onOK, once: key})
 		},
 		AskDiscard: s.askDiscard,

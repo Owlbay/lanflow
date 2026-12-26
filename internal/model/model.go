@@ -58,6 +58,10 @@ type Status struct {
 	// (the keychain did not give the key). With none of it readable the core
 	// refuses every client that needs one, rather than letting all in.
 	AuthLocked bool
+	// NeedsKeychain: the core is stopped because it needs a password that the
+	// keychain does not give before the user allows it. StartCore is an
+	// AuthError then.
+	NeedsKeychain bool
 
 	Up, Down             int64 // current speed, bytes per second
 	ProxyUp, ProxyDown   int64 // current proxied traffic speed, bytes per second

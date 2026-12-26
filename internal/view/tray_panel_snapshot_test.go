@@ -122,6 +122,10 @@ func trayCore(core model.CoreState, reason, kind string) func(*testing.T, *trayA
 	}
 }
 
+func trayNeedsKeychain(_ *testing.T, a *trayAPI) {
+	a.NeedKeychain(app.PermissionStatus{State: perm.Denied})
+}
+
 func trayNoSubscription(_ *testing.T, a *trayAPI) {
 	a.noSubs = true
 	a.edit = func(st *model.Status) { st.Core, st.HasSubscriptions = model.CoreStopped, false }
@@ -254,6 +258,8 @@ var traySnaps = []traySnap{
 	{name: "running"},
 	{name: "idle", set: func(_ *testing.T, a *trayAPI) { a.edit = func(st *model.Status) { st.SystemProxy = false } }},
 	{name: "stopped", set: trayCore(model.CoreStopped, "", "")},
+	{name: "keychain", set: trayNeedsKeychain},
+	{name: "windows-keychain", os: "windows", set: trayNeedsKeychain},
 	{name: "starting", set: trayCore(model.CoreStarting, "", "")},
 	{name: "switching", set: func(_ *testing.T, a *trayAPI) { a.edit = func(st *model.Status) { st.TUNChanging = "on" } }},
 	{name: "error-port", set: trayCore(model.CoreError, "端口 7890 被占用（ClashX Pro，PID 5120）。", model.CoreErrorPort),

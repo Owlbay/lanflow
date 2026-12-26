@@ -94,6 +94,7 @@ type lockedStore interface {
 	ManualNodeLocked(n model.ManualNode) bool
 	AggregateLocked(id string) bool
 	Locked() profile.Locked
+	StoredSecrets() ([]string, error)
 }
 
 // sealedOnDisk reports whether the data directory holds values sealed with

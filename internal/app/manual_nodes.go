@@ -63,6 +63,7 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		}
 		seen[x.Name] = true
 	}
+	profile.AssignNodeIDs(next) // what is stored is what the core takes (inputsOf)
 
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -97,12 +98,12 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 			if err := s.reloadPrepared(p); err != nil {
 				_, _ = s.d.store.SetManualNodes(old)
 				s.refreshStore(TopicProxies, TopicStatus)
-				return n, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err)
+				return n, heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
 			}
 		} else if err := s.reloadLocked(); err != nil {
 			_, _ = s.d.store.SetManualNodes(old)
 			s.refreshStore(TopicProxies, TopicStatus)
-			return n, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err)
+			return n, heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
 		}
 		s.onManualNodeSaved(prev, outNode)
 		return outNode, nil
@@ -175,10 +176,10 @@ func (s *Service) DeleteManualNode(id string) error {
 	default:
 		err = s.reloadLocked()
 	}
-	if keptTUN(err) {
+	if takenBack(err) {
 		_, _ = s.d.store.SetManualNodes(old)
 		s.refreshStore(TopicProxies, TopicStatus)
-		return fmt.Errorf(i18n.T("手动节点已撤销：%v"), err)
+		return heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
 	}
 	s.onManualNodeDeleted(id)
 	return err
