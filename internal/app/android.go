@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"lanflow/internal/core"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/tunnel"
@@ -270,7 +271,7 @@ func (s *Service) vpnTaken() {
 		st, revoked := s.state.st.Core, s.state.vpnRevoked
 		s.mu.Unlock()
 		if revoked {
-			s.Raise(NewNotice(EvVPNTaken, i18n.T("VPN 已断开"), i18n.T("被其他 VPN 应用接管。")))
+			s.tellVPNTaken(core.ErrVPNRevoked)
 		}
 		s.opMu.Unlock()
 		if st != model.CoreRunning && st != model.CoreStarting {

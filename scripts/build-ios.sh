@@ -110,11 +110,11 @@ fi
 xcrun --sdk "$SDK" swiftc -target "$TARGET" -sdk "$SDK_PATH" \
 	-module-name PacketTunnel -parse-as-library -application-extension -O -wmo \
 	-import-objc-header "$EXT_SRC/Bridge.h" -I "$WORK" \
-	"$EXT_SRC/PacketTunnelProvider.swift" "$WORK/libtunnelcore.a" \
+	"$EXT_SRC/PacketTunnelProvider.swift" "$EXT_SRC/VPNEnding.swift" "$WORK/libtunnelcore.a" \
 	-o "$APPEX/PacketTunnel" \
 	-Xlinker -e -Xlinker _NSExtensionMain -Xlinker -dead_strip \
 	-framework NetworkExtension -framework Foundation -framework Security \
-	-framework CoreFoundation -framework SystemConfiguration -lresolv \
+	-framework CoreFoundation -framework SystemConfiguration -framework UserNotifications -lresolv \
 	${LINK_EXTRA[@]+"${LINK_EXTRA[@]}"}
 
 rm -rf "$APP/PlugIns/PacketTunnel.appex"

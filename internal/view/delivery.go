@@ -164,8 +164,13 @@ func (d *delivery) tell(n app.Notice) {
 // withdraw takes away the system's notification of n. One of a notice that is
 // not known is from an earlier run. Under the lock.
 func (d *delivery) withdraw(n app.Notice) {
-	if m, ok := d.shown[n.Key]; ok && !m.Same(n) || !ok && (!n.System || d.gone[n.Key]) {
-		return // another one of its key, never shown, or gone already
+	if m, ok := d.shown[n.Key]; ok && !m.Same(n) || !ok && d.gone[n.Key] && n.System {
+		return // another one of its key, or gone already
+	}
+	if !n.System { // never shown, or the system shows another in its place
+		delete(d.shown, n.Key)
+		delete(d.gone, n.Key)
+		return
 	}
 	d.take(n.Key)
 }

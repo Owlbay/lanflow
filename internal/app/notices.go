@@ -115,20 +115,22 @@ func (s *Service) emitNotices(queue, messages bool) {
 // is cheap when there are none, so what brings an Until about calls it every
 // time. Locks as for Raise.
 func (s *Service) Settle(us ...Until) {
-	s.settle(func(n Notice) bool { return slices.Contains(us, n.Until()) })
+	s.emitNotices(s.settle(func(n Notice) bool { return slices.Contains(us, n.Until()) }, false))
 }
 
 // SettleAbout is Settle for the notices about subject alone.
 func (s *Service) SettleAbout(u Until, subject string) {
-	s.settle(func(n Notice) bool { return n.Until() == u && n.Subject == subject })
+	s.emitNotices(s.settle(func(n Notice) bool { return n.Until() == u && n.Subject == subject }, false))
 }
 
-func (s *Service) settle(over func(Notice) bool) {
+// settle withdraws the notices that are over. With replaced the system shows
+// something else in their place by now, which is to stay (Notice.System). What
+// it returns is for emitNotices.
+func (s *Service) settle(over func(Notice) bool, replaced bool) (queue, messages bool) {
 	now := s.d.now()
 	st := &s.notes
 	st.mu.Lock()
 	var done []Notice
-	messages := false
 	for id, n := range st.live {
 		if n.Until() == UntilNever || !over(n) {
 			continue
@@ -136,6 +138,7 @@ func (s *Service) settle(over func(Notice) bool) {
 		delete(st.live, id)
 		r := NewNotice(n.Event, "", "").About(n.Subject)
 		r.Resolved, r.Since, r.At, r.Count = true, n.Since, now, n.Count
+		r.System = r.System && !replaced
 		done = append(done, r)
 		st.queue = queueNotice(st.queue, r)
 		if changed, _ := s.msgs.Add(r); changed {
@@ -146,7 +149,7 @@ func (s *Service) settle(over func(Notice) bool) {
 	for _, n := range done {
 		s.alog.Infof("notice [%s] settled", n.Event)
 	}
-	s.emitNotices(len(done) > 0, messages)
+	return len(done) > 0, messages
 }
 
 // standing is the notice of ev that holds now, whatever it is about.

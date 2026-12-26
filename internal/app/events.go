@@ -30,6 +30,7 @@ const (
 	EvConnStuck      EventID = "conn.proxy-stuck"
 	EvVPNDown        EventID = "conn.vpn-down"
 	EvVPNTaken       EventID = "conn.vpn-taken"
+	EvVPNEnded       EventID = "conn.vpn-ended"
 
 	EvHelperSilent    EventID = "helper.silent"
 	EvHelperReinstall EventID = "helper.reinstall"
@@ -259,12 +260,17 @@ type eventRow struct {
 
 var eventRows = []eventRow{
 	// ---- 2.1 连接 ----
+	// Where the overview does not give the reason, it is told there, too
+	// (view: Shell.saidHere).
 	{id: EvVPNDown, key: "conn", on: onlyPhone, category: CategoryConn, level: NoticeFailed, form: FormCard, saidOn: []NoticePlace{PlaceOverview},
 		system: true, record: RecordPending, place: PlaceOverview, actions: [2]NoticeAction{ActReconnect}, until: UntilCoreRuns},
-	// Raised for a core.ErrVPNTaken, which no tunnel reports yet
-	// (notifications/T11, T12).
-	{id: EvVPNTaken, key: "conn", on: onlyPhone, category: CategoryConn, level: NoticeAttention, form: FormCard, saidOn: []NoticePlace{PlaceOverview},
+	// tellVPNTaken: iOS says so, on Android vpnTaken finds out.
+	{id: EvVPNTaken, key: "conn", on: onlyPhone, category: CategoryConn, level: NoticeAttention, form: FormCard,
 		system: true, record: RecordPending, place: PlaceOverview, actions: [2]NoticeAction{ActReconnect}, until: UntilCoreRuns},
+	// For a reason that asks nothing of the user, or found only as Lanflow opens
+	// (tellVPNEnd).
+	{id: EvVPNEnded, key: "conn", on: onlyPhone, category: CategoryConn, level: NoticeRecord, form: FormNone,
+		record: RecordRecent, place: NoPlace, until: UntilNever},
 	{id: EvConnRestarting, key: "conn", category: CategoryConn, level: NoticeProgress, form: FormPill, saidOn: []NoticePlace{PlaceOverview},
 		record: RecordNone, place: NoPlace, until: UntilReconnected},
 	{id: EvConnRecovered, key: "conn", category: CategoryConn, level: NoticeRecord, form: FormPill,

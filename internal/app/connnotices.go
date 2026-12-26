@@ -1,10 +1,12 @@
 package app
 
 import (
+	"errors"
 	"strings"
 	"sync"
 	"time"
 
+	"lanflow/internal/core"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
@@ -115,11 +117,52 @@ func (s *Service) tellConnDown(why string, cause error, g coreGone) {
 		}
 		n = NewNotice(EvConnDown, i18n.T("连接已中断"), why)
 	}
+	n = n.unlessTold(cause)
 	n.Raw = withoutCoreLog(cause)
 	if g.proxyErr != nil && withoutCoreLog(g.proxyErr) != n.Raw { // first what the title is about
 		n.Raw = i18n.Tf("关闭系统代理失败：%v。请在系统设置中手动关闭代理。", g.proxyErr) + "\n" + n.Raw
 	}
 	s.Raise(n)
+}
+
+// untold is cause without what the VPN itself has told of it (unlessTold):
+// Lanflow has tried to start it again since, which is over, and what stands on
+// the lock screen is of before that. A notification of the same key replaces it.
+func untold(cause error) error {
+	if told := (*core.ToldError)(nil); errors.As(cause, &told) {
+		return told.Err
+	}
+	return cause
+}
+
+// tellVPNTaken says that another VPN app has the VPN.
+func (s *Service) tellVPNTaken(cause error) {
+	s.Raise(NewNotice(EvVPNTaken, i18n.T("VPN 已断开"), i18n.T("被其他 VPN 应用接管。")).unlessTold(cause))
+}
+
+// tellVPNEnded keeps that the VPN ended, for a reason that asks nothing of the
+// user.
+func (s *Service) tellVPNEnded(cause error) {
+	detail := i18n.T("系统断开了 VPN。")
+	if errors.Is(cause, core.ErrVPNKilled) {
+		detail = i18n.T("VPN 进程意外结束。")
+	}
+	s.Raise(NewNotice(EvVPNEnded, i18n.T("VPN 已断开"), detail))
+}
+
+// unlessTold is n without a notification of the system when the VPN itself has
+// shown one for cause, with the same key and text.
+func (n Notice) unlessTold(cause error) Notice {
+	if saidByVPN(cause) {
+		n.System = false
+	}
+	return n
+}
+
+// saidByVPN reports whether the VPN itself has notified the user of cause.
+func saidByVPN(cause error) bool {
+	told := (*core.ToldError)(nil)
+	return errors.As(cause, &told)
 }
 
 // tellHelperSilent says that the helper does not answer, and with it the

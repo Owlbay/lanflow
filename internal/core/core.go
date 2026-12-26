@@ -41,6 +41,21 @@ var ErrVPNRevoked = i18n.Error("VPN 已被系统断开")
 // that can tell it from the user turning the VPN off reports it.
 var ErrVPNTaken = i18n.Error("VPN 被其他应用接管")
 
+// ErrVPNEnded reports that the system ended the VPN for a reason that is
+// neither the user's doing nor a failure. It is only kept in the messages.
+var ErrVPNEnded = i18n.Error("系统断开了 VPN")
+
+// ErrVPNKilled reports, of a VPN that ran before Lanflow was opened, that its
+// process went without a word (tunnel.LastEnd).
+var ErrVPNKilled = i18n.Error("VPN 进程意外结束")
+
+// ToldError is an exit that the VPN itself has notified the user of: Lanflow
+// does not do that again.
+type ToldError struct{ Err error }
+
+func (e *ToldError) Error() string { return e.Err.Error() }
+func (e *ToldError) Unwrap() error { return e.Err }
+
 // ErrVPNMissing reports that the VPN was not started because the user has yet
 // to allow it, has removed it in the system settings, or has turned to another
 // one (tunnel.Permission). Nothing is wrong with the config: trying again

@@ -564,8 +564,8 @@ func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 		})
 	}
 
-	// iOS does not enter Android's external-stop path.
-	t.Run("ios-unaffected", func(t *testing.T) {
+	// On iOS, too, the user who turns the VPN off is no crash.
+	t.Run("ios", func(t *testing.T) {
 		savedPhone, savedAndroid := onPhone, onAndroid
 		onPhone = func() bool { return true }
 		onAndroid = func() bool { return false }
@@ -582,8 +582,8 @@ func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 		h.mgr.mu.Lock()
 		starts := h.mgr.starts
 		h.mgr.mu.Unlock()
-		if starts < 2 {
-			t.Fatalf("expected standard crash handling on iOS, starts=%d", starts)
+		if starts != 1 {
+			t.Fatalf("started again after the user's stop on iOS, starts=%d", starts)
 		}
 	})
 

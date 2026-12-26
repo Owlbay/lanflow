@@ -8,6 +8,7 @@
 //                        source.yaml (from the app), config.yaml (staged
 //                        here), mihomo.log
 //   <group>/c.sock       the controller's unix socket, which the app dials
+//   <group>/vpn-*        why the tunnel ended (VPNEnding.swift)
 //
 // The app hands its runtime config over as source.yaml, then starts the
 // tunnel; before a hot reload it writes source.yaml again and sends the
@@ -15,15 +16,18 @@
 
 import Foundation
 import NetworkExtension
+import UserNotifications
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
     private var tunFD: Int32 = 0
+    private let ending = VPNEnding.current
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         guard let paths = CorePaths.current else {
             completionHandler(TunnelError("App Group container unavailable: is the extension signed with the app's group?"))
             return
         }
+        ending?.begin()
         // Staged without a descriptor first, for the addresses the network
         // settings must match.
         let staged = Core.stage(paths, fd: 0)
@@ -48,14 +52,48 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             self.tunFD = fd
             let failure = Core.start(paths, fd: fd)
+            if failure.isEmpty, self.ending?.up() == true { // the notification says that the VPN is down
+                UNUserNotificationCenter.current().removeDeliveredNotifications(withIdentifiers: [VPNEnding.noticeID])
+            }
             completionHandler(failure.isEmpty ? nil : TunnelError(failure))
         }
     }
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
+        // First of all: iOS may end the extension while the core stops.
+        let notice = ending?.end(reason: reason.rawValue)
+        let told = DispatchGroup()
+        if let notice, !AppFront.isInFront {
+            told.enter()
+            Self.show(notice) { [ending] shown in
+                if shown { ending?.told() }
+                told.leave()
+            }
+        }
         LanflowCoreStop()
         tunFD = 0
-        completionHandler()
+        told.notify(queue: .global()) { completionHandler() }
+    }
+
+    /// Shows notice where the user lets Lanflow notify. It never asks for that.
+    private static func show(_ notice: VPNEnding.Notice, done: @escaping (Bool) -> Void) {
+        let once = Once(done)
+        // The extension is not to wait for a system that does not answer.
+        DispatchQueue.global().asyncAfter(deadline: .now() + 2) { once.call(false) }
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            switch settings.authorizationStatus {
+            case .authorized, .provisional: break
+            default: return once.call(false)
+            }
+            let content = UNMutableNotificationContent()
+            content.title = notice.title
+            content.body = notice.body
+            content.sound = .default
+            center.add(UNNotificationRequest(identifier: notice.id, content: content, trigger: nil)) { error in
+                once.call(error == nil)
+            }
+        }
     }
 
     /// Messages from the app (NETunnelProviderSession.sendProviderMessage),

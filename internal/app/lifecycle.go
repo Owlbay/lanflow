@@ -433,12 +433,49 @@ func (s *Service) startLockedCtx(ctx context.Context) error {
 		s.logOp("cancel the core's start", err)
 		return err
 	}
-	if errors.Is(err, core.ErrVPNMissing) {
-		s.handleExternalStopLocked(err) // for the user to allow, and no failure
+	if errors.Is(err, core.ErrVPNMissing) || vpnStopped(err) {
+		s.handleExternalStopLocked(err) // for the user to allow, or stopped by them: no failure
+		return nil
+	}
+	if s.vpnLeftLocked(err) {
 		return nil
 	}
 	s.logOp("start core", err)
 	return err
+}
+
+// vpnLeft reports whether err is of a VPN that iOS or Android took down for
+// something else, another VPN app say. No start of Lanflow's own comes after
+// that: it would take the VPN back from the app the user turned to.
+func vpnLeft(err error) bool {
+	return onPhone() && (errors.Is(err, core.ErrVPNTaken) || errors.Is(err, core.ErrVPNEnded))
+}
+
+// vpnStopped reports whether err is of a VPN that was stopped from the system,
+// by the user as far as it says.
+func vpnStopped(err error) bool {
+	return onPhone() && (errors.Is(err, core.ErrUserStop) || errors.Is(err, core.ErrVPNRevoked))
+}
+
+// notForConfig reports whether err says nothing about the config that was to
+// start: there was no VPN for it, or not for long.
+func notForConfig(err error) bool {
+	return errors.Is(err, core.ErrVPNMissing) || vpnStopped(err) || vpnLeft(err)
+}
+
+// vpnLeftLocked leaves the core stopped and says why, when that is vpnLeft.
+// opMu must be held.
+func (s *Service) vpnLeftLocked(cause error) bool {
+	if !vpnLeft(cause) {
+		return false
+	}
+	s.handleExternalStopLocked(cause)
+	if errors.Is(cause, core.ErrVPNTaken) {
+		s.tellVPNTaken(cause)
+	} else {
+		s.tellVPNEnded(cause)
+	}
+	return true
 }
 
 // coreNotStopped is a core that was to be stopped, for good or for a new start,
@@ -547,7 +584,7 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	launchErr := s.launchLockedCtx(ctx, bin, set, helperOK, prev)
 	// The config is not what these are about, and it never ran.
 	var notTaken *vpnNotTaken
-	untried := errors.Is(launchErr, errStartCancelled) || errors.Is(launchErr, core.ErrVPNMissing) || errors.As(launchErr, &notTaken)
+	untried := errors.Is(launchErr, errStartCancelled) || notForConfig(launchErr) || errors.As(launchErr, &notTaken)
 	if launchErr == nil {
 		if s.running() {
 			s.tookConfig(p.out.YAML)
@@ -587,7 +624,7 @@ func (s *Service) startStepsLocked(ctx context.Context) error {
 	}
 	s.alog.Warnf("start core failed (%v); rolled back runtime.yaml to backup and retrying once", launchErr)
 	if fbErr := s.launchLockedCtx(ctx, bin, set, helperOK, prev); fbErr != nil {
-		if errors.Is(fbErr, errStartCancelled) {
+		if errors.Is(fbErr, errStartCancelled) || vpnStopped(fbErr) || vpnLeft(fbErr) {
 			return fbErr
 		}
 		s.alog.Errorf("start core: fallback launch after rollback failed: %v", fbErr)
@@ -725,12 +762,8 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 				return &coreLeftError{priv.left}
 			}
 		}
-		if onAndroid() && (errors.Is(err, core.ErrUserStop) || errors.Is(err, core.ErrVPNRevoked)) {
-			s.handleExternalStopLocked(err)
-			return nil
-		}
-		if onPhone() && errors.Is(err, core.ErrVPNMissing) {
-			return err
+		if onPhone() && notForConfig(err) {
+			return err // startLockedCtx sees to it
 		}
 		return fail(startFailed(err), model.CoreError)
 	}
@@ -1571,14 +1604,11 @@ func (s *Service) handleCrash(cause error) {
 		s.alog.Infof("the core went with the helper: %v", cause)
 		return
 	}
-	if onAndroid() && (errors.Is(cause, core.ErrUserStop) || errors.Is(cause, core.ErrVPNRevoked)) {
+	if vpnStopped(cause) {
 		s.handleExternalStopLocked(cause)
 		return
 	}
-	if onPhone() && errors.Is(cause, core.ErrVPNTaken) {
-		// A restart would take the VPN back from the app the user turned to.
-		s.handleExternalStopLocked(cause)
-		s.Raise(NewNotice(EvVPNTaken, i18n.T("VPN 已断开"), i18n.T("被其他 VPN 应用接管。")))
+	if s.vpnLeftLocked(cause) {
 		return
 	}
 	if !s.mayStartItself(startAgain) {
@@ -1712,7 +1742,7 @@ func (s *Service) crashedCircuitOpenLocked(cause error, msg string, g coreGone) 
 	s.setCoreLocked(model.CoreError, msg)
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
-	s.tellConnDown(i18n.T("内核连续退出，已停止自动重启。"), cause, g)
+	s.tellConnDown(i18n.T("内核连续退出，已停止自动重启。"), untold(cause), g)
 }
 
 // handleExternalStopLocked transitions the service cleanly to CoreStopped
@@ -1789,7 +1819,7 @@ func (s *Service) crashedLocked(cause error, msg string, g coreGone) {
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
 	s.pushAndroidExternalState()
-	s.tellConnDown(i18n.T("内核意外退出，重新启动失败。"), cause, g)
+	s.tellConnDown(i18n.T("内核意外退出，重新启动失败。"), untold(cause), g)
 }
 
 // How long and how often a silent helper is asked again (tests shorten).

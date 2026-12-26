@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/sys/unix"
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
@@ -84,6 +85,13 @@ func (v *VPN) ControllerAddress() string {
 func (v *VPN) wire() {
 	v.wireOnce.Do(func() {
 		v.plugin.On("status", v.onStatus)
+		// The extension only speaks while the app is not in front: it has the
+		// language that was chosen last by then.
+		mygo.Power.OnSuspend(func() {
+			if p, err := v.Paths(); err == nil {
+				_ = handNotices(p)
+			}
+		})
 	})
 }
 
@@ -114,21 +122,31 @@ func (v *VPN) onStatus(data []byte) {
 	}
 }
 
-// exitError explains a VPN that went down by itself; mu is held.
-func (v *VPN) exitError(reason string) error {
-	var log string
-	if p, err := v.Paths(); err == nil {
-		log = tail(filepath.Join(p.Home, logName), 20)
+// exitError explains a VPN that went down by itself, of which iOS says said.
+func (v *VPN) exitError(said string) error {
+	p, err := v.Paths()
+	if err != nil {
+		return wentDown(said, "")
 	}
-	switch {
-	case reason != "" && log != "":
-		return errors.New(i18n.Tf("系统 VPN 已断开（%s），最近日志：\n%s", reason, log))
-	case reason != "":
-		return errors.New(i18n.Tf("系统 VPN 已断开（%s）", reason))
-	case log != "":
-		return errors.New(i18n.Tf("系统 VPN 已断开，最近日志：\n%s", log))
+	e, ok := takeEnd(p)
+	return exitOf(e, ok, said, lastLog(p))
+}
+
+// lastLog is what the end of the core's log says of an exit.
+func lastLog(p Paths) string { return tail(filepath.Join(p.Home, logName), 20) }
+
+// LastEnd is how the VPN ended that this run of the app finds down, as
+// tunnel.LastEnd has it.
+func (v *VPN) LastEnd() error {
+	p, err := v.Paths()
+	if err != nil {
+		return nil
 	}
-	return i18n.Error("系统 VPN 已断开")
+	var boot time.Time
+	if tv, err := unix.SysctlTimeval("kern.boottime"); err == nil {
+		boot = time.Unix(tv.Unix())
+	}
+	return lastEnd(p, boot, func() string { return lastLog(p) })
 }
 
 // askStatus asks the system for the VPN's status.
@@ -235,6 +253,7 @@ func (v *VPN) Start(ctx context.Context, spec core.Spec) error {
 			return err
 		}
 	}
+	takeEnd(p) // of a run before: this one may fail before it has one
 	v.mu.Lock()
 	v.active, v.stopping = true, false
 	v.exited = make(chan error, 1)
@@ -268,7 +287,13 @@ func (v *VPN) Stop(ctx context.Context) error {
 	if _, err := v.queryStatus(ctx); err != nil {
 		return nil // the system knows no VPN of ours: nothing runs
 	}
-	return v.waitDown(ctx)
+	if err := v.waitDown(ctx); err != nil {
+		return err
+	}
+	if p, err := v.Paths(); err == nil {
+		takeEnd(p) // however it went: nothing to tell when the app opens again
+	}
+	return nil
 }
 
 func (v *VPN) Running() bool {

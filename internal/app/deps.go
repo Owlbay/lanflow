@@ -277,6 +277,8 @@ type deps struct {
 	// up, whoever started it (tunnel.SystemStatus); nil = never known.
 	vpn   tunnel.Permission
 	vpnUp func(ctx context.Context) (bool, error)
+	// vpnEnd is tunnel.LastEnd's; nil where the tunnel does not keep it.
+	vpnEnd func() error
 
 	// proxyGuard arms an out-of-process Windows system-proxy cleanup guard
 	// while Lanflow owns the system proxy; nil elsewhere or in tests.

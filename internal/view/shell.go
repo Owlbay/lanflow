@@ -1295,13 +1295,23 @@ func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 	case n.Event == app.EvRecovery:
 		s.recovery = !s.opts.Mobile
 	case n.Form == app.FormNone || n.Form == app.FormBadge:
-	case n.Form == app.FormCard && n.SaidOn(s.noticePlace()):
+	case n.Form == app.FormCard && s.saidHere(n):
 	case s.messagesShown() && cardListed(n):
 	case n.Form == app.FormDialog: // content that did not work, which the user just asked for
 		s.invalid, s.invalidOpen = &n, true
 	default:
 		s.showNote(c, s.noticeNote(n), &n)
 	}
+}
+
+// saidHere reports whether the page shown says the same as n. The connection
+// card of the overview has the reason why the VPN went down only when it is
+// left in an error: not when Lanflow finds it down as it opens, say.
+func (s *Shell) saidHere(n app.Notice) bool {
+	if !n.SaidOn(s.noticePlace()) {
+		return false
+	}
+	return n.Event != app.EvVPNDown || env.ConnStateOf(s.env.API.Status(), s.env.Mobile) == env.ConnError
 }
 
 // noticeText is all there is to read about n behind 「查看详情」.

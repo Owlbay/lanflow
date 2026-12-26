@@ -42,7 +42,7 @@ func (s *Shell) notePlaceOf(c *ui.Context) notePlace {
 // shows. Build it last: it is over everything else.
 func (s *Shell) toastView(c *ui.Context) {
 	q := &s.notes
-	q.saidOn(s.noticePlace()) // the page has drawn: it knows where it is
+	q.saidOn(s.noticePlace(), s.saidHere) // the page has drawn: it knows where it is
 	phone := env.PhoneUI && s.env.Phone
 	// Text being typed keeps ⌘Z for itself.
 	if s.env.CanUndo() && !c.FocusTakesText() && c.Shortcut(ui.Cmd, ui.KeyZ) {

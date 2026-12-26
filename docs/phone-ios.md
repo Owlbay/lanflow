@@ -15,7 +15,7 @@ Lanflow.app                       主 App（MyGo 构建）：界面 + 服务层
 | 环节 | 位置 | 做什么 |
 | --- | --- | --- |
 | `tunnel.Tunnel` | `internal/platform/tunnel/tunnel_ios.go` | iOS 构建时 `init` 里注册；`Binary` 为 `tunnel.BuiltinBinary`，`Version` 为内置版本 `iosvpn.CoreVersion` |
-| Runner | `internal/platform/tunnel/iosvpn/vpn_ios.go` | `Start`：把配置交给扩展，经插件 `startVPNTunnel`；`Stop`：`stopVPNTunnel` 并等系统报告断开；系统报告断开而非 `Stop` 时经 `Exited` 报告（附 `fetchLastDisconnectError` 的原因和内核日志末尾）。同时实现 `core.ConfigStager`（热重载）和 `core.Adopter`（App 重开时 VPN 仍在运行） |
+| Runner | `internal/platform/tunnel/iosvpn/vpn_ios.go` | `Start`：把配置交给扩展，经插件 `startVPNTunnel`；`Stop`：`stopVPNTunnel` 并等系统报告断开；系统报告断开而非 `Stop` 时经 `Exited` 报告（按扩展记下的停止原因分类，见「断开通知」；意外停止时附 `fetchLastDisconnectError` 的原因和内核日志末尾）。同时实现 `core.ConfigStager`（热重载）和 `core.Adopter`（App 重开时 VPN 仍在运行） |
 | 插件 | `internal/platform/tunnel/iosvpn/ios/LanflowTunnelPlugin.swift` | 方法 `state` / `allow` / `enable` / `start` / `stop` / `status` / `message` / `settings`，事件 `status`。只有 `allow`（用户点连接时）会新建 VPN 配置，系统随之请求用户允许；`enable` 重新启用被别的 VPN 顶掉的配置；`state`、`start` 只查，没有配置或已停用时 `start` 报 `NoVPN` |
 | 扩展 | `mobile/ios/PacketTunnel/PacketTunnelProvider.swift` | 设置隧道网络（地址、全部路由、TUN 内的 DNS、IPv6 视配置而定），拿到 utun 描述符后启动内核；处理 App 消息 `stage` / `memory` / `version` |
 | 内核 | `mobile/ios/tunnelcore`（独立 Go 模块） | Mihomo v1.19.36 以库方式运行；`-buildmode=c-archive` 链进扩展 |
@@ -31,9 +31,23 @@ Lanflow.app                       主 App（MyGo 构建）：界面 + 服务层
   geoip.metadb 等      从主 App 内核目录复制的地理数据（没有或比那边旧才复制，内核自己更新过的不会被换回旧的）
   mihomo.log           内核日志（超过 2 MB 轮转一份）
 <group>/c.sock         控制接口的 unix socket，主 App 的 controller 客户端照常连接
+<group>/vpn-notices.json  主 App 写：每个停止原因要说的话，没有的不提示
+<group>/vpn-end.json   扩展写：这次运行的编号、开始时间、停止原因、是否已发通知（没在运行时只记 `left`：上次的通知还留着）
+<group>/vpn-end.seen   主 App 写：已经知道怎么结束的那次运行
 ```
 
 真机上容器路径形如 `/private/var/mobile/Containers/Shared/AppGroup/<UUID>`，socket 路径约 90 字节，在 unix socket 的 104 字节上限内（超长时 `Start` 直接报错）。模拟器的容器路径更长，但模拟器本来就不运行包隧道。
+
+### 断开通知
+
+App 挂起后收不到断开事件，所以由扩展提示。各停止原因怎么处理只在 `iosvpn/ending.go` 的 `stopReasons` 一张表里：
+
+1. 主 App 在启动 VPN、热重载和进入后台时写 `vpn-notices.json`（当前语言）。
+2. 扩展连上后写 `vpn-end.json`；`stopTunnel` 时先补上原因，再查 `vpn-notices.json`。有话要说、App 不在前台、已有通知授权，三样都满足才发本地通知，发成后记 `told`。它从不申请授权。
+3. 主 App 收到断开事件，或打开、回到前台时发现 VPN 是断的（`tunnel.LastEnd`），读 `vpn-end.json` 决定应用内怎么说；`told` 的不再发系统通知；但已经试过自动重连而没有成功的，仍由主 App 发一次，同一个键会替换扩展那条。没有写原因的，是扩展被结束了：VPN 是这次打开的 App 启动或接管的，按意外停止处理，否则只补一条记录。
+4. VPN 重新连上后，扩展撤掉自己发过的那条通知。启动失败时留着，并在 `vpn-end.json` 里记 `left`，下一次连上时再撤。
+
+App 是否在前台用 Darwin 通知的状态传递（`LanflowFront.swift` 写，`AppFront` 读）：App 进程没了，状态随之清零，不会留下过期的「在前台」。
 
 ### 为什么由扩展生成 config.yaml
 

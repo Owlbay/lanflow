@@ -1350,6 +1350,34 @@ func TestFrontToldToService(t *testing.T) {
 	}
 }
 
+// What the VPN of iOS shows in the place of a notification stays as that one
+// is withdrawn, whoever showed that; the one after is taken away as ever.
+func TestDeliveryReplaced(t *testing.T) {
+	said := app.NewNotice(app.EvVPNTaken, "VPN 已断开", "被其他 VPN 应用接管。")
+	replaced := app.NewNotice(app.EvVPNTaken, "", "")
+	replaced.Resolved, replaced.System = true, false
+	over := app.NewNotice(app.EvVPNTaken, "", "")
+	over.Resolved = true
+	told := said
+	told.System = false
+	for name, first := range map[string]app.Notice{"by the VPN": told, "by Lanflow": said} {
+		t.Run(name, func(t *testing.T) {
+			d := newDelivery(func() app.PermissionState { return perm.Allowed })
+			x := spySystem(d)
+			d.tell(first)
+			d.tell(replaced)
+			d.tell(told)
+			if g := x.taken(); len(g) != 0 {
+				t.Errorf("took %q", g)
+			}
+			d.tell(over)
+			if g := x.taken(); len(g) != 1 {
+				t.Errorf("over: took %q", g)
+			}
+		})
+	}
+}
+
 // TestDeliveryRace: the window's focus, notices, their ends and the permission
 // come on goroutines of their own. Afterwards the system shows nothing that is
 // over, and what still holds once.

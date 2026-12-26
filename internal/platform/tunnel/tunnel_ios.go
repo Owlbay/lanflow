@@ -31,6 +31,10 @@ func (t iosTunnel) ControllerAddress() string { return t.vpn.ControllerAddress()
 
 func (t iosTunnel) Up(ctx context.Context) (bool, error) { return t.vpn.Up(ctx) }
 
+var _ LastEnd = iosTunnel{}
+
+func (t iosTunnel) LastEnd() error { return t.vpn.LastEnd() }
+
 var _ Permission = iosTunnel{}
 
 func (t iosTunnel) VPNState(ctx context.Context) (VPNState, error) {

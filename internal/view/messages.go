@@ -726,7 +726,6 @@ func (s *Shell) missedNotice(missed []app.Notice, first bool) (best app.Notice, 
 			from = append(from, m.Notice)
 		}
 	}
-	place := s.noticePlace()
 	for _, n := range from {
 		switch {
 		case n.Resolved || n.Event == app.EvRecovery: // it has a dialog of its own (dialogs)
@@ -735,7 +734,7 @@ func (s *Shell) missedNotice(missed []app.Notice, first bool) (best app.Notice, 
 			continue
 		case n.Level == app.NoticeNews && n.Until() == app.UntilNever:
 			continue // over, and kept
-		case n.SaidOn(place):
+		case s.saidHere(n):
 			continue
 		}
 		if a, b := noticeRank(n), noticeRank(best); !ok || a > b || a == b && !n.At.Before(best.At) {

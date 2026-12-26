@@ -65,6 +65,15 @@ type SystemStatus interface {
 	Up(ctx context.Context) (bool, error)
 }
 
+// LastEnd is implemented by a tunnel that keeps how its VPN ended, which may
+// happen while the app is not there to see it.
+type LastEnd interface {
+	// LastEnd is how the VPN, which is down, ended, as Runner().Exited would
+	// have told it, or core.ErrVPNKilled. It is nil when that was told
+	// already, or there is nothing to tell.
+	LastEnd() error
+}
+
 // VPNState is whether the system lets Lanflow start its VPN.
 type VPNState uint8
 

@@ -12,6 +12,7 @@
 //	                    source.yaml (the app's runtime config, handed over
 //	                    here) and config.yaml (what the extension runs)
 //	<group>/c.sock      the controller's unix socket
+//	<group>/vpn-*       how the VPN ended (ending.go)
 //
 // The files of this package that only iOS builds are *_ios.go; the rest
 // (handing the config over, checking it) is plain Go, tested on desktops.
@@ -60,11 +61,17 @@ func confirmedDown(status string) bool { return status == "disconnected" || stat
 type Paths struct {
 	Home       string // Mihomo's home directory
 	Controller string // the controller's unix socket
+
+	Notices, End, EndSeen string // ending.go
 }
 
 // PathsIn returns the paths in an App Group container.
 func PathsIn(group string) Paths {
-	return Paths{Home: filepath.Join(group, "core"), Controller: filepath.Join(group, "c.sock")}
+	return Paths{
+		Home: filepath.Join(group, "core"), Controller: filepath.Join(group, "c.sock"),
+		Notices: filepath.Join(group, "vpn-notices.json"),
+		End:     filepath.Join(group, "vpn-end.json"), EndSeen: filepath.Join(group, "vpn-end.seen"),
+	}
 }
 
 // errSocketPath: the container's path is too long for a unix socket. On a
@@ -91,11 +98,13 @@ func geoFile(name string) bool {
 // handOver gives the extension's core what it runs on: the runtime config
 // as source.yaml, with paths into the app's core directory moved into the
 // container, and the geodata of that directory, copied where it is missing
-// or older.
+// or older. It also gets the texts of its notifications, which it can do
+// without.
 func handOver(p Paths, workDir, config string) error {
 	if err := os.MkdirAll(p.Home, 0o700); err != nil {
 		return fmt.Errorf(i18n.T("无法创建系统 VPN 的内核目录：%w"), err)
 	}
+	_ = handNotices(p)
 	data, err := os.ReadFile(config)
 	if err != nil {
 		return err

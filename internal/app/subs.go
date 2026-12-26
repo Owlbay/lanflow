@@ -1119,7 +1119,7 @@ func (s *Service) tellStaleSubs(now time.Time) {
 }
 
 func (s *Service) settleStale() {
-	s.settle(func(n Notice) bool { return n.Event == EvSubStale })
+	s.emitNotices(s.settle(func(n Notice) bool { return n.Event == EvSubStale }, false))
 }
 
 // settleSubs brings the notices about subscriptions up to date: it forgets
@@ -1131,13 +1131,13 @@ func (s *Service) settleStale() {
 func (s *Service) settleSubs() {
 	s.subNoticeMu.Lock()
 	defer s.subNoticeMu.Unlock()
-	s.settle(func(n Notice) bool {
+	s.emitNotices(s.settle(func(n Notice) bool {
 		if n.Until() != UntilSubValid {
 			return false
 		}
 		_, ok := s.d.store.Get(n.Subject)
 		return !ok
-	})
+	}, false))
 	auto := map[string]bool{}
 	fine := true
 	for _, sub := range s.d.store.List() {

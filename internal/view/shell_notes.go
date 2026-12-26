@@ -329,13 +329,14 @@ func (q *notes) listed(m app.Messages) {
 }
 
 // saidOn takes away the cards that say what the page at p, which the window
-// shows now, says as well. What goes on is only left out there (showing).
-func (q *notes) saidOn(p app.NoticePlace) {
+// shows now, says as well (said). What goes on is only left out there
+// (showing).
+func (q *notes) saidOn(p app.NoticePlace, said func(app.Notice) bool) {
 	if q.place == p {
 		return
 	}
 	q.place = p
-	q.cards = slices.DeleteFunc(q.cards, func(m *shownNote) bool { return m.notice != nil && m.notice.SaidOn(p) })
+	q.cards = slices.DeleteFunc(q.cards, func(m *shownNote) bool { return m.notice != nil && said(*m.notice) })
 }
 
 // cardListed reports whether 消息, open, has n instead of a card.

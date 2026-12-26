@@ -25,7 +25,10 @@ final class LanflowTunnelPlugin: MyGoPlugin {
 
     private var providerID: String { (Bundle.main.bundleIdentifier ?? "") + ".PacketTunnel" }
 
-    init() { LanflowAppearance.watch() }
+    init() {
+        LanflowAppearance.watch()
+        LanflowFront.watch()
+    }
 
     func call(_ method: String, _ args: [String: Any], _ reply: @escaping PluginReply) {
         switch method {

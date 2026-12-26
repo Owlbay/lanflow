@@ -244,6 +244,7 @@ func (s *Service) lookAtVPN() bool {
 		return false
 	}
 	if !up {
+		s.tellVPNEnd(wishNone)
 		return true
 	}
 	s.opMu.Lock()
@@ -283,6 +284,50 @@ func (s *Service) lookAtVPN() bool {
 		}
 	}
 	return true
+}
+
+// lookAtVPNEnd is for the user who comes back to Lanflow, which has no VPN: one
+// they turned on in the system settings may have ended meanwhile. It asks the
+// system, so neither the UI thread nor a holder of opMu may call it.
+func (s *Service) lookAtVPNEnd() {
+	wish := s.wish.Load()
+	if s.d.vpnEnd != nil && s.Status().Core == model.CoreStopped && s.vpnGone() {
+		s.tellVPNEnd(wish)
+	}
+}
+
+// tellVPNEnd says how the VPN ended that Lanflow did not run and finds down,
+// once, unless the user has asked for something since the last they asked was
+// wish. Nobody but the user starts it again.
+func (s *Service) tellVPNEnd(wish int32) {
+	if s.d.vpnEnd == nil {
+		return
+	}
+	s.opMu.Lock()
+	defer s.opMu.Unlock()
+	if s.Status().Core != model.CoreStopped || s.rootCtx.Err() != nil {
+		return // of the VPN that Lanflow runs now, handleCrash hears
+	}
+	cause := s.d.vpnEnd()
+	if cause == nil || s.wish.Load() != wish {
+		return
+	}
+	s.alog.Infof("the VPN ended, which Lanflow did not run: %v", cause)
+	// It was up since what was said of an end before. A notification that the
+	// VPN has shown of this one is in the place of that one, and what waits in
+	// 消息 is told of once this one does: without it, it would be taken away.
+	queue, messages := s.settle(func(n Notice) bool { return n.Until() == UntilCoreRuns }, saidByVPN(cause))
+	defer s.emitNotices(queue, messages)
+	switch {
+	case errors.Is(cause, core.ErrUserStop):
+	case errors.Is(cause, core.ErrVPNTaken):
+		s.tellVPNTaken(cause)
+	case errors.Is(cause, core.ErrVPNEnded), errors.Is(cause, core.ErrVPNKilled):
+		s.tellVPNEnded(cause)
+	default:
+		s.recordCoreExit(cause)
+		s.tellConnDown("", cause, coreGone{})
+	}
 }
 
 // askVPN asks the system about the VPN; known is false when it does not say.
