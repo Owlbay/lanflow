@@ -468,7 +468,7 @@ func (s *Service) tellInvalid(sub model.Subscription, detail string, err error, 
 		n.Form = FormDialog
 	}
 	s.Raise(n)
-	return AsTold(err)
+	return asToldBy(n, err)
 }
 
 // useSubscription is UseSubscription; switched is whether id is the current

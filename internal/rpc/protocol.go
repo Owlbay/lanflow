@@ -69,7 +69,9 @@ import (
 // ConfigSyncStatus says nothing of iCloud while sync does not use it
 // (ICloudUnknown). ConfigSyncStatus.Denied. UIState.ShortcutsConfirmed.
 // SwitchCore, the only way to another core while TUN is on, and
-// InstalledCore.Waiting and NeedsUser.
+// InstalledCore.Waiting and NeedsUser. AgentAsks, AnswerAgent, GotAgent,
+// MissedAgent and SawAgent, without which the window would leave the agents' requests to a dialog
+// of the system, and RetryTray.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).

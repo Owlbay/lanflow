@@ -86,7 +86,7 @@ const usage = `用法: lanflow ctl <命令> [参数] [--format json|table]
 选项:
   --format json|table   输出格式，默认 json
   --reveal              允许敏感读取（需要在 Lanflow 界面中确认）
-  --timeout 秒数         单次调用超时，默认 120
+  --timeout 秒数         单次调用超时，默认 180
 `
 
 type opts struct {
@@ -101,8 +101,13 @@ type opts struct {
 	args    []string
 }
 
+// Timeout is for how long a call may take unless --timeout says otherwise: longer
+// than one may wait for the user's approval (rpc.ConsentCap), with time left for
+// what was approved.
+const Timeout = 3 * time.Minute
+
 func parseArgs(args []string) (opts, error) {
-	o := opts{format: "json", timeout: 120 * time.Second}
+	o := opts{format: "json", timeout: Timeout}
 	for i := 0; i < len(args); i++ {
 		a := args[i]
 		val := func() (string, error) {

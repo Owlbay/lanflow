@@ -192,10 +192,20 @@ func (m *shownNote) words() string {
 	if m.Level == env.Deleted {
 		said = said[1:]
 	}
-	if m.Detail != "" {
-		said = append(said, m.Detail)
+	if d := m.says(); d != "" {
+		said = append(said, d)
 	}
 	return strings.Join(said, i18n.T("，"))
+}
+
+// says is m's explanation as it is now.
+func (m *shownNote) says() string {
+	if m.Says != nil {
+		if now := m.Says(); now != "" {
+			return now
+		}
+	}
+	return m.Detail
 }
 
 // noteTold has a notification that has just come up read out and felt. What
@@ -203,6 +213,9 @@ func (m *shownNote) words() string {
 // (noteText); the rest waits for its end.
 func (s *Shell) noteTold(c *ui.Context, m *shownNote) {
 	m.seen = true
+	if m.notice != nil && m.notice.Event == app.EvAgentAsks {
+		s.sawAsk(m.notice.Subject)
+	}
 	if m.tell && !m.alert() {
 		c.Announce(m.words())
 	}
@@ -378,7 +391,9 @@ func (s *Shell) noteText(c *ui.Context, m *shownNote, titleLines, detailLines in
 	switch {
 	case m.Left != nil:
 		count.Left, count.All = m.Left()
-		count.Runs = func() bool { return true }
+		if count.Runs = m.Runs; m.Runs == nil {
+			count.Runs = func() bool { return true }
+		}
 	case m.Level == env.Deleted:
 		count.Left, count.All = m.Timeout()-m.spent, m.Timeout()
 	}
@@ -397,7 +412,7 @@ func (s *Shell) noteText(c *ui.Context, m *shownNote, titleLines, detailLines in
 		}
 		w := env.NoteWords{Title: m.Title, Count: m.count, TitleLines: titleLines, DetailLines: detailLines}
 		if detailLines > 0 {
-			w.Detail = m.Detail
+			w.Detail = m.says()
 		}
 		text.Children(func() {
 			cut, cutTitle := env.NoteText(c, w)

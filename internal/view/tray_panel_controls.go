@@ -54,7 +54,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Setti
 				p.mu.Unlock()
 				p.runWithClear(func() error {
 					return api.SetMode(target)
-				}, func() {
+				}, i18n.Tf("已切换到%s模式", env.ModeName(target)), func() {
 					p.mu.Lock()
 					p.pendingMode = nil
 					p.mu.Unlock()
@@ -106,9 +106,7 @@ func (p *trayPanel) proxyCell(c *ui.Context, name string, st model.Status, set m
 			p.mu.Lock()
 			p.pendingProxy = &next
 			p.mu.Unlock()
-			p.runWithClear(func() error {
-				return p.h.hostAPI().SetSystemProxy(next)
-			}, func() {
+			p.runWithClear(turnSystemProxy(p.h.hostAPI(), next), systemProxyDone(next), func() {
 				p.mu.Lock()
 				p.pendingProxy = nil
 				p.mu.Unlock()
@@ -144,7 +142,7 @@ func (p *trayPanel) tunCell(c *ui.Context, st model.Status, busy bool) env.Permi
 		}
 		p.work.turnTUN(!on)
 	}
-	n := p.work.e.TUNNote("", p.work.tunDone)
+	n := p.work.e.TUNNote("", p.work.tunDone(true))
 	held := turning && way == env.SwitchOff // its helper is being changed elsewhere
 	under := ""
 	if st.HelperReinstall && p.tunAsk == nil && !turning {
@@ -244,7 +242,7 @@ func (p *trayPanel) captureRow(c *ui.Context, closing bool) {
 			p.mu.Lock()
 			p.pendingCapture = true
 			p.mu.Unlock()
-			p.runWithClear(func() error { return p.h.hostAPI().SetCapture(false) }, func() {
+			p.runWithClear(func() error { return p.h.hostAPI().SetCapture(false) }, i18n.T("已关闭解密"), func() {
 				p.mu.Lock()
 				p.pendingCapture = false
 				p.mu.Unlock()
@@ -281,7 +279,11 @@ func (p *trayPanel) coreState(st model.Status, pc *bool) (conn env.ConnState, sw
 // coreCall runs job, StartCore or StopCore, and shows goal until every call
 // under way is done.
 func (p *trayPanel) coreCall(goal bool, job func() error) {
-	p.runWithClear(job, p.askCore(goal))
+	okMsg := i18n.T("内核已停止")
+	if goal {
+		job, okMsg = startsCore(p.h.hostAPI(), job), i18n.T("内核已启动")
+	}
+	p.runWithClear(job, okMsg, p.askCore(goal))
 }
 
 // cancelStart calls the start off at once: the host's runJob may first wait
@@ -353,9 +355,9 @@ func (p *trayPanel) subscriptionButton(c *ui.Context, subs []model.Subscription,
 		Label(i18n.T("切换订阅")).Value(name).Tooltip(name).Shrink(1).MinWidth(0).MaxWidth(170)
 	env.Menu(c, btn, func(m *ui.Menu) {
 		for _, sub := range subs {
-			id := sub.ID
+			id, name := sub.ID, sub.Name
 			if env.Item(m, sub.Name).Checked(sub.Current).Chosen() {
-				p.h.runJob(func() error { return p.h.hostAPI().UseSubscription(id) }, "")
+				p.h.runJob(func() error { return p.h.hostAPI().UseSubscription(id) }, i18n.Tf("已切换到 %s", name))
 			}
 		}
 	}, env.MenuOptions{Height: height})

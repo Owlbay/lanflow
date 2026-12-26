@@ -137,12 +137,12 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
   bundle 以 `LSUIElement` 启动，避免后台服务先被 LaunchServices 注册成前台应用而出现第二个 Dock 图标。只有窗口和单进程模式显式使用 `ActivationPolicyRegular`；服务在启动就绪和被再次激活时重设 `ActivationPolicyAccessory`。
 - **关窗**：`CloseToTray`（默认开）时关窗 = 界面进程退出，服务、内核、连接不受影响；关掉该设置时关窗 = 退出 Lanflow（与单进程一致）。窗口快捷键在窗口位于前台时关掉窗口（即退出界面进程），否则拉起或显示。
 - **退出 Lanflow**：界面里的 ⌘Q / 应用菜单退出、以及托盘「退出 Lanflow」都走原有确认（系统代理开着时 `Shell.AskQuit`），确认后界面调 `QuitService`，服务按原逻辑恢复系统代理、停内核，并向界面发 `ui quit` 让它直接退出。托盘退出时有界面就让界面确认（`ui ask-quit`；界面正在关闭时交给新拉起的界面确认）；没有界面时，系统代理没开就直接退出，开着就拉起界面、在窗口里确认（`--open=quit`，即 `view.OpenQuit`），只有拉起界面失败时才用原生对话框（`Background.ConfirmQuit`，文字与窗口内相同；对话框已打开时再点「退出 Lanflow」会把它带回前台）。SIGTERM 不确认，直接走同一退出路径。
-- **agent 授权**：服务进程的 `Prompt` 改为 `Background.AskAgentConsent`：发系统通知，并在托盘菜单顶部加「待授权：<agent>…」，点通知或菜单项弹原生对话框（写入：始终允许 / 仅本次 / 拒绝；ctl 的高影响写同样可选始终允许；其他（含 MCP 的高影响写）：允许 / 拒绝；关闭对话框 = 拒绝）。超时与撤回逻辑不变。单进程模式仍用窗口内的弹窗。
+- **agent 授权**（`specs/notifications/spec.md` §8）：服务进程用 `Background.AskAgentConsent` 记下请求，窗口用 `AgentAsks` 列出、用 `AnswerAgent` 回答：窗口在前台时是一张卡片，不在前台时发系统通知（免责声明还没同意时窗口什么都不能显示，按不在前台算）；托盘面板和菜单顶部有「待授权：<agent>…」。点「处理…」、通知或菜单项都打开窗口里的授权对话框（写入：始终允许 / 仅本次 / 拒绝；ctl 的高影响写同样可选始终允许；其他（含 MCP 的高影响写）：允许 / 拒绝；关闭对话框 = 拒绝）。没有通知权限或发送失败时直接打开窗口和对话框，不申请权限；窗口拉不起来、或 10 秒内没有显示出请求时才用系统原生对话框。1 分钟从用户能看到请求算起，系统授权框显示期间暂停，最长 2 分钟，到时拒绝。自动弹出的，和通知、菜单项、链接、`--open` 打开的对话框前 0.5 秒不作答，这期间开始的按下和按住不放的回车、空格也不算。单进程模式走同一套，请求记在窗口所在的进程里。
 - **提醒（Notice）**：`TakeNotices` 只能被取走一次，而服务进程需要 `System` 提醒发系统通知、界面需要其余提醒做 toast/对话框。`split.Notices` 包住服务：每次 `TopicNotice` 由服务进程取出，新提醒交给 `Background.SystemNotice`，同时排队留给界面的 `TakeNotices`（最多 20 条，超过 2 分钟的 toast 丢弃）。
 
 ### 本机接口新增
 
-- 窗口操作（`internal/rpc/windowops.go`，级别 `ui`，agent 一律拒绝，不进 MCP 工具表）：`AttachUI(arg) → {forwarded, pid, split}`、`DetachUI`、`QuitService`、`SetBackground(hidden)`、`SetShortcut(action, acc)`、`TrayDark() → (dark, known)`（菜单栏的深浅，设置里的预览用）、`CacheUsage`、`CleanCaches`（设置 › 常规 › 数据的可选接口）。服务端的 `rpc.Host` 由服务进程（`serviceHost`）或单进程（`singleHost`，`split=false`：第二个界面进程直接让单进程窗口显示）实现。
+- 窗口操作（`internal/rpc/windowops.go`，级别 `ui`，agent 一律拒绝，不进 MCP 工具表）：`AttachUI(arg) → {forwarded, pid, split}`、`DetachUI`、`QuitService`、`SetBackground(hidden)`、`SetShortcut(action, acc)`、`TrayDark() → (dark, known)`（菜单栏的深浅，设置里的预览用）、`CacheUsage`、`CleanCaches`（设置 › 常规 › 数据的可选接口）、`AgentAsks`、`AnswerAgent(id, answer) → ok`、`GotAgent(id) → ok`、`MissedAgent(id)`、`SawAgent(id) → (time, ok)`（待授权的 agent 请求；`GotAgent` 表示窗口已收到、轮到时会显示，服务不必再退回系统对话框，不开始计时；`MissedAgent` 表示窗口显示不了它（停在免责声明页），由系统对话框来问；`SawAgent` 表示用户已能看到它，开始计时）、`RetryTray`（重试托盘面板里失败的操作）。服务端的 `rpc.Host` 由服务进程（`serviceHost`）或单进程（`singleHost`，`split=false`：第二个界面进程直接让单进程窗口显示）实现。
 - 服务 → 界面的通知 `{"method":"ui","params":{"cmd":"show|toggle|ask-quit|quit","arg":…}}`。
 - `hello` 的回答增加 `pid`。没有界面连接时服务处于后台节奏（`SetBackground(true)`），界面附着后恢复。
 
@@ -217,7 +217,7 @@ TUN 由 helper 启动后，后续开关走完整配置重载：组合、校验�
 另外：
 - 恢复提示（「上次 Lanflow 未正常退出」）在 `Status().PendingRecovery` 变为 false 时自动关闭（经 ctl 处理、或新服务接管了内核）；重连到新的服务进程时，丢掉旧服务提出的恢复提示、配置错误对话框和未处理的提醒，再按新服务的快照重新判断。
 - 关窗、⌘Q、SIGTERM 时界面立刻（不等退出流程走完）`DetachUI`；保存界面状态最多等 2 秒（`PatchUIState` 2 秒超时）。正在退出的界面若收到「显示窗口」（托盘、Finder 激活或第二个界面进程转来的），先脱离再拉起一个新的界面进程，不会被吞掉。
-- 需要用户确认的 ctl/MCP 调用由服务端计时，1 分钟后返回「等待界面确认超时」，弹窗或托盘菜单卡住也不影响；托盘菜单的刷新改到后台。
+- 需要用户确认的 ctl/MCP 调用由服务端计时，用户能看到请求后 1 分钟、最长 2 分钟返回「等待界面确认超时」，弹窗或托盘菜单卡住也不影响；托盘菜单的刷新改到后台。
 
 ### 首次启动卡住的防护
 

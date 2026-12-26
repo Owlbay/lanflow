@@ -2,6 +2,7 @@ package remote
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"log"
 	"sync"
@@ -251,6 +252,62 @@ func (cl *Client) TrayDark() (dark, known bool) {
 	}
 	return out[0], out[1]
 }
+
+// AgentAsks are the agents' requests that wait for the user, which the service
+// has; this and the next two are an optional interface the shell looks for.
+func (cl *Client) AgentAsks() ([]app.AgentAsk, error) {
+	var out [][]app.AgentAsk
+	if err := cl.windowCall(nil, "AgentAsks", nil, &out); err != nil {
+		return nil, err
+	}
+	if len(out) == 0 {
+		return nil, nil
+	}
+	return out[0], nil
+}
+
+// AnswerAgent answers one; ok is false when it waits no longer.
+func (cl *Client) AnswerAgent(id, answer string) (ok bool, err error) {
+	var out []bool
+	if err := cl.windowCall(nil, "AnswerAgent", []any{id, answer}, &out); err != nil {
+		return false, err
+	}
+	return len(out) > 0 && out[0], nil
+}
+
+// GotAgent tells that the window has one and shows it, if after others; ok is
+// false when it waits no longer.
+func (cl *Client) GotAgent(id string) (ok bool, err error) {
+	var out []bool
+	if err := cl.windowCall(nil, "GotAgent", []any{id}, &out); err != nil {
+		return false, err
+	}
+	return len(out) > 0 && out[0], nil
+}
+
+// MissedAgent tells that the window cannot show one it was asked to.
+func (cl *Client) MissedAgent(id string) error {
+	return cl.windowCall(nil, "MissedAgent", []any{id}, nil)
+}
+
+// SawAgent tells that the user can see one, and returns how long it has; ok is
+// false when it waits no longer.
+func (cl *Client) SawAgent(id string) (t app.AgentTime, ok bool, err error) {
+	var out []json.RawMessage
+	if err := cl.windowCall(nil, "SawAgent", []any{id}, &out); err != nil {
+		return t, false, err
+	}
+	if len(out) != 2 {
+		return t, false, errors.New("SawAgent: malformed result")
+	}
+	if err := errors.Join(json.Unmarshal(out[0], &t), json.Unmarshal(out[1], &ok)); err != nil {
+		return t, false, err
+	}
+	return t, ok, nil
+}
+
+// RetryTray has the service do again what failed last of its tray and shortcuts.
+func (cl *Client) RetryTray() error { return cl.windowCall(nil, "RetryTray", nil, nil) }
 
 // CacheUsage and CleanCaches are the optional cache API of 设置 › 数据.
 func (cl *Client) CacheUsage() []app.CacheItem {

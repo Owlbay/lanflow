@@ -51,19 +51,22 @@ func (h singleHost) SetShortcut(a, acc string) error {
 	return errors.New(i18n.T("单进程模式下快捷键由窗口注册"))
 }
 
-// agentPrompt asks the user in the window (view.Shell.AskAgentConsent)
-// and waits for the answer; a request the caller stops waiting for is
-// withdrawn from the window.
-func agentPrompt(shell *view.Shell) rpc.PromptFunc {
+// agentPrompt asks the user through asker, the only process's window
+// (view.Shell) or the service process (view.Background), and waits for the
+// answer; a request whose time is up, or that the caller stops waiting for, is
+// withdrawn.
+func agentPrompt(asker interface {
+	AskAgentConsent(req view.AgentConsent, answer func(string)) (withdraw func(timedOut bool))
+}) rpc.PromptFunc {
 	return func(ctx context.Context, c rpc.Consent) (rpc.Answer, error) {
 		ch := make(chan string, 1)
-		withdraw := shell.AskAgentConsent(view.AgentConsent{Client: c.Client, Agent: c.Agent, Kind: string(c.Kind), Summary: c.Summary},
+		withdraw := asker.AskAgentConsent(view.AgentConsent{Client: c.Client, Agent: c.Agent, Kind: string(c.Kind), Summary: c.Summary, Clock: c.Clock},
 			func(a string) { ch <- a })
 		select {
 		case a := <-ch:
 			return rpc.Answer(a), nil
 		case <-ctx.Done():
-			withdraw()
+			withdraw(errors.Is(context.Cause(ctx), rpc.ErrAskTimedOut))
 			return "", ctx.Err()
 		}
 	}

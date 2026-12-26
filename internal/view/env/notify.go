@@ -104,6 +104,10 @@ type Note struct {
 	// Left tells how much is left of all the time an Ask has. It is drawn
 	// around the icon.
 	Left func() (left, all time.Duration)
+	// Runs, when set, is whether that time does, and Says, while it is not
+	// empty, takes the Detail's place: why it does not.
+	Runs func() bool
+	Says func() string
 	// OnClose runs on the UI thread once the note is gone, by its action, its
 	// time, or the user; not when a note of the same Key takes its place.
 	OnClose func()

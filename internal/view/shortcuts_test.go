@@ -45,6 +45,7 @@ func TestShortcutActionsRun(t *testing.T) {
 	if api.Status().SystemProxy {
 		t.Fatal("system proxy not toggled off")
 	}
+	toFront(s, tt, true) // elsewhere it is told beside the tray's icon (TestTrayJobTold)
 	s.runShortcut(model.ShortcutTestDelay)
 	tt.Frame()
 	if !tt.HasText("「节点选择」测速完成") {

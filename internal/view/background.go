@@ -1,8 +1,11 @@
 package view
 
 import (
+	"errors"
 	"log"
+	"strings"
 	"sync"
+	"time"
 
 	"github.com/egoist/mygo"
 
@@ -25,9 +28,13 @@ type Background struct {
 	keys *keys
 	off  func()
 
-	mu       sync.Mutex
-	started  bool
-	consents []*bgConsent
+	mu      sync.Mutex
+	started bool
+
+	// asks are the agents' requests, and jobs tells how what is done with the
+	// tray and the shortcuts goes.
+	asks askBook
+	jobs trayJobs
 
 	// sys shows the system notifications, from Start on.
 	sys *delivery
@@ -37,6 +44,8 @@ type Background struct {
 	// ask shows a dialog with buttons and returns the one chosen (-1:
 	// none); mygo's message box by default, replaced in tests.
 	ask func(title, body string, buttons []string, cancel int) int
+	// later is time.AfterFunc, replaced in tests.
+	later func(time.Duration, func())
 }
 
 // BackgroundOptions connect Background to the service process.
@@ -45,6 +54,9 @@ type BackgroundOptions struct {
 	// ShowWindow brings up the window process (starting it when needed);
 	// arg is what it should open (OpenFeedback, OpenTUN, OpenLogs, a link).
 	ShowWindow func(arg string)
+	// StartWindow is ShowWindow, but says when no window can be started; nil
+	// for a ShowWindow that does not tell.
+	StartWindow func(arg string) error
 	// ToggleWindow is the window shortcut: close the window when it is in
 	// front, else show it.
 	ToggleWindow func()
@@ -55,16 +67,15 @@ type BackgroundOptions struct {
 	Settings func(model.Settings)
 }
 
-type bgConsent struct {
-	AgentConsent
-	answer func(string)
-	done   bool
-}
-
 // NewBackground prepares the windowless part over api; Start shows it.
 func NewBackground(api app.API, o BackgroundOptions) *Background {
-	b := &Background{api: api, o: o, sys: newDelivery(api.NotificationPermission), ask: messageBox}
+	b := &Background{api: api, o: o, sys: newDelivery(api.NotificationPermission), ask: messageBox,
+		later: func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }}
 	b.sys.pending = pendingKeys(api)
+	b.asks.tells, b.asks.changed = noticerOf(api), func() { go b.refreshTray() } // the main thread may be busy
+	b.sys.told = func(ask string) { b.asks.saw(ask) }
+	b.sys.untold = func(ask string) { b.openAsk(ask, true) }
+	b.jobs = trayJobs{tells: b.asks.tells, front: b.sys.inFront, flash: b.flash, beside: b.mac()}
 	b.keys = newKeys(b)
 	return b
 }
@@ -84,6 +95,7 @@ func (b *Background) Start() {
 	if tr, err := startTray(b); err != nil {
 		log.Printf("lanflow: tray: %v", err)
 	} else {
+		tr.say = b.sys.direct
 		b.mu.Lock()
 		b.tray = tr
 		b.mu.Unlock()
@@ -180,88 +192,82 @@ func (b *Background) NoWindow() { b.sys.noWindow() }
 
 // ---- agents' consent (docs/service-split.md §4) ----
 
-// AskAgentConsent asks the user with a system notification and an item in
-// the tray menu, either of which opens a dialog with the answers. answer
-// is called once with "once", "always" or "deny"; the returned function
-// withdraws the request (the caller stopped waiting) without an answer.
-func (b *Background) AskAgentConsent(req AgentConsent, answer func(string)) (withdraw func()) {
-	r := &bgConsent{AgentConsent: req, answer: answer}
-	b.mu.Lock()
-	b.consents = append(b.consents, r)
-	b.mu.Unlock()
-	go b.refreshTray() // the menu is set on the main thread, which may be busy
-	b.sys.direct(sysNote{Title: i18n.T("有 agent 请求授权"), Body: consentTitle(req), Click: func() { go b.decide(r) }})
-	return func() { b.finish(r, "") }
+// AskAgentConsent asks the user: with a notice, in the tray's panel and menu,
+// and with the window's dialog, to which all of that leads
+// (specs/notifications §8). answer is called once with "once", "always" or
+// "deny"; the returned function withdraws the request without one, as its time
+// is up or the caller stopped waiting.
+func (b *Background) AskAgentConsent(req AgentConsent, answer func(string)) (withdraw func(timedOut bool)) {
+	return b.asks.ask(req, answer)
 }
 
-// Pending is the number of consent requests waiting for an answer.
-func (b *Background) Pending() int {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	return len(b.consents)
+// AgentAsks, AnswerAgent, GotAgent, MissedAgent and SawAgent are what the window asks
+// (rpc.AgentHost).
+func (b *Background) AgentAsks() []app.AgentAsk          { return b.asks.AgentAsks() }
+func (b *Background) AnswerAgent(id, answer string) bool { return b.asks.AnswerAgent(id, answer) }
+func (b *Background) GotAgent(id string) bool            { return b.asks.GotAgent(id) }
+func (b *Background) MissedAgent(id string)              { go b.decide(id) }
+func (b *Background) SawAgent(id string) (app.AgentTime, bool) {
+	return b.asks.SawAgent(id)
 }
 
-// finish answers r once (a == "": withdrawn) and drops it from the menu.
-func (b *Background) finish(r *bgConsent, a string) {
-	b.mu.Lock()
-	if r.done {
-		b.mu.Unlock()
-		return
-	}
-	r.done = true
-	for i, q := range b.consents {
-		if q == r {
-			b.consents = append(b.consents[:i], b.consents[i+1:]...)
-			break
+// RetryTray does again what failed last of the tray and the shortcuts
+// (rpc.RetryHost).
+func (b *Background) RetryTray() error { return b.jobs.retry() }
+
+// OpenClicked opens what a click on a notification is about
+// (OnNotificationClick).
+func (b *Background) OpenClicked(arg string) {
+	if key, ok := strings.CutPrefix(arg, openNotice); ok {
+		if id, ok := app.AgentAskOf(key); ok {
+			b.openAsk(id, false)
+			return
 		}
 	}
-	b.mu.Unlock()
-	go b.refreshTray()
-	if a != "" {
-		r.answer(a)
-	}
+	b.showWindow(arg)
 }
 
-// decide shows the dialog of r and answers it; it blocks, so it runs off
-// the main thread.
-func (b *Background) decide(r *bgConsent) {
-	b.mu.Lock()
-	done := r.done
-	b.mu.Unlock()
-	if done || b.ask == nil {
+// openAsk has the window show the dialog of the request id: by itself, or for
+// the user, who then gets the window in any case. Where none comes the system's
+// own dialog asks.
+func (b *Background) openAsk(id string, auto bool) {
+	arg := openNotice + askNotice(id, AgentConsent{}).Key
+	if auto {
+		arg = openAsk + id
+	}
+	if !b.asks.expectWindow(id) {
+		if !auto {
+			b.showWindow("")
+		}
 		return
 	}
-	body := consentBody(r.AgentConsent)
-	if r.Summary != "" {
-		body += "\n\n" + r.Summary
-	}
-	var answers []string
-	var buttons []string
-	if consentRemembers(r.AgentConsent) {
-		buttons, answers = []string{i18n.T("始终允许"), i18n.T("仅本次"), i18n.T("拒绝")}, []string{"always", "once", "deny"}
-	} else {
-		buttons, answers = []string{i18n.T("允许"), i18n.T("拒绝")}, []string{"once", "deny"}
-	}
-	deny := len(buttons) - 1
-	i := b.ask(consentTitle(r.AgentConsent), body, buttons, deny)
-	if i < 0 || i >= len(answers) {
-		i = deny
-	}
-	b.finish(r, answers[i])
+	go func() {
+		if err := b.startWindow(arg); err != nil {
+			b.decide(id)
+			return
+		}
+		b.later(windowComes, func() {
+			if b.asks.noWindow(id) {
+				b.decide(id)
+			}
+		})
+	}()
 }
 
-func (b *Background) consentItems() []*mygo.MenuItem {
-	b.mu.Lock()
-	pending := append([]*bgConsent(nil), b.consents...)
-	b.mu.Unlock()
-	var out []*mygo.MenuItem
-	for _, r := range pending {
-		r := r
-		out = append(out, &mygo.MenuItem{Label: i18n.Tf("待授权：%s…", consentWho(r.AgentConsent)), ToolTip: consentTitle(r.AgentConsent),
-			Click: func(*mygo.MenuItem, *mygo.Window) { go b.decide(r) }})
+func (b *Background) startWindow(arg string) error {
+	switch {
+	case b.o.StartWindow != nil:
+		return b.o.StartWindow(arg)
+	case b.o.ShowWindow != nil:
+		b.o.ShowWindow(arg)
+		return nil
 	}
-	return out
+	return errors.New("no window to show")
 }
+
+// decide asks about the request id with a dialog of the system; it blocks, so it
+// runs off the main thread.
+func (b *Background) decide(id string) { b.asks.decide(id, b.ask) }
 
 func (b *Background) refreshTray() {
 	b.mu.Lock()
@@ -269,6 +275,7 @@ func (b *Background) refreshTray() {
 	b.mu.Unlock()
 	if tr != nil {
 		tr.refresh(false)
+		tr.invalidatePanel()
 	}
 }
 
@@ -307,22 +314,27 @@ func (b *Background) live() bool {
 	defer b.mu.Unlock()
 	return b.started
 }
-func (b *Background) extraItems() []*mygo.MenuItem { return b.consentItems() }
-func (b *Background) note(string)                  {} // the menu's checkmarks show it
-func (b *Background) failed(msg string) {
-	short, full := splitError(msg)
-	if full == short {
-		full = ""
-	}
-	b.sys.direct(sysNote{Title: short, Body: full, Click: func() { b.showWindow("") }})
+func (b *Background) extraItems() []*mygo.MenuItem {
+	return b.asks.items(func(id string) { b.openAsk(id, false) })
+}
+func (b *Background) note(string)       {} // the menu's checkmarks show it
+func (b *Background) failed(msg string) { b.jobs.fail(msg) }
+func (b *Background) runJob(job func() error, okMsg string) {
+	go b.jobs.run(job, okMsg)
+}
+func (b *Background) beginJob() func(okMsg string) {
+	n := b.jobs.begin()
+	return func(okMsg string) { go b.jobs.done(n, b.jobs.front(), okMsg) }
 }
 
-func (b *Background) runJob(job func() error, okMsg string) {
-	go func() {
-		if err := job(); err != nil {
-			b.failed(err.Error())
-		}
-	}()
+// flash is tray.Flash of the tray there is.
+func (b *Background) flash(text string) {
+	b.mu.Lock()
+	tr := b.tray
+	b.mu.Unlock()
+	if tr != nil {
+		tr.Flash(text)
+	}
 }
 
 func (b *Background) showWindow(arg string) {
@@ -355,5 +367,5 @@ func (b *Background) setTUN(on bool) {
 		b.showWindow(OpenTUN)
 		return
 	}
-	b.runJob(func() error { return switchTUN(b.api, on) }, "")
+	b.runJob(turnTUN(b.api, on), tunDone(on))
 }

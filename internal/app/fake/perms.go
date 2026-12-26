@@ -17,6 +17,19 @@ func (f *Fake) SetPermission(id app.Permission, st perm.State, pending bool, ops
 	f.emit(app.TopicPerms)
 }
 
+// SetPermissionWaiting has the system's prompt for id on the screen, or not.
+func (f *Fake) SetPermissionWaiting(id app.Permission, on bool) {
+	f.mu.Lock()
+	p, ok := f.perms[id]
+	if !ok {
+		p = app.PermissionStatus{ID: id, State: perm.NotAsked}
+	}
+	p.Waiting = on
+	f.setPermLocked(p)
+	f.mu.Unlock()
+	f.emit(app.TopicPerms)
+}
+
 // SetPermissionProblem has what follows id being given fail with problem.
 func (f *Fake) SetPermissionProblem(id app.Permission, problem string) {
 	f.mu.Lock()

@@ -64,6 +64,7 @@ type testTrayHost struct{ api app.API }
 func (h testTrayHost) hostAPI() app.API             { return h.api }
 func (h testTrayHost) mac() bool                    { return false }
 func (h testTrayHost) runJob(func() error, string)  {}
+func (h testTrayHost) beginJob() func(string)       { return func(string) {} }
 func (h testTrayHost) note(string)                  {}
 func (h testTrayHost) failed(string)                {}
 func (h testTrayHost) showWindow(string)            {}

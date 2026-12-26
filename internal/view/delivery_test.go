@@ -347,19 +347,19 @@ func TestNotifyWithoutPermission(t *testing.T) {
 		if told := append(system.told(), own.told()...); len(told) != 0 {
 			t.Errorf("%s: the system was told %q", st, told)
 		}
-		if n := len(s.messages().Pending); n != 2 {
-			t.Errorf("%s: %d in 消息, want 2", st, n)
+		if n := len(s.messages().Pending); n != 3 { // with the agent's request
+			t.Errorf("%s: %d in 消息, want 3", st, n)
 		}
 		if st == perm.Unknown { // it was only not known yet
 			api.SetPermission(perm.Notifications, perm.Allowed, false)
 			b.onChange(app.TopicPerms)
-			if len(system.told()) != 1 || len(own.told()) != 2 {
+			if len(system.told()) != 1 || len(own.told()) != 3 {
 				t.Errorf("allowed after all: %q, %q", system.told(), own.told())
 			}
 			continue
 		}
 		toFront(s, tt, true)
-		if got := popped(s); len(got) != 1 {
+		if got := popped(s); len(got) != 2 { // failed: what the user did in the tray, and the backup
 			t.Errorf("%s: the window opens with %q", st, got)
 		}
 		// Given later, what is long past is not told.

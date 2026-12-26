@@ -85,7 +85,10 @@ func Reason(err error) string {
 
 // toldError is an error whose notice was raised: what shows the errors of
 // the user's own actions leaves it alone, or one failure shows twice.
-type toldError struct{ err error }
+type toldError struct {
+	err    error
+	system bool // that notice is one the system tells while the window is not in front
+}
 
 func (e *toldError) Error() string { return e.err.Error() }
 func (e *toldError) Unwrap() error { return e.err }
@@ -95,7 +98,23 @@ func AsTold(err error) error {
 	if err == nil || Told(err) {
 		return err
 	}
-	return &toldError{err}
+	return &toldError{err: err}
+}
+
+// asToldBy is AsTold where n told it.
+func asToldBy(n Notice, err error) error {
+	if err == nil || Told(err) {
+		return err
+	}
+	return &toldError{err, n.System}
+}
+
+// ToldAway reports whether the notice that told the user of err gets to them
+// while the window is not in front, too: the system tells it then (delivery).
+// What came from another process does not know, and says no.
+func ToldAway(err error) bool {
+	var t *toldError
+	return errors.As(err, &t) && t.system
 }
 
 // Told reports whether a notice told the user of err already.

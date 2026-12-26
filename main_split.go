@@ -89,8 +89,9 @@ func runService(args split.Args) {
 		mygo.App.Quit()
 	}
 	bg = view.NewBackground(box, view.BackgroundOptions{
-		Mac:        runtime.GOOS == "darwin",
-		ShowWindow: showWindow,
+		Mac:         runtime.GOOS == "darwin",
+		ShowWindow:  showWindow,
+		StartWindow: startWindow,
 		ToggleWindow: func() {
 			split.AllowForeground(0)
 			if srv == nil || !srv.SendUI(rpc.UIToggle, "") {
@@ -114,7 +115,7 @@ func runService(args split.Args) {
 	}
 	host := &serviceHost{api: api, bg: bg, quit: quitNow}
 	host.SetBackground(true) // no window yet
-	srv = serveLocalAPI(box, backgroundPrompt(bg), host)
+	srv = serveLocalAPI(box, agentPrompt(bg), host)
 	if srv == nil {
 		// Another process serves the endpoint: a single-process Lanflow
 		// (an older version). Nothing to do here.
@@ -139,7 +140,7 @@ func runService(args split.Args) {
 		showWindow("")
 	})
 	mygo.App.OnOpenURL(func(u string) { showWindow(u) })
-	view.OnNotificationClick(showWindow)
+	view.OnNotificationClick(bg.OpenClicked)
 	if w, ok := api.(interface {
 		Resumed()
 		NetworkChanged()
@@ -289,28 +290,24 @@ func (h *serviceHost) SetFront(front bool) { h.bg.SetFront(front) }
 func (h *serviceHost) WindowAttached() { h.bg.WindowAttached() }
 func (h *serviceHost) WindowGone()     { h.bg.WindowGone() }
 
+// AgentAsks, AnswerAgent, GotAgent, MissedAgent and SawAgent are what the window
+// asks about the agents' requests (rpc.AgentHost).
+func (h *serviceHost) AgentAsks() []app.AgentAsk { return h.bg.AgentAsks() }
+func (h *serviceHost) AnswerAgent(id, answer string) (ok bool) {
+	return h.bg.AnswerAgent(id, answer)
+}
+func (h *serviceHost) GotAgent(id string) bool                  { return h.bg.GotAgent(id) }
+func (h *serviceHost) MissedAgent(id string)                    { h.bg.MissedAgent(id) }
+func (h *serviceHost) SawAgent(id string) (app.AgentTime, bool) { return h.bg.SawAgent(id) }
+
+// RetryTray is 重试 of what failed in the tray's panel (rpc.RetryHost).
+func (h *serviceHost) RetryTray() error { return h.bg.RetryTray() }
+
 // SetBackground paces the service's streams by the window: slow while no
 // window is open or it is hidden (app.Service.SetBackground).
 func (h *serviceHost) SetBackground(hidden bool) {
 	if b, ok := h.api.(interface{ SetBackground(bool) }); ok {
 		b.SetBackground(hidden)
-	}
-}
-
-// backgroundPrompt asks for agents' consent through the tray and a
-// system notification (view.Background.AskAgentConsent).
-func backgroundPrompt(bg *view.Background) rpc.PromptFunc {
-	return func(ctx context.Context, c rpc.Consent) (rpc.Answer, error) {
-		ch := make(chan string, 1)
-		withdraw := bg.AskAgentConsent(view.AgentConsent{Client: c.Client, Agent: c.Agent, Kind: string(c.Kind), Summary: c.Summary},
-			func(a string) { ch <- a })
-		select {
-		case a := <-ch:
-			return rpc.Answer(a), nil
-		case <-ctx.Done():
-			withdraw()
-			return "", ctx.Err()
-		}
 	}
 }
 

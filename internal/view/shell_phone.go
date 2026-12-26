@@ -217,6 +217,7 @@ func (s *Shell) phoneView(c *ui.Context) {
 		s.phoneBack()
 	}
 	s.dialogs(c, st)
+	s.consentDialog(c)
 	s.toastView(c)
 }
 

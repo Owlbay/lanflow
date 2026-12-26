@@ -282,5 +282,8 @@ func (s *Shell) acceptDisclaimer() {
 			return
 		}
 		g.due = false
+		if s.gated.Swap(false) {
+			s.tellFront()
+		}
 	})
 }

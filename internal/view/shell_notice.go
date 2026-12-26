@@ -36,7 +36,12 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 	}
 	api := s.api
 	switch a {
+	case app.ActDeny:
+		return func() { s.answerAsk(n.Subject, "deny") }
 	case app.ActOpen:
+		if n.Event == app.EvAgentAsks {
+			return func() { s.openAsk(n.Subject, false) }
+		}
 		if !placeOpens(n.Place) {
 			return nil
 		}
@@ -55,6 +60,8 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 			return run(func() error { return api.UseSubscription(n.Subject) })
 		case app.EvBackupFailed, app.EvBackupStale:
 			return run(api.BackupNow)
+		case app.EvTrayFailed:
+			return run(s.retryTray)
 		case app.EvCoreNotUpdated:
 			return func() {
 				left := false
@@ -140,11 +147,8 @@ func updateCore(api app.API) (version string, left bool, err error) {
 	return info.Latest, false, api.UseCore(info.Latest)
 }
 
-// placeOpens reports whether openPlace has somewhere to go for p. The agents'
-// requests come with notifications/T07.
-func placeOpens(p app.NoticePlace) bool {
-	return p != app.NoPlace && p != app.PlaceAgentAsks
-}
+// placeOpens reports whether openPlace has somewhere to go for p.
+func placeOpens(p app.NoticePlace) bool { return p != app.NoPlace }
 
 // OpenPlace is openPlace from any goroutine (app.Service.OnOpenPlace).
 func (s *Shell) OpenPlace(p app.NoticePlace) { s.post(func() { s.openPlace(p) }) }
@@ -176,6 +180,10 @@ func (s *Shell) openPlace(p app.NoticePlace) {
 		s.reportCrash()
 	case app.PlaceRecovery:
 		s.recovery = !s.opts.Mobile
+	case app.PlaceAgentAsks: // the oldest one, when nothing says which
+		if asks := s.agents.asks; len(asks) > 0 {
+			s.openAsk(asks[0].ID, true) // a link may have led here
+		}
 	case app.PlaceDataFolder:
 		env.RevealInFolder(s.api.ConfigDir())
 	}

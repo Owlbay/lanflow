@@ -162,14 +162,11 @@ func (w *trayWork) ask(ok string, onOK func()) {
 }
 
 // turnTUN switches TUN, asking about its helper first when that is missing or
-// has to be installed anew. A failure is notified; that the user closed the
-// system's prompt is none.
+// has to be installed anew.
 func (w *trayWork) turnTUN(on bool) {
-	env.SetTUN(w.e, on, w.tunDone)
+	env.SetTUN(w.e, on, w.tunDone(on))
 }
 
-func (w *trayWork) tunDone(err error) {
-	if err != nil {
-		w.h.failed(err.Error())
-	}
-}
+// tunDone tells how it went; that the user closed the system's prompt is nothing
+// to tell.
+func (w *trayWork) tunDone(on bool) func(err error) { return tunWent(w.h, on, w.h.failed) }

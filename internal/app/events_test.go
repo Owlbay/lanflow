@@ -521,4 +521,43 @@ func TestTold(t *testing.T) {
 	if !Told(fmt.Errorf("y: %w", err)) {
 		t.Fatal("wrapped: no longer told")
 	}
+	// Whether the user hears of it without a window goes by the notice.
+	if ToldAway(err) || ToldAway(nil) || ToldAway(asToldBy(NewNotice(EvSubInvalid, "a", ""), ErrInvalidConfig)) {
+		t.Error("told by the system, which no one was")
+	}
+	away := asToldBy(NewNotice(EvConnDown, "a", ""), ErrInvalidConfig)
+	if !Told(away) || !ToldAway(fmt.Errorf("y: %w", away)) || !errors.Is(away, ErrInvalidConfig) || asToldBy(NewNotice(EvConnDown, "a", ""), nil) != nil {
+		t.Errorf("not told by the system: %v", away)
+	}
+}
+
+// TestWithdraw: what nothing ends by itself can be taken back: whoever has it
+// hears so, and another one like it does not go with it. 最近 keeps that it
+// happened.
+func TestWithdraw(t *testing.T) {
+	h := newHarness(t, nil)
+	port, mode := NewNotice(EvTrayFailed, "端口被占用", ""), NewNotice(EvTrayFailed, "切换模式失败", "")
+	h.s.Raise(port)
+	h.s.Raise(mode)
+	h.s.Raise(port)
+	h.s.TakeNotices()
+	h.s.Withdraw(port)
+	ns := h.s.TakeNotices()
+	if len(ns) != 1 || !ns[0].Resolved || !ns[0].Same(port) || ns[0].Same(mode) || !ns[0].System {
+		t.Fatalf("handed out %+v", ns)
+	}
+	if n := len(h.s.Messages().Recent); n != 2 {
+		t.Errorf("%d in 最近, want both", n)
+	}
+	// Not taken yet, it is there no more for who shows what stands.
+	h.s.Raise(port)
+	h.s.Withdraw(port)
+	if ns := StandingNotices(h.s.TakeNotices()); len(ns) != 0 {
+		t.Errorf("still stands: %+v", ns)
+	}
+	// It counts anew.
+	h.s.Raise(port)
+	if ns := h.s.TakeNotices(); len(ns) != 1 || ns[0].Count != 1 {
+		t.Errorf("raised anew: %+v", ns)
+	}
 }

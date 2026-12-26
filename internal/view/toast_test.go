@@ -687,14 +687,11 @@ func TestNoticeWithdrawn(t *testing.T) {
 	}
 }
 
-// TestNoticeButtons: every button an event has does something, but for those
-// whose card is still to come.
+// TestNoticeButtons: every button an event has does something.
 func TestNoticeButtons(t *testing.T) {
 	_, s, _ := newTest(t)
 	s.SetRestartService(func(bool) {})
 	s.versions = &ServiceVersion{Open: func() {}}
-	later := []app.NoticeAction{app.ActDeny, app.ActDetails}
-	tray := app.EvTrayFailed // comes with notifications/T07, which knows what to do again
 	seen := 0
 	table, err := os.ReadFile("../app/events.go")
 	if err != nil {
@@ -703,11 +700,8 @@ func TestNoticeButtons(t *testing.T) {
 	for _, m := range regexp.MustCompile(`EventID = "([^"]+)"`).FindAllSubmatch(table, -1) {
 		n := app.NewNotice(app.EventID(m[1]), "标题", "")
 		for _, a := range n.Actions {
-			if a == app.NoAction || slices.Contains(later, a) || n.Event == tray {
+			if a == app.NoAction || a == app.ActDetails {
 				continue
-			}
-			if a == app.ActOpen && !placeOpens(n.Place) {
-				continue // TestMessageButtons has which these are
 			}
 			seen++
 			if s.noticeAction(n, a) == nil {

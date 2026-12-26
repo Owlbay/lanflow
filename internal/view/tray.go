@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -51,7 +52,13 @@ type tray struct {
 	look          trayart.Look                     // what the icon shows
 	drawn         string                           // look.key() + ink of the icon set last
 	node          string                           // the main group's current node, for the title
-	title         string                           // text beside the icon (macOS)
+	title         string                           // text beside the icon (macOS), as last set
+	rest          string                           // that text but for a flash
+	flash         string                           // what Flash has there for a moment, "" for nothing
+	flashes       int                              // how often it did
+	setText       func(string)                     // sets that text, nil without an icon
+	say           func(sysNote) bool               // has the system tell something, nil for nobody
+	later         func(time.Duration, func())      // time.AfterFunc, replaced in tests
 	tip           string                           // notification area tooltip (Windows)
 	tipAt         time.Time                        // last live speed tooltip update
 	icons         map[groupIconKey]*mygo.MenuIcon  // group icons (traycmd.go)
@@ -126,18 +133,19 @@ func (s *Shell) StartTray() error {
 	if err != nil {
 		return err
 	}
+	tr.say = s.sys.direct
 	s.tray = tr
 	settings.SetMenuBarDark(tr.barDark)
 	return nil
 }
 
 func startTray(h host) (*tray, error) {
-	tr := &tray{h: h}
+	tr := &tray{h: h, later: func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }}
 	t, err := mygo.NewTray(mygo.TrayOptions{ID: "lanflow", ToolTip: "Lanflow"})
 	if err != nil {
 		return nil, err
 	}
-	tr.t = t
+	tr.t, tr.setText = t, t.SetTitle
 	t.OnAppearanceChange(func() {
 		tr.mu.Lock()
 		tr.icons = nil
@@ -308,7 +316,9 @@ func (tr *tray) refresh(force bool) {
 	acc := api.Settings().GlobalShortcut
 	capOn := api.CaptureStatus().Enabled
 	g, ok := mainGroup(px, st)
+	asks := len(tr.h.extraItems()) > 0
 	tr.mu.Lock()
+	tr.look.Ask = asks
 	if st.Core == model.CoreRunning {
 		tr.ranSub = st.CurrentSubscription
 	}
@@ -361,7 +371,7 @@ func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnaps
 	// What only decides an item: 打开抓包…, and whether a start can be given up.
 	fmt.Fprintf(&sig, "%v|%v|", tr.h.hostAPI().Settings().CaptureEnabled, env.CanCancelStart(st, tr.h.hostAPI().CoreDownload()))
 	for _, it := range extra {
-		sig.WriteString(it.Label + ";")
+		sig.WriteString(it.ID + "=" + it.Label + ";") // its click is of that request
 	}
 	// The delays beside the node names are kept out of the signature:
 	// they change one node at a time while a group is tested.
@@ -571,7 +581,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
 				switch {
 				case wanted(it):
-					h.runJob(api.StartCore, i18n.T("内核已启动"))
+					h.runJob(startsCore(api, api.StartCore), i18n.T("内核已启动"))
 				case api.Status().Core == model.CoreStarting:
 					// At once, not by runJob, which may first wait for a
 					// deletion to be carried out (the panel's cancelStart).
@@ -586,12 +596,7 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 			}},
 		{ID: "sysproxy", Label: i18n.T("系统代理"), Type: mygo.MenuItemCheckbox, Checked: run && st.SystemProxy, Disabled: busy, Accelerator: acc,
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				on := wanted(it)
-				msg := i18n.T("系统代理已关闭")
-				if on {
-					msg = i18n.T("系统代理已开启")
-				}
-				h.runJob(func() error { return api.SetSystemProxy(on) }, msg)
+				runSystemProxy(h, wanted(it))
 			}},
 		{ID: "tun", Label: i18n.T("TUN 模式"), Type: mygo.MenuItemCheckbox, Checked: st.TUN, Disabled: busy || st.TUNChanging != "" || env.HelperAsked(api),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
@@ -804,7 +809,7 @@ func (tr *tray) subItems(subs []model.Subscription) []*mygo.MenuItem {
 // (macOS only, docs/design.md §7) while the core runs. Decryption shows as
 // a dot on the icon (docs/capture.md §7.2 指示).
 func (tr *tray) setTitle(st model.Status) {
-	if tr.t == nil || !tr.h.mac() {
+	if tr.setText == nil || !tr.h.mac() {
 		return
 	}
 	tr.mu.Lock()
@@ -813,12 +818,71 @@ func (tr *tray) setTitle(st model.Status) {
 	set := tr.h.hostAPI().Settings()
 	title := trayart.TitleForBar(st, node, set, true)
 	tr.mu.Lock()
-	same := title == tr.title
-	tr.title = title
+	tr.rest = title
+	tr.mu.Unlock()
+	tr.putTitle()
+}
+
+// putTitle sets the text beside the icon to what is there now.
+func (tr *tray) putTitle() {
+	tr.mu.Lock()
+	title := tr.rest
+	if tr.flash != "" {
+		title = tr.flash
+	}
+	same := title == tr.title || tr.closed
+	if !same {
+		tr.title = title
+	}
 	tr.mu.Unlock()
 	if !same {
-		tr.t.SetTitle(title)
+		tr.setText(title)
 	}
+}
+
+const (
+	flashFor  = 2 * time.Second
+	flashLong = 24 // characters: the menu bar has little room
+)
+
+// Flash tells for a moment that what the user did in the panel or with a
+// shortcut is done: beside the icon on macOS, and elsewhere in a notification
+// without a sound, whose place the next one takes. While the panel is open that
+// shows it. Safe from any goroutine.
+func (tr *tray) Flash(text string) {
+	tr.mu.Lock()
+	if tr.closed || tr.panelUI != nil || text == "" {
+		tr.mu.Unlock()
+		return
+	}
+	if !tr.h.mac() {
+		say := tr.say
+		tr.mu.Unlock()
+		if say != nil {
+			say(sysNote{Key: app.NewNotice(app.EvTrayDone, "", "").Key, Title: text, Silent: true})
+		}
+		return
+	}
+	if tr.setText == nil {
+		tr.mu.Unlock()
+		return
+	}
+	tr.flash = env.CutMiddle(text, func(s string) bool { return utf8.RuneCountInString(s) <= flashLong })
+	tr.flashes++
+	n := tr.flashes
+	tr.mu.Unlock()
+	tr.putTitle()
+	tr.later(flashFor, func() {
+		tr.mu.Lock()
+		last := n == tr.flashes
+		if last {
+			tr.flash = ""
+		}
+		tr.mu.Unlock()
+		if last {
+			tr.putTitle()
+		}
+	})
 }
 
 // updateGraph refreshes the traffic graph and compact 2-line speed in the

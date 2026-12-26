@@ -12,11 +12,11 @@ import (
 	"lanflow/internal/model"
 )
 
-// The service process asks for agents' consent with a notification and a
-// tray item, each opening a dialog; no window is involved.
+// The service process asks for agents' consent with a notice and a tray item;
+// where it has no window to open, with a dialog of the system.
 func TestBackgroundConsent(t *testing.T) {
-	b := NewBackground(fake.NewInstant(), BackgroundOptions{})
-	system := spySystem(b.sys)
+	api := fake.NewInstant()
+	b := NewBackground(api, BackgroundOptions{})
 	var mu sync.Mutex // the dialog runs on another goroutine
 	var asked, answers []string
 	choice := 1 // 仅本次
@@ -37,15 +37,15 @@ func TestBackgroundConsent(t *testing.T) {
 		return len(answers)
 	}
 	b.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "claude", Kind: "write", Summary: `SetMode("global")`}, answer)
-	if b.Pending() != 1 || len(system.told()) != 1 {
-		t.Fatalf("pending %d, notified %v", b.Pending(), system.told())
+	if len(b.AgentAsks()) != 1 || len(api.Messages().Pending) != 1 {
+		t.Fatalf("%d requests, in 消息 %d", len(b.AgentAsks()), len(api.Messages().Pending))
 	}
 	items := b.extraItems()
 	if len(items) != 1 || !strings.Contains(items[0].Label, "claude") {
 		t.Fatalf("tray items %v", items)
 	}
 	items[0].Click(items[0], nil) // runs the dialog in a goroutine
-	waitUntil(t, func() bool { return b.Pending() == 0 })
+	waitUntil(t, func() bool { return len(b.AgentAsks()) == 0 })
 	waitUntil(t, func() bool { return count() == 1 })
 	mu.Lock()
 	defer mu.Unlock()
@@ -57,7 +57,7 @@ func TestBackgroundConsent(t *testing.T) {
 	choice = -1
 	mu.Unlock()
 	b.AskAgentConsent(AgentConsent{Client: "ctl", Kind: "sensitive"}, answer)
-	b.decide(b.consents[0])
+	b.decide(b.AgentAsks()[0].ID)
 	mu.Lock()
 	if answers[1] != "deny" || !strings.Contains(asked[1], "允许,拒绝") {
 		t.Fatalf("answers %v, asked %v", answers, asked)
@@ -66,10 +66,10 @@ func TestBackgroundConsent(t *testing.T) {
 	// Withdrawn: no answer, the item goes.
 	mu.Unlock()
 	withdraw := b.AskAgentConsent(AgentConsent{Client: "ctl", Kind: "danger"}, answer)
-	withdraw()
+	withdraw(false)
 	mu.Lock()
-	if b.Pending() != 0 || len(answers) != 2 {
-		t.Fatalf("withdraw: pending %d answers %v", b.Pending(), answers)
+	if len(b.AgentAsks()) != 0 || len(answers) != 2 {
+		t.Fatalf("withdraw: %d requests, answers %v", len(b.AgentAsks()), answers)
 	}
 }
 

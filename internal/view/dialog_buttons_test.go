@@ -94,7 +94,7 @@ var checkedDialogs = []checkedDialog{
 func askConsent(req AgentConsent) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
 	return func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		spySystem(s.sys)
-		s.AskAgentConsent(req, func(string) {})
+		asksInWindow(s, req, func(string) {})
 	}
 }
 

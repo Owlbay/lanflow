@@ -790,6 +790,17 @@ var settledCases = map[EventID]func(t *testing.T){
 		s2.DismissLastCrash()
 		withdrawn(t, h2, EvCrashReport)
 	},
+	EvAgentAsks: func(t *testing.T) { // raised and answered where the user is asked (view.askBook)
+		h := newHarness(t, nil)
+		h.s.Raise(NewNotice(EvAgentAsks, "允许吗？", "").About("a1"))
+		stands(t, h, EvAgentAsks)
+		h.s.SettleAbout(UntilAnswered, "another")
+		if n := len(h.s.Messages().Pending); n != 1 {
+			t.Fatalf("the answer to another request leaves %d", n)
+		}
+		h.s.SettleAbout(UntilAnswered, "a1")
+		withdrawn(t, h, EvAgentAsks)
+	},
 }
 
 // failingSub is a service whose one subscription updates by itself and fails.

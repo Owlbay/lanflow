@@ -786,6 +786,35 @@ func (f *Fake) PushNotice(n app.Notice) {
 	_ = f.toldMessages(changed, nil)
 }
 
+// Raise and SettleAbout are the service's own.
+func (f *Fake) Raise(n app.Notice) { f.PushNotice(n) }
+
+func (f *Fake) SettleAbout(u app.Until, subject string) {
+	f.msgs.mu.Lock()
+	var over []app.Notice
+	for _, n := range f.msgs.stand {
+		if n.Until() == u && n.Subject == subject {
+			over = append(over, n)
+		}
+	}
+	f.msgs.mu.Unlock()
+	for _, n := range over {
+		r := app.NewNotice(n.Event, "", "").About(subject)
+		r.Resolved, r.Since = true, n.Since
+		f.PushNotice(r)
+	}
+}
+
+// Withdraw is the service's own.
+func (f *Fake) Withdraw(n app.Notice) {
+	r := app.NewNotice(n.Event, n.Title, "").About(n.Subject)
+	r.Resolved = true
+	f.mu.Lock()
+	f.notices = append(f.notices, r)
+	f.mu.Unlock()
+	f.emit(app.TopicNotice)
+}
+
 func (f *Fake) TakeNotices() []app.Notice {
 	f.mu.Lock()
 	defer f.mu.Unlock()

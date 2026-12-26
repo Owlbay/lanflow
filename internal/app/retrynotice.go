@@ -49,7 +49,7 @@ func (s *Service) RetryNotice(ev EventID, subject string) (err error) {
 		err = errors.New(after.Title)
 	}
 	if after.Count != before.Count {
-		return AsTold(err) // raised again
+		return asToldBy(after, err) // raised again
 	}
 	return err
 }

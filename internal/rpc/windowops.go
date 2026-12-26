@@ -29,6 +29,12 @@ import (
 //     process, which holds them (hotkey.Registrar of the settings page).
 //   - TrayDark(): whether the menu bar the tray's icon is on is dark, for the
 //     settings page's preview of it.
+//   - AgentAsks(), AnswerAgent(id, answer), GotAgent(id), MissedAgent(id),
+//     SawAgent(id): the agents' requests that wait for the user, who answers them in the window
+//     (specs/notifications §8). An agent that could call one would allow itself
+//     what it asks for.
+//   - RetryTray(): does again what failed last of the menu bar icon's panel, its
+//     menu and the shortcuts, which the service process has.
 //   - CacheUsage(), CleanCaches(): the optional cache API (设置 › 数据).
 
 // Host is what the window ops need of the serving process.
@@ -48,6 +54,34 @@ type TrayHost interface {
 	// TrayDark reports whether the bar the tray's icon is on is dark; known
 	// is false while there is no tray.
 	TrayDark() (dark, known bool)
+}
+
+// AgentHost is the optional side of a Host that asks the user about the agents'
+// requests.
+type AgentHost interface {
+	// AgentAsks are the requests that wait for an answer, oldest first.
+	AgentAsks() []app.AgentAsk
+	// AnswerAgent answers the request id with an Answer; ok is false for one
+	// that waits no longer.
+	AnswerAgent(id, answer string) (ok bool)
+	// GotAgent is told that the window has the request id, and shows it, if after
+	// others: no dialog of the system is to ask in its place. ok is false for
+	// one that waits no longer.
+	GotAgent(id string) (ok bool)
+	// MissedAgent is told that the window was asked to show the request id and
+	// cannot: a dialog of the system asks. It does not wait for the answer.
+	MissedAgent(id string)
+	// SawAgent is told that the user can see the request id in the window; ok
+	// is false for one that waits no longer.
+	SawAgent(id string) (t app.AgentTime, ok bool)
+}
+
+// RetryHost is the optional side of a Host whose tray and shortcuts do things
+// that can fail.
+type RetryHost interface {
+	// RetryTray does again what failed last. That it goes wrong again is told as
+	// the first time.
+	RetryTray() error
 }
 
 // FrontHost is the optional side of a Host that shows the system's
@@ -144,6 +178,82 @@ func init() {
 			}
 			dark, known := h.TrayDark()
 			return []any{dark, known}, nil
+		})
+	agentHost := func(s *Server) (AgentHost, error) {
+		h, ok := s.o.Host.(AgentHost)
+		if !ok {
+			return nil, &Error{Code: CodeNoMethod, Message: i18n.Tf("这个 Lanflow 进程不提供 %s", "AgentAsks")}
+		}
+		return h, nil
+	}
+	windowOp("AgentAsks", "AgentAsks lists the agents' requests that wait for the user's answer, oldest first.",
+		nil, []string{"[]app.AgentAsk"}, true,
+		func(s *Server, _ *session, _ []json.RawMessage) (any, error) {
+			h, err := agentHost(s)
+			if err != nil {
+				return nil, err
+			}
+			return []any{h.AgentAsks()}, nil
+		})
+	windowOp("AnswerAgent", "AnswerAgent answers the request id with \"once\", \"always\" or \"deny\"; false when it waits no longer.",
+		[]Param{{Name: "id", Type: "string"}, {Name: "answer", Type: "string"}}, []string{"bool"}, true,
+		func(s *Server, _ *session, args []json.RawMessage) (any, error) {
+			h, err := agentHost(s)
+			if err != nil {
+				return nil, err
+			}
+			var id, answer string
+			_ = json.Unmarshal(args[0], &id)
+			_ = json.Unmarshal(args[1], &answer)
+			switch Answer(answer) {
+			case AnswerOnce, AnswerAlways, AnswerDeny:
+			default:
+				return nil, &Error{Code: CodeInvalidParams, Message: "AnswerAgent: " + answer}
+			}
+			return []any{h.AnswerAgent(id, answer)}, nil
+		})
+	windowOp("GotAgent", "GotAgent tells that the window has the request id and shows it, if after others, so that no dialog of the system is to; its time does not run by that. False when it waits no longer.",
+		[]Param{{Name: "id", Type: "string"}}, []string{"bool"}, true,
+		func(s *Server, _ *session, args []json.RawMessage) (any, error) {
+			h, err := agentHost(s)
+			if err != nil {
+				return nil, err
+			}
+			var id string
+			_ = json.Unmarshal(args[0], &id)
+			return []any{h.GotAgent(id)}, nil
+		})
+	windowOp("MissedAgent", "MissedAgent tells that the window was asked to show the request id and cannot, so that a dialog of the system asks.",
+		[]Param{{Name: "id", Type: "string"}}, nil, true,
+		func(s *Server, _ *session, args []json.RawMessage) (any, error) {
+			h, err := agentHost(s)
+			if err != nil {
+				return nil, err
+			}
+			var id string
+			_ = json.Unmarshal(args[0], &id)
+			h.MissedAgent(id)
+			return nil, nil
+		})
+	windowOp("SawAgent", "SawAgent tells that the user can see the request id, whose time runs from then on at the latest; false when it waits no longer.",
+		[]Param{{Name: "id", Type: "string"}}, []string{"app.AgentTime", "bool"}, true,
+		func(s *Server, _ *session, args []json.RawMessage) (any, error) {
+			h, err := agentHost(s)
+			if err != nil {
+				return nil, err
+			}
+			var id string
+			_ = json.Unmarshal(args[0], &id)
+			t, ok := h.SawAgent(id)
+			return []any{t, ok}, nil
+		})
+	windowOp("RetryTray", "RetryTray does again what failed last of the tray and the shortcuts.", nil, nil, true,
+		func(s *Server, _ *session, _ []json.RawMessage) (any, error) {
+			h, ok := s.o.Host.(RetryHost)
+			if !ok {
+				return nil, &Error{Code: CodeNoMethod, Message: i18n.Tf("这个 Lanflow 进程不提供 %s", "RetryTray")}
+			}
+			return []any{}, h.RetryTray()
 		})
 	windowOp("CacheUsage", "CacheUsage reports the caches on disk (设置 › 数据); empty when the service has none.",
 		nil, []string{"[]app.CacheItem"}, false,

@@ -454,7 +454,7 @@ func (q *notes) run(c *ui.Context, list []*shownNote, hold, front bool) {
 		}
 	}
 	for _, m := range list {
-		if m.Left != nil {
+		if m.Left != nil && (m.Runs == nil || m.Runs()) {
 			left, _ := m.Left()
 			second(left)
 		}

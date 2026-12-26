@@ -166,15 +166,20 @@ type Shell struct {
 	invalidOpen  bool
 	recovery     bool
 	recoveryHit  bool
-	recoveryBusy bool          // an answer of the recovery prompt is being applied
-	consents     []*consentReq // agents waiting for the user (agents.go)
-	consentOpen  bool
-	fb           feedbackDialog // 反馈问题 and the crash prompt (feedback.go)
-	pal          palette        // the global search, ⌘K (palette.go)
-	gate         consentGate    // the disclaimer of the first run (shell_disclaimer.go)
-	hiddenOnce   bool
-	hiddenFlag   string // file that records the tray notice was shown (ConfigDir); "" = memory only
-	updateStamp  string // file that records the last launch-time update check; "" = check every launch
+	recoveryBusy bool      // an answer of the recovery prompt is being applied
+	agents       agentView // the agents' requests (agents.go)
+	book         *askBook  // which this process has, nil with Remote
+	// askNative is messageBox once there is a window (Attach), nil before and in
+	// tests, for a request the window does not get to show (bringAsk).
+	askNative   func(title, body string, buttons []string, cancel int) int
+	jobs        *trayJobs      // of its tray and shortcuts, likewise
+	fb          feedbackDialog // 反馈问题 and the crash prompt (feedback.go)
+	pal         palette        // the global search, ⌘K (palette.go)
+	gate        consentGate    // the disclaimer of the first run (shell_disclaimer.go)
+	gated       atomic.Bool    // it is in the way of what the window has to tell (inFront)
+	hiddenOnce  bool
+	hiddenFlag  string // file that records the tray notice was shown (ConfigDir); "" = memory only
+	updateStamp string // file that records the last launch-time update check; "" = check every launch
 
 	keys           *keys           // global shortcuts registered by this process (keys.go)
 	restartService func(old bool)  // SetRestartService
@@ -257,8 +262,21 @@ func New(api app.API, opts Options) *Shell {
 	s.later = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 	s.sys.pending = pendingKeys(api)
 	s.unseen.Store(opts.Headless)
+	if opts.Remote {
+		s.agents.host, _ = api.(askHost)
+	} else {
+		s.book = &askBook{tells: noticerOf(api), changed: s.asksChanged}
+		s.agents.host = ownAsks{s.book}
+		s.jobs = &trayJobs{tells: s.book.tells, front: s.inFront, flash: s.flash, beside: opts.Mac}
+		s.sys.told = func(ask string) { s.book.saw(ask) }
+		s.sys.untold = func(ask string) {
+			s.ShowWindow()
+			s.bringAsk(ask, true)
+		}
+	}
 	s.keys = newKeys(s)
 	s.gate = consentGate{due: api.UIState().DisclaimerAccepted < model.DisclaimerVersion, quit: s.quit}
+	s.gated.Store(s.gate.due && !opts.Mobile)
 	s.env = &env.Env{
 		API:       api,
 		ProcIcons: procicon.New(api),
@@ -339,6 +357,9 @@ func New(api app.API, opts Options) *Shell {
 	s.openMessages = s.OpenMessages
 	s.off = api.OnChange(s.onChange)
 	s.onChange(app.TopicNotice) // those from before the window
+	if opts.Remote {
+		s.listAsks()
+	}
 	return s
 }
 
@@ -458,6 +479,7 @@ func (s *Shell) Attach(win *mygo.Window) {
 	win.OnRestore(func() { s.setBackground(false) })
 	s.opens(win.IsFocused)
 	s.sys.start(systemShow, systemRemove) // now that it knows of the window
+	s.askNative = messageBox
 }
 
 const (
@@ -515,12 +537,13 @@ func (s *Shell) look(left time.Duration) {
 	})
 }
 
-// inFront reports whether the user is at the window. Safe from any goroutine.
+// inFront reports whether the user is at the window, and it can tell what there
+// is: with the disclaimer in the way it cannot. Safe from any goroutine.
 func (s *Shell) inFront() bool {
 	if s.opts.Mobile { // no window events there
 		return !s.hidden.Load() && !s.unseen.Load()
 	}
-	return s.active.Load() && !s.hidden.Load() && !s.unsure.Load()
+	return s.active.Load() && !s.hidden.Load() && !s.unsure.Load() && !s.gated.Load()
 }
 
 // setActive is told whether the window has the focus.
@@ -749,6 +772,9 @@ func (s *Shell) onChange(t app.Topic) {
 		s.env.ProcIcons.Changed()
 	case app.TopicPerms:
 		s.sys.permissionChanged()
+		if s.agents.any.Load() { // their time stands still as the system asks for one
+			s.listAsks()
+		}
 		s.onUI(s.env.ResumePermitted)
 	case app.TopicCapture:
 		s.sbCapDirty.Store(true)
@@ -855,7 +881,7 @@ func (s *Shell) run(job func() error, okMsg string) {
 		err := job()
 		switch {
 		case app.Told(err): // by a notice
-		case errors.Is(err, app.ErrAuthCanceled): // the user knows
+		case errors.Is(err, app.ErrAuthCanceled), errors.Is(err, app.ErrDelayTestsCancelled): // the user knows
 		case errors.Is(err, app.ErrLocalNetwork): // with the way to the system settings
 			s.env.ToastError(err)
 		case err != nil:
@@ -1022,6 +1048,9 @@ func (s *Shell) takeNotices() {
 	}
 	s.mu.Unlock()
 	if s.opts.Remote {
+		if slices.ContainsFunc(ns, func(n app.Notice) bool { return n.Event == app.EvAgentAsks }) {
+			s.listAsks()
+		}
 		return // the service process tells the system itself
 	}
 	for _, n := range ns {
@@ -1187,6 +1216,7 @@ func (s *Shell) View(c *ui.Context) {
 	}
 	s.dialogs(c, st)
 	s.paletteDialog(c)
+	s.consentDialog(c)
 	s.toastView(c)
 }
 
@@ -1239,6 +1269,7 @@ func (s *Shell) drain(c *ui.Context) {
 	for _, n := range notices {
 		s.handleNotice(c, n)
 	}
+	s.askCards(c)
 	s.serviceAway(c)
 	for _, tr := range toasts {
 		s.showNote(c, tr, nil)
@@ -1292,6 +1323,7 @@ func (s *Shell) showNote(c *ui.Context, n env.Note, notice *app.Notice) {
 func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
 	switch {
 	case n.Resolved:
+	case n.Event == app.EvAgentAsks: // askCards
 	case n.Event == app.EvRecovery:
 		s.recovery = !s.opts.Mobile
 	case n.Form == app.FormNone || n.Form == app.FormBadge:

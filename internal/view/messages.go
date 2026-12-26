@@ -420,6 +420,9 @@ type messageLook struct {
 // messageRow is a message: with its buttons, and 忽略, while it is pending.
 func (s *Shell) messageRow(c *ui.Context, m app.Message, pending, first bool, look messageLook) {
 	k, z, v := env.Tokens(c), env.Sizes(c), &s.msgs
+	if pending && m.Event == app.EvAgentAsks {
+		s.sawAsk(m.Subject)
+	}
 	type swipe struct {
 		off   ui.Point
 		shown float32 // where the row was drawn last
@@ -729,6 +732,8 @@ func (s *Shell) missedNotice(missed []app.Notice, first bool) (best app.Notice, 
 	for _, n := range from {
 		switch {
 		case n.Resolved || n.Event == app.EvRecovery: // it has a dialog of its own (dialogs)
+			continue
+		case n.Event == app.EvAgentAsks: // askCards
 			continue
 		case n.Form != app.FormCard && n.Form != app.FormDialog || n.Record == app.RecordNone: // it shows beside (openWith)
 			continue

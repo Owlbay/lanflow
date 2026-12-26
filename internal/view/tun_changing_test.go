@@ -78,6 +78,9 @@ func TestTUNChanging(t *testing.T) {
 
 	b := NewBackground(api, BackgroundOptions{Mac: true, ShowWindow: func(arg string) { t.Errorf("opened the window for %q", arg) }})
 	told := spySystem(b.sys).told
+	b.jobs.tells = tellsBoth{api.Fake, b}
+	flashed := make(chan string, 9)
+	b.jobs.flash = func(text string) { flashed <- text }
 	panel := newSketchTester(t, newTrayPanel(&tray{h: b}, b).View, trayPanelWidth, 550)
 
 	switches := []struct {
@@ -115,11 +118,12 @@ func TestTUNChanging(t *testing.T) {
 		start func()
 		on    bool
 		err   error
+		done  string // beside the icon
 	}{
-		{"on in the panel", func() { tap(1) }, true, nil},
-		{"off in 设置", func() { tap(0) }, false, nil},
-		{"on by the shortcut without a window", func() { b.keys.run(model.ShortcutTUN) }, true, errors.New("另一个 TUN 正在运行")},
-		{"on by an agent", func() { go func() { _ = api.SetTUN(true) }() }, true, nil},
+		{"on in the panel", func() { tap(1) }, true, nil, "TUN 模式已开启"},
+		{"off in 设置", func() { tap(0) }, false, nil, ""},
+		{"on by the shortcut without a window", func() { b.keys.run(model.ShortcutTUN) }, true, errors.New("另一个 TUN 正在运行"), ""},
+		{"on by an agent", func() { go func() { _ = api.SetTUN(true) }() }, true, nil, ""},
 	} {
 		was, _ := api.count()
 		before := len(told())
@@ -139,8 +143,9 @@ func TestTUNChanging(t *testing.T) {
 		b.setTUN(!tc.on) // the menu of the tray
 		s.runShortcut(model.ShortcutTUN)
 		// Calls that were on their way when the other one came first.
-		if err := switchTUN(api, !tc.on); err != nil {
-			t.Errorf("%s: the tray would tell of %v", tc.name, err)
+		b.jobs.run(func() error { return api.SetTUN(!tc.on) }, "refused")
+		if n := len(told()); n != before {
+			t.Errorf("%s: the tray tells of it: %q", tc.name, told()[before:])
 		}
 		time.Sleep(20 * time.Millisecond) // for another one to show
 		if n, refused := api.count(); n-was != 1 || refused == 0 {
@@ -162,6 +167,14 @@ func TestTUNChanging(t *testing.T) {
 			want++
 		}
 		soon(tc.name+": wrong notifications", func() bool { return len(told()) == want })
+		if tc.done != "" { // by the tray, which says so
+			if got := <-flashed; got != i18n.T(tc.done) {
+				t.Errorf("%s: beside the icon %q, want %q", tc.name, got, tc.done)
+			}
+		}
+		if len(flashed) != 0 {
+			t.Errorf("%s: beside the icon %q", tc.name, <-flashed)
+		}
 	}
 	if window.HasText(app.ErrTUNChanging.Error()) {
 		t.Errorf("the window tells of a refused call: %q", window.Texts())

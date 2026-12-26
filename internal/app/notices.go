@@ -123,6 +123,27 @@ func (s *Service) SettleAbout(u Until, subject string) {
 	s.emitNotices(s.settle(func(n Notice) bool { return n.Until() == u && n.Subject == subject }, false))
 }
 
+// Withdraw takes back n, which nothing ends by itself (UntilNever), wherever it
+// still shows. What the messages keep of it happened, and stays. Locks as for
+// Raise.
+func (s *Service) Withdraw(n Notice) {
+	st := &s.notes
+	st.mu.Lock()
+	if m, ok := st.live[n.id()]; ok && m.Same(n) {
+		delete(st.live, n.id())
+	}
+	st.queue = queueNotice(st.queue, withdrawal(n, s.d.now()))
+	st.mu.Unlock()
+	s.emitNotices(true, false)
+}
+
+// withdrawal says at now that n is over.
+func withdrawal(n Notice, now time.Time) Notice {
+	r := NewNotice(n.Event, n.Title, "").About(n.Subject) // the title tells it from others like it (Same)
+	r.Resolved, r.Since, r.At = true, now, now
+	return r
+}
+
 // settle withdraws the notices that are over. With replaced the system shows
 // something else in their place by now, which is to stay (Notice.System). What
 // it returns is for emitNotices.

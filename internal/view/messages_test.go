@@ -764,16 +764,9 @@ func TestMessageSays(t *testing.T) {
 	}
 }
 
-// TestMessageButtons: every button of the notices that wait does something,
-// but those whose card is still to come.
+// TestMessageButtons: every button of the notices that wait does something.
 func TestMessageButtons(t *testing.T) {
 	_, s, _ := newTest(t)
-	later := map[app.NoticeAction]string{
-		app.ActDeny: "notifications/T07", // agent.asks
-	}
-	nowhere := map[app.NoticePlace]string{
-		app.PlaceAgentAsks: "notifications/T07",
-	}
 	for _, ev := range []app.EventID{
 		app.EvVPNDown, app.EvVPNTaken, app.EvConnUnstable, app.EvConnDown, app.EvConnStuck, app.EvHelperSilent, app.EvHelperReinstall,
 		app.EvTUNFailed, app.EvProxyLost, app.EvDNSNotRestored, app.EvDNSNotSet, app.EvRollback, app.EvRecovery, app.EvExitNode, app.EvTailscaleLogin,
@@ -785,13 +778,7 @@ func TestMessageButtons(t *testing.T) {
 			t.Errorf("%s does not wait", ev)
 		}
 		for _, a := range n.Actions {
-			if a == app.ActOpen && nowhere[n.Place] != "" {
-				if s.noticeAction(n, a) != nil {
-					t.Errorf("%s: a button that leads nowhere", ev)
-				}
-				continue
-			}
-			if a == app.NoAction || a == app.ActDetails || later[a] != "" {
+			if a == app.NoAction || a == app.ActDetails {
 				continue
 			}
 			if s.noticeAction(n, a) == nil {

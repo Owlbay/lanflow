@@ -202,6 +202,11 @@ type DialogOptions struct {
 	// of that: 「保存到文件…」 beside 「发送」.
 	Cancel   string
 	OnCancel func()
+	// Answers tells that closing the dialog is an answer too. An Escape held down
+	// since before it came gives none, nor does a click outside for settleTime: the
+	// second of two that opened it. While Still, as it came by itself, it takes
+	// no click and nothing closes it, a press that began then neither.
+	Answers, Still bool
 	// Unsaved tells that the dialog holds changes: whatever closes it but
 	// 取消, the × too, asks 「放弃修改？」 first.
 	Unsaved bool
@@ -234,6 +239,7 @@ type dialogAsk struct {
 // dialogShown is what the last build of a dialog had.
 type dialogShown struct {
 	layer   int
+	came    time.Time // when the dialog did
 	entered time.Time // when layer came
 	step    float32   // from where: 1 the right, -1 the left
 	outside bool      // it was dismissed by a press outside
@@ -296,7 +302,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 	p := panel(c, open, sheet, func(back, p ui.Element, in panelInset) {
 		p.Label(o.Title)
 		ask = ui.Local(p, "ask", func() dialogAsk { return dialogAsk{} })
-		shown = ui.Local(p, "shown", func() dialogShown { return dialogShown{layer: o.Layer} })
+		shown = ui.Local(p, "shown", func() dialogShown { return dialogShown{layer: o.Layer, came: c.Now()} })
 		shown.outside = back.Clicked()
 		fresh := p.LayoutBounds().H == 0
 		if o.Layer != shown.layer {
@@ -318,10 +324,12 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 		p.Transition(grow)
 		soon := shown.step != 0 && since < settleTime
 		if soon {
+			c.After(settleTime - since)
+		}
+		if soon || o.Still {
 			// The backdrop takes the press in place of what is in it, and the
 			// focus stays where it is. The content scrolls all the same.
 			back.KeepFocus().HandleInput(func(ev ui.InputEvent) bool { return ev.Kind == ui.InputPointerDown })
-			c.After(settleTime - since)
 		}
 		shown.soon = soon
 		f := &dialogFrame{panel: p, layer: o.Layer, fresh: fresh, enter: o.Enter && o.OK != nil}
@@ -468,7 +476,8 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 	if gone := p.Dismissed() || pulled; gone {
 		*open = true
 		switch {
-		case busy, shown.outside && shown.soon:
+		case busy, o.Still, shown.outside && shown.soon, o.Answers && !shown.outside && c.ShortcutRepeated(),
+			o.Answers && shown.outside && c.Now().Sub(shown.came) < settleTime:
 		case o.Back != nil && !pulled && !shown.outside:
 			goBack()
 		default:

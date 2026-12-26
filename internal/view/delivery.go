@@ -57,6 +57,11 @@ type delivery struct {
 	// pending are the keys of what waits for the user in 消息, nil for none to
 	// follow (messagesChanged).
 	pending func() []string
+	// told is called as the system shows an agent's request, and untold for one
+	// that nobody shows: the window is not in front, and the system does not
+	// take it. That opens the window (specs/notifications §8), and never asks
+	// for the permission.
+	told, untold func(ask string)
 
 	// Replaced in tests.
 	now   func() time.Time
@@ -91,7 +96,7 @@ type shownNotice struct {
 }
 
 func newDelivery(allowed func() app.PermissionState) *delivery {
-	return &delivery{allowed: allowed, now: time.Now, after: func(d time.Duration, fn func()) { time.AfterFunc(d, fn) },
+	return &delivery{allowed: allowed, told: func(string) {}, untold: func(string) {}, now: time.Now, after: func(d time.Duration, fn func()) { time.AfterFunc(d, fn) },
 		work: func(fn func()) { go fn() }, shown: map[string]shownNotice{}, gone: map[string]bool{}}
 }
 
@@ -258,13 +263,23 @@ func (d *delivery) noWindow() {
 	})
 }
 
+// inFront reports whether the window is in front, as far as is known.
+func (d *delivery) inFront() bool {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.front
+}
+
 // permissionChanged decides anew what waited for the permission to be known.
 func (d *delivery) permissionChanged() { d.with(func() {}) }
 
 // decide tells the system of what is its to tell. Under the lock.
 func (d *delivery) decide() {
 	now := d.now()
-	late := func(h heldNotice) bool { return h.window && now.Sub(h.at) > focusLag }
+	had := func(h heldNotice) bool { return h.window && now.Sub(h.at) > focusLag }
+	// An agent's request is told again as the window leaves the front: it waits
+	// for a minute only.
+	late := func(h heldNotice) bool { return had(h) && h.Event != app.EvAgentAsks }
 	if d.front {
 		for i := range d.held {
 			d.held[i].window = true
@@ -277,6 +292,14 @@ func (d *delivery) decide() {
 	}
 	d.held = slices.DeleteFunc(d.held, late) // the window had it
 	st := d.allowed()
+	if !st.Given() {
+		d.held = slices.DeleteFunc(d.held, func(h heldNotice) bool {
+			if h.Event == app.EvAgentAsks && !had(h) {
+				d.jobs = append(d.jobs, func() { d.untold(h.Subject) })
+			}
+			return h.Event == app.EvAgentAsks
+		})
+	}
 	if st == perm.Unknown {
 		return // not found out yet (permissionChanged)
 	}
@@ -291,11 +314,11 @@ func (d *delivery) decide() {
 }
 
 // send gives n to the system. The same one again is not told twice while it
-// stands; when it says something else, that takes its place without a sound.
-// Under the lock.
+// stands; when it says something else, that takes its place without a sound. But
+// what the user just did and failed is told each time. Under the lock.
 func (d *delivery) send(n app.Notice) {
 	note := noticeSysNote(n)
-	if m, ok := d.shown[n.Key]; ok && m.Same(n) {
+	if m, ok := d.shown[n.Key]; ok && m.Same(n) && n.Event != app.EvTrayFailed {
 		was := noticeSysNote(m.Notice)
 		if was.Title == note.Title && was.Body == note.Body {
 			return
@@ -309,25 +332,36 @@ func (d *delivery) send(n app.Notice) {
 	d.jobs = append(d.jobs, func() {
 		err := show(note)
 		if err == nil {
+			if n.Event == app.EvAgentAsks {
+				d.told(n.Subject)
+			}
 			return
 		}
 		log.Printf("lanflow: notification %q: %v", note.Title, err)
 		d.mu.Lock()
-		defer d.mu.Unlock()
 		if m, ok := d.shown[n.Key]; ok && m.at.Equal(mine.at) && m.Same(n) {
 			delete(d.shown, n.Key)
+		}
+		d.mu.Unlock()
+		if n.Event == app.EvAgentAsks {
+			d.untold(n.Subject)
 		}
 	})
 }
 
-// direct shows a notification that is no notice's, wherever the window is. It
-// reports whether the system takes them; false shows nothing.
+// direct shows a notification that is no notice's, wherever the window is, in the
+// place of a notice's with its key, if any. It reports whether the system takes
+// them; false shows nothing.
 func (d *delivery) direct(note sysNote) (ok bool) {
 	d.with(func() {
 		if d.show == nil || !d.allowed().Given() {
 			return
 		}
 		ok = true
+		if note.Key != "" { // withdrawing the notice must not take this one
+			delete(d.shown, note.Key)
+			d.gone[note.Key] = true
+		}
 		show := d.show
 		d.jobs = append(d.jobs, func() {
 			if err := show(note); err != nil {
@@ -353,6 +387,10 @@ func noticeSysNote(n app.Notice) sysNote {
 // notification; the notice's key follows (Shell.Open).
 const openNotice = "notice:"
 
+// openAsk begins what the window is asked to open for an agent's request that
+// nothing else can tell the user of; its ID follows.
+const openAsk = "ask:"
+
 // ClickedNotification is what the window is to open (Shell.Open) for a click on
 // the system's notification id, which may be one of an earlier run. ok is false
 // for one that is no notice's.
@@ -377,17 +415,25 @@ func OnNotificationClick(fn func(arg string)) {
 	nativeOnClick(clicked)
 }
 
-// openClicked opens what arg, made by ClickedNotification, is about; false for
-// any other arg.
+// openClicked opens what arg, made by ClickedNotification or with openAsk, is
+// about; false for any other arg. It may come from a link or from the command line
+// as well: an agent's request does not take an answer at once.
 func (s *Shell) openClicked(arg string) bool {
-	key, ok := strings.CutPrefix(arg, openNotice)
-	if ok {
-		s.post(func() {
-			s.closeMessages() // which would cover it
-			s.openPlace(app.PlaceOf(key))
-		})
+	if id, ok := strings.CutPrefix(arg, openAsk); ok {
+		s.bringAsk(id, true)
+		return true
 	}
-	return ok
+	key, ok := strings.CutPrefix(arg, openNotice)
+	if !ok {
+		return false
+	}
+	s.post(s.closeMessages) // which would cover it
+	if id, ok := app.AgentAskOf(key); ok {
+		s.bringAsk(id, true)
+	} else {
+		s.post(func() { s.openPlace(app.PlaceOf(key)) })
+	}
+	return true
 }
 
 // linkPlaces are where a link may lead: they only show something in the window.

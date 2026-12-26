@@ -275,10 +275,14 @@ func (s *Server) client(ctx context.Context) (*remote.Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c.Timeout = 3 * time.Minute // a write may wait for the user's approval
+	c.Timeout = Timeout
 	s.conn = c
 	return c, nil
 }
+
+// Timeout is for how long a call may take: longer than one may wait for the
+// user's approval (rpc.ConsentCap), with time left for what was approved.
+const Timeout = 3 * time.Minute
 
 // maxText bounds a tool result.
 const maxText = 200 << 10

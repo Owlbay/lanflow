@@ -358,10 +358,9 @@ var eventRows = []eventRow{
 	// Also a card while the window is open but not in front, and the window
 	// itself without the permission to notify (§8).
 	{id: EvAgentAsks, key: "agent:", on: onlyDesktop, category: CategoryAsks, level: NoticeDecide, form: FormCard,
-		system: true, record: RecordPending, place: PlaceAgentAsks, actions: [2]NoticeAction{ActDeny, ActOpen}, until: UntilAnswered,
-		waits: "notifications/T07"},
+		system: true, record: RecordPending, place: PlaceAgentAsks, actions: [2]NoticeAction{ActDeny, ActOpen}, until: UntilAnswered},
 	{id: EvAgentTimedOut, key: "agent:", on: onlyDesktop, category: NoCategory, level: NoticeRecord, form: FormNone,
-		record: RecordRecent, place: NoPlace, until: UntilNever, waits: "notifications/T07"},
+		record: RecordRecent, place: NoPlace, until: UntilNever},
 	{id: EvDecryptCrashed, key: "decrypt", category: NoCategory, level: NoticeFailed, form: FormCard, saidOn: []NoticePlace{PlaceCapture},
 		record: RecordRecent, place: PlaceCapture, actions: [2]NoticeAction{ActDecryptOn}, until: UntilDecrypting},
 	{id: EvDecryptTimeUp, key: "decrypt", category: NoCategory, level: NoticeRecord, form: FormNone,
@@ -397,9 +396,9 @@ var eventRows = []eventRow{
 	// On macOS a word beside the icon instead of the notification of a
 	// success (§10 Flash).
 	{id: EvTrayDone, key: "tray", on: onlyDesktop, category: CategoryConn, level: NoticeRecord, form: FormPill,
-		record: RecordNone, place: NoPlace, until: UntilNever, waits: "notifications/T07"},
+		record: RecordNone, place: NoPlace, until: UntilNever},
 	{id: EvTrayFailed, key: "tray", on: onlyDesktop, category: CategoryConn, level: NoticeFailed, form: FormCard,
-		system: true, record: RecordRecent, place: PlaceOverview, actions: [2]NoticeAction{ActRetry}, until: UntilNever, waits: "notifications/T07"},
+		system: true, record: RecordRecent, place: PlaceOverview, actions: [2]NoticeAction{ActRetry}, until: UntilNever},
 }
 
 var eventByID = func() map[EventID]*eventRow {

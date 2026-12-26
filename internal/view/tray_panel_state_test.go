@@ -202,7 +202,7 @@ func TestTrayPanelTUNHelper(t *testing.T) {
 			if a.installs.Load() != 1 || !a.Status().TUN || tt.HasText(tc.text) || tt.HasText("需重装组件") {
 				t.Errorf("after %s: installed %d times, TUN %v, %q", tc.ok, a.installs.Load(), a.Status().TUN, tt.Texts())
 			}
-			if len(h.failed) != 0 || len(h.oks) != 0 {
+			if len(h.failed) != 0 || !slices.Equal(h.oks, []string{"TUN 模式已开启"}) { // which shows once the panel is closed
 				t.Errorf("told of %q %q", h.failed, h.oks)
 			}
 		})

@@ -62,8 +62,19 @@ var shellSnapshots = []snapshot{
 		after(tt, time.Second)
 	}},
 	{name: "banner-chains", page: env.Proxies, prep: chainsBroken},
+	{name: "card-agent", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
+		k := minute()
+		k.t.Left = 42 * time.Second
+		s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "Claude", Kind: "write", Clock: k}, func(string) {})
+		settleToast(tt)
+	}},
+	{name: "dialog-consent-time", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+		k := minute()
+		k.t.Left = 42 * time.Second
+		asksInWindow(s, AgentConsent{Client: "mcp:claude", Agent: "Claude", Kind: "write", Clock: k, Summary: `rules.add {"type":"DOMAIN-SUFFIX","value":"example.com","target":"节点选择"}`}, func(string) {})
+	}},
 	{name: "dialog-consent-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
-		s.AskAgentConsent(AgentConsent{Client: "mcp:claude", Agent: "Claude", Kind: "write", Summary: longText(`rules.add {"type":"DOMAIN-SUFFIX","value":"example.com","target":"节点选择"}`, 30)}, func(string) {})
+		asksInWindow(s, AgentConsent{Client: "mcp:claude", Agent: "Claude", Kind: "write", Summary: longText(`rules.add {"type":"DOMAIN-SUFFIX","value":"example.com","target":"节点选择"}`, 30)}, func(string) {})
 	}},
 	{name: "dialog-invalid-expanded", page: env.Overview, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.handleNotice(nil, invalidNotice(longText("line 42: proxy-groups[1]: proxy 'xx' not found", 12)))

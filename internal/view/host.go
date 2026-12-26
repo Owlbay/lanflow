@@ -1,7 +1,6 @@
 package view
 
 import (
-	"errors"
 	"slices"
 	"time"
 
@@ -24,6 +23,9 @@ type host interface {
 	mac() bool
 	// runJob runs job off the main thread and reports the outcome.
 	runJob(job func() error, okMsg string)
+	// beginJob is runJob for something that begins now and is not a job of its
+	// own: done is to be told that it went well.
+	beginJob() (done func(okMsg string))
 	note(msg string)   // a short confirmation, e.g. 已复制
 	failed(msg string) // an error the user should see
 	// showWindow brings up the window; arg asks it to open something
@@ -51,41 +53,159 @@ const (
 
 // toggleSystemProxy flips the system proxy (tray, shortcut).
 func toggleSystemProxy(h host) {
-	api := h.hostAPI()
-	st := api.Status()
-	on := !(st.Core == model.CoreRunning && st.SystemProxy)
-	msg := i18n.T("系统代理已关闭")
-	if on {
-		msg = i18n.T("系统代理已开启")
-	}
-	h.runJob(func() error { return api.SetSystemProxy(on) }, msg)
+	st := h.hostAPI().Status()
+	runSystemProxy(h, !(st.Core == model.CoreRunning && st.SystemProxy))
 }
 
-// switchTUN is API.SetTUN for the tray panel and for Background: that TUN is
-// being switched already is nothing to tell, the switches show it.
-func switchTUN(api app.API, on bool) error {
-	if err := api.SetTUN(on); !errors.Is(err, app.ErrTUNChanging) {
-		return err
+// runSystemProxy turns the system proxy on or off for the tray or a shortcut.
+func runSystemProxy(h host, on bool) {
+	h.runJob(turnSystemProxy(h.hostAPI(), on), systemProxyDone(on))
+}
+
+// turnSystemProxy is API.SetSystemProxy as a job. Turning it on may have to start
+// the core: when that was called off, neither is on, which is no error of the
+// API's, but nothing to tell as done either.
+func turnSystemProxy(api app.API, on bool) func() error {
+	return func() error {
+		if err := api.SetSystemProxy(on); err != nil || !on || api.Status().SystemProxy {
+			return err
+		}
+		return app.ErrAuthCanceled
 	}
-	return nil
+}
+
+func systemProxyDone(on bool) string {
+	if on {
+		return i18n.T("系统代理已开启")
+	}
+	return i18n.T("系统代理已关闭")
+}
+
+// turnTUN is API.SetTUN as a job, likewise.
+func turnTUN(api app.API, on bool) func() error {
+	return func() error {
+		off := tunCalledOff(api, on)
+		if err := api.SetTUN(on); err != nil || !off() {
+			return err
+		}
+		return app.ErrAuthCanceled
+	}
+}
+
+// tunCalledOff reports, once TUN is turned on, whether the user called off the
+// start of the core that takes, which ran before.
+func tunCalledOff(api app.API, on bool) func() bool {
+	ran := api.Status().Core == model.CoreRunning
+	return func() bool { return on && ran && api.Status().Core != model.CoreRunning }
+}
+
+// tunWent is what env.SetTUN tells how the switch that begins now went, for the
+// tray and the shortcuts.
+func tunWent(h host, on bool, failed func(msg string)) func(err error) {
+	done, off := h.beginJob(), tunCalledOff(h.hostAPI(), on)
+	return func(err error) {
+		switch {
+		case err != nil:
+			failed(err.Error())
+		case !off():
+			done(tunDone(on))
+		}
+	}
+}
+
+// startsCore has job, which starts the core, tell of a start that was called off
+// likewise (turnSystemProxy).
+func startsCore(api app.API, job func() error) func() error {
+	return func() error {
+		if err := job(); err != nil || api.Status().Core == model.CoreRunning {
+			return err
+		}
+		return app.ErrAuthCanceled
+	}
+}
+
+func tunDone(on bool) string {
+	if on {
+		return i18n.T("TUN 模式已开启")
+	}
+	return i18n.T("TUN 模式已关闭")
 }
 
 // ---- the shell as host ----
 
-func (s *Shell) hostAPI() app.API                      { return s.api }
-func (s *Shell) mac() bool                             { return s.opts.Mac }
-func (s *Shell) runJob(job func() error, okMsg string) { s.run(job, okMsg) }
-func (s *Shell) note(msg string)                       { s.toast(env.Note{Title: msg}) }
-func (s *Shell) failed(msg string)                     { s.errorToast(msg, "") }
-func (s *Shell) live() bool                            { return s.win != nil }
-func (s *Shell) quit()                                 { mygo.App.Quit() }
-func (s *Shell) extraItems() []*mygo.MenuItem          { return nil }
-func (s *Shell) showWindow(arg string)                 { s.ShowWindow(); s.Open(arg) }
+func (s *Shell) hostAPI() app.API      { return s.api }
+func (s *Shell) mac() bool             { return s.opts.Mac }
+func (s *Shell) note(msg string)       { s.toast(env.Note{Title: msg}) }
+func (s *Shell) failed(msg string)     { s.errorToast(msg, "") }
+func (s *Shell) live() bool            { return s.win != nil }
+func (s *Shell) quit()                 { mygo.App.Quit() }
+func (s *Shell) showWindow(arg string) { s.ShowWindow(); s.Open(arg) }
 func (s *Shell) setTUN(on bool) {
 	if on && !s.api.TUNHelperInstalled() {
 		s.ShowWindow() // the helper install asks in the window first
 	}
-	env.SetTUN(s.env, on, nil)
+	if s.jobs == nil {
+		env.SetTUN(s.env, on, nil)
+		return
+	}
+	env.SetTUN(s.env, on, tunWent(s, on, s.jobs.fail)) // told where the user is, as runJob's
+}
+
+// runJob is for the tray and the shortcuts; the window's own jobs are Env.Run's.
+func (s *Shell) runJob(job func() error, okMsg string) {
+	if s.jobs == nil {
+		s.run(job, okMsg)
+		return
+	}
+	s.env.Go(func() { s.jobs.run(job, okMsg) })
+}
+
+func (s *Shell) beginJob() func(okMsg string) {
+	if s.jobs == nil {
+		return s.note
+	}
+	n := s.jobs.begin()
+	return func(okMsg string) { s.env.Go(func() { s.jobs.done(n, s.inFront(), okMsg) }) }
+}
+
+// flash is tray.Flash of the tray there is.
+func (s *Shell) flash(text string) {
+	if s.tray != nil {
+		s.tray.Flash(text)
+	}
+}
+
+func (s *Shell) extraItems() []*mygo.MenuItem {
+	if s.book == nil {
+		return nil
+	}
+	return s.book.items(func(id string) {
+		s.ShowWindow()
+		s.bringAsk(id, true)
+	})
+}
+
+// asksChanged is told that the requests this process has did. Safe from any
+// goroutine.
+func (s *Shell) asksChanged() {
+	s.listAsks()
+	if tr := s.tray; tr != nil {
+		s.env.Go(func() { // the main thread may be busy
+			tr.refresh(false)
+			tr.invalidatePanel()
+		})
+	}
+}
+
+// retryTray does again what failed last of the tray and the shortcuts.
+func (s *Shell) retryTray() error {
+	if s.jobs != nil {
+		return s.jobs.retry()
+	}
+	if r, ok := s.api.(interface{ RetryTray() error }); ok {
+		return r.RetryTray()
+	}
+	return nil
 }
 
 // ToggleWindow is the window shortcut: hide (Remote: close) the window
@@ -146,7 +266,10 @@ type serviceAway struct {
 // false) or got it back (Remote).
 func (s *Shell) ServiceConnection(up bool) {
 	if !up {
-		s.post(func() { s.away.on = true }) // since a restart, perhaps (restart)
+		s.post(func() {
+			s.away.on = true // since a restart, perhaps (restart)
+			s.dropAsks()
+		})
 		return
 	}
 	// A new service process: what the old one had asked is void; the
@@ -160,6 +283,7 @@ func (s *Shell) ServiceConnection(up bool) {
 		s.invalid, s.invalidOpen = nil, false
 		s.away = serviceAway{}
 		s.notes.serviceBack()
+		s.listAsks()
 	})
 	s.tellFront()
 }

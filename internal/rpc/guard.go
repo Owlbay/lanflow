@@ -2,6 +2,7 @@ package rpc
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"reflect"
@@ -44,6 +45,15 @@ type Consent struct {
 	// `lanflow mcp` they are Lanflow itself.
 	PID  int
 	Path string
+	// Clock is how long the user has. Whoever asks tells it once the user can
+	// see the request; until then only consentCap runs.
+	Clock Clock
+}
+
+// Clock is the time of a Consent. Safe from any goroutine.
+type Clock interface {
+	Seen()
+	Time() app.AgentTime
 }
 
 // PeerLine is the line of Consent.Summary that names the peer process.
@@ -60,12 +70,24 @@ func PeerLine(pid int, path string) string {
 
 // PromptFunc asks the user and returns the answer; it returns an error
 // when it cannot ask (no window). It may block until the user answers or
-// ctx ends.
+// ctx ends, whose cause is ErrAskTimedOut when the time is up.
 type PromptFunc func(ctx context.Context, c Consent) (Answer, error)
 
-// consentTimeout bounds how long a call waits for the user; the call is
-// refused then, whatever the prompt is doing.
-var consentTimeout = time.Minute
+// consentTimeout is how long the user has from when the request is in sight, and
+// consentCap how long the call waits at most; it is refused then, whatever the
+// prompt is doing (askClock). Tests set others.
+var (
+	consentTimeout = time.Minute
+	consentCap     = ConsentCap
+)
+
+// ConsentCap is consentCap for the clients, whose own timeouts are to be longer:
+// one that gives up first does not hear why, or that it was done after all.
+const ConsentCap = 2 * time.Minute
+
+// ErrAskTimedOut is why the context of a prompt ended as the user did not answer
+// in time; any other cause is that nobody waits for the answer any more.
+var ErrAskTimedOut = errors.New("the user did not answer in time")
 
 // guard applies the permission table of docs/service-split.md §4:
 //
@@ -339,6 +361,9 @@ func (g *guard) ask(ss *session, c Consent) (Answer, error) {
 }
 
 func (g *guard) askLocked(ss *session, c Consent) (Answer, error) {
+	if ss.ctx.Err() != nil { // gone while it waited for its turn
+		return "", refused("等待界面确认超时")
+	}
 	if g.prompt == nil {
 		return "", refused("需要用户授权，但 Lanflow 无法弹出授权窗口（没有界面）")
 	}
@@ -349,8 +374,15 @@ func (g *guard) askLocked(ss *session, c Consent) (Answer, error) {
 		}
 		c.Summary += line
 	}
-	ctx, cancel := context.WithTimeout(ss.ctx, consentTimeout)
-	defer cancel()
+	clock := newAskClock(g.api, consentTimeout, consentCap, time.Now)
+	c.Clock = clock
+	defer g.api.OnChange(func(t app.Topic) {
+		if t == app.TopicPerms {
+			clock.poke()
+		}
+	})()
+	ctx, cancel := context.WithCancelCause(ss.ctx)
+	defer cancel(nil)
 	type result struct {
 		a   Answer
 		err error
@@ -368,8 +400,7 @@ func (g *guard) askLocked(ss *session, c Consent) (Answer, error) {
 		a, err := g.prompt(ctx, c)
 		ch <- result{a, err}
 	}()
-	select {
-	case r := <-ch:
+	answered := func(r result) (Answer, error) {
 		if r.err != nil {
 			if ctx.Err() != nil {
 				return "", refused("等待界面确认超时")
@@ -377,8 +408,30 @@ func (g *guard) askLocked(ss *session, c Consent) (Answer, error) {
 			return "", refused("无法请求用户授权: %v", r.err)
 		}
 		return r.a, nil
-	case <-ctx.Done():
-		return "", refused("等待界面确认超时")
+	}
+	for {
+		left := clock.next()
+		if left <= 0 {
+			select {
+			case r := <-ch: // at the last moment
+				return answered(r)
+			default:
+			}
+			cancel(ErrAskTimedOut)
+			return "", refused("等待界面确认超时")
+		}
+		timer := time.NewTimer(left)
+		select {
+		case r := <-ch:
+			timer.Stop()
+			return answered(r)
+		case <-ctx.Done():
+			timer.Stop()
+			return "", refused("等待界面确认超时")
+		case <-clock.changed:
+			timer.Stop()
+		case <-timer.C:
+		}
 	}
 }
 

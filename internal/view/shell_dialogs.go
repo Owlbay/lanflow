@@ -284,7 +284,6 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 			s.invalid = nil
 		}
 	}
-	s.consentDialog(c)
 	s.feedbackDialogs(c)
 	s.updateDialog(c)
 	// The prompt follows the status: it is up while the question is open

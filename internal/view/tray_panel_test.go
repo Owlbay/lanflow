@@ -1,6 +1,7 @@
 package view
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -40,9 +41,12 @@ func (h *panelTestHost) runJob(job func() error, okMsg string) {
 		go func() { _ = job() }()
 		return
 	}
-	if err := job(); err != nil {
+	if err := job(); err != nil && !errors.Is(err, app.ErrAuthCanceled) { // as trayJobs
 		h.failed = append(h.failed, err.Error())
 	}
+}
+func (h *panelTestHost) beginJob() func(okMsg string) {
+	return func(okMsg string) { h.runJob(func() error { return nil }, okMsg) }
 }
 func (h *panelTestHost) note(msg string)              { h.notes = append(h.notes, msg) }
 func (h *panelTestHost) failedMsg(msg string)         { h.failed = append(h.failed, msg) }
@@ -299,8 +303,9 @@ func TestTrayPanelCancelStart(t *testing.T) {
 	}
 }
 
-// TestTrayPanelMenusAndQuietSwitches: the panel draws its menus itself, and
-// a switch that shows its own outcome reports none.
+// TestTrayPanelMenusAndQuietSwitches: the panel draws its menus itself, and a
+// switch hands over what to say of its outcome, which only shows once the panel
+// is closed (TestFlash).
 func TestTrayPanelMenusAndQuietSwitches(t *testing.T) {
 	api := fake.NewInstant()
 	if err := api.StartCore(); err != nil {
@@ -310,8 +315,8 @@ func TestTrayPanelMenusAndQuietSwitches(t *testing.T) {
 	trayTap(t, tt, "系统代理")
 	trayClick(t, tt, "全局")
 	trayTap(t, tt, "内核开关")
-	if len(h.oks) != 0 {
-		t.Fatalf("success messages: %q", h.oks)
+	if want := []string{"系统代理已关闭", "已切换到全局模式", "内核已停止"}; !slices.Equal(h.oks, want) {
+		t.Fatalf("success messages: %q, want %q", h.oks, want)
 	}
 	trayMore(t, tt, "复制终端代理命令")
 	for _, want := range []string{"bash / zsh", "fish", "PowerShell", "cmd"} {
