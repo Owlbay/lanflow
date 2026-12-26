@@ -211,6 +211,7 @@ func (s *Service) wifiCheck() {
 	st.mu.Lock()
 	st.wifiBarred = false
 	st.mu.Unlock()
+	s.locationStands() // it may have been taken away since
 	s.keepWiFiSeen()
 	ssid, err := s.readWiFi()
 	st.mu.Lock()

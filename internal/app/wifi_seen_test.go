@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 
 	"lanflow/internal/model"
@@ -216,7 +217,7 @@ func TestWiFiSeenFile(t *testing.T) {
 
 	f.Set(perm.Location, perm.Blocked)
 	h.s.recheckPermissions() // no look at the network
-	if !gone() {
+	if !waitFor(gone) {      // a look in the background may be the one to delete it
 		t.Error("there without the permission")
 	}
 	w.join("Home")
@@ -288,6 +289,33 @@ func TestWiFiSeenFileDamaged(t *testing.T) {
 		nextWiFiRun(t, h)
 		if !using(h, home)() {
 			t.Errorf("%q: the manual choice is lost in the run after", data)
+		}
+	}
+}
+
+// TestWiFiTakenAwayMeanwhile: a look at the network that was let through just
+// before the permission was taken away does not bring the file back.
+func TestWiFiTakenAwayMeanwhile(t *testing.T) {
+	h, f := permHarness(t, perm.Allowed)
+	onWiFi(h, "Office")
+	officeRule(t, h)
+	noted(t, h, "Office")
+	for i := range 150 {
+		f.Set(perm.Location, perm.Allowed)
+		h.s.lookAtPermission(perm.Location)
+		h.s.wifiCheck()
+		var wg sync.WaitGroup
+		wg.Go(h.s.wifiCheck)
+		wg.Go(func() {
+			for range i % 40 {
+				runtime.Gosched()
+			}
+			f.Set(perm.Location, perm.Blocked)
+			h.s.lookAtPermission(perm.Location)
+		})
+		wg.Wait()
+		if !waitFor(func() bool { return seenFile(t, h) == nil }) { // another look may be the one to delete it
+			t.Fatalf("round %d: there without the permission", i)
 		}
 	}
 }
