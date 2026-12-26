@@ -151,7 +151,9 @@ type Shell struct {
 
 	mu          sync.Mutex
 	pending     []func()
-	toasts      []env.Note
+	toasts      []queuedNote
+	keeping     int           // failures on their way into 消息 (keepFailure)
+	leaving     chan struct{} // closed as the window goes for good (commit)
 	notices     []app.Notice
 	overNotices []app.Notice // withdrawals of what may show (guarded by mu)
 	notes       notes        // what shows of toasts and notices (shell_notes.go); UI thread
@@ -264,7 +266,7 @@ type Shell struct {
 
 // New builds the shell and all pages over api.
 func New(api app.API, opts Options) *Shell {
-	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}, sys: newDelivery(api.NotificationPermission)}
+	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}, sys: newDelivery(api.NotificationPermission), leaving: make(chan struct{})}
 	s.later = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 	s.sys.wants, s.sys.pending = notifySwitches(api), pendingKeys(api)
 	s.unseen.Store(opts.Headless)
@@ -681,12 +683,29 @@ func (s *Shell) CommitUndo() { s.commit()() }
 
 // commit begins to commit what CommitUndo tells; wait waits for it.
 func (s *Shell) commit() (wait func()) {
+	s.mu.Lock()
+	if !s.isLeaving() {
+		close(s.leaving) // what fails from here on is seen by nobody
+	}
+	s.mu.Unlock()
 	s.env.FlushUndo()
 	s.env.FlushLook()
 	return func() {
 		end := time.Now().Add(undoWait)
 		s.env.WaitUndo(undoWait)
 		s.env.WaitLook(time.Until(end))
+		s.waitKept(keepWait)
+	}
+}
+
+// isLeaving reports whether the window goes for good. The system does not say
+// that it leaves the front then.
+func (s *Shell) isLeaving() bool {
+	select {
+	case <-s.leaving:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -890,10 +909,68 @@ func (s *Shell) post(fn func()) {
 // toast queues the notification n, shown on the next build (from any
 // goroutine).
 func (s *Shell) toast(t env.Note) {
+	q := queuedNote{Note: t}
+	if t.Level == env.Attention && (s.isLeaving() || !s.inFront()) {
+		q.kept = s.keepFailure(t)
+	}
 	s.mu.Lock()
-	s.toasts = append(s.toasts, t)
+	s.toasts = append(s.toasts, q)
 	s.mu.Unlock()
 	s.Redraw()
+}
+
+// queuedNote is a note of the window's own; kept is what 消息 has of it, nil for
+// nothing: its card goes as that opens.
+type queuedNote struct {
+	env.Note
+	kept *app.Notice
+}
+
+// keepWait is the longest quitting waits for the failures it still has to keep.
+const keepWait = 500 * time.Millisecond
+
+// keepFailure puts n in 消息: what the user started here failed once they had
+// left, and its card may go before they read it. Not when the window says a
+// moment later that it is in front: the user has just answered the system's
+// prompt, which had the focus.
+func (s *Shell) keepFailure(n env.Note) *app.Notice {
+	kept := app.Notice{Key: "action", Level: app.NoticeFailed, Form: app.FormCard, Record: app.RecordRecent,
+		Title: n.Title, Detail: n.Detail, Raw: n.Raw, At: time.Now()}
+	s.mu.Lock()
+	s.keeping++
+	s.mu.Unlock()
+	s.goDo(func() {
+		defer func() {
+			s.mu.Lock()
+			s.keeping--
+			s.mu.Unlock()
+		}()
+		if !s.opts.Sync {
+			select {
+			case <-s.leaving:
+			case <-time.After(focusLag):
+			}
+		}
+		if !s.isLeaving() && s.inFront() {
+			return
+		}
+		if err := s.api.KeepMessage(kept); err != nil {
+			log.Printf("lanflow: keep the message of a failure: %v", err)
+		}
+	})
+	return &kept
+}
+
+// waitKept waits for keepFailure, most at most.
+func (s *Shell) waitKept(most time.Duration) {
+	for end := time.Now().Add(most); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		s.mu.Lock()
+		n := s.keeping
+		s.mu.Unlock()
+		if n == 0 {
+			return
+		}
+	}
 }
 
 // run is Env.Run: the job off the UI thread, its outcome as a toast.
@@ -1268,7 +1345,7 @@ func (s *Shell) drain(c *ui.Context) {
 	s.askCards(c)
 	s.serviceAway(c)
 	for _, tr := range toasts {
-		s.showNote(c, tr, nil)
+		s.showNote(c, tr.Note, tr.kept)
 	}
 	if !s.recoveryHit {
 		s.recoveryHit = true

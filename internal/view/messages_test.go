@@ -1164,6 +1164,7 @@ func TestMessagesTakeCards(t *testing.T) {
 	open := func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester, openIt, closeIt func()) {
 		t.Helper()
 		live(tt)
+		s.setActive(true)
 		s.navigate(env.Subs, "")
 		after(tt, time.Second)
 		// One that was ignored is not in 消息, though its card may still show.
@@ -1241,4 +1242,76 @@ func TestMessagesTakeCards(t *testing.T) {
 		api, s, tt = newPhoneSketch(t)
 		open(t, api, s, tt, func() { tapTab(t, tt, "更多"); after(tt, time.Second); click(t, tt, i18n.T("消息|页")) }, func() { s.phoneBack(); tt.Frame() })
 	})
+}
+
+// TestFailureKeptWhenAway: what the user did in the window and what fails once
+// they have left it is in 最近, for its card may go unread; what fails in front of
+// them, and what goes well, is not.
+func TestFailureKeptWhenAway(t *testing.T) {
+	api, s, tt := newSketch(t)
+	boom := errors.New("disk full")
+	for _, tc := range []struct {
+		name  string
+		front bool
+		err   error
+		want  int
+	}{{"in front", true, boom, 0}, {"away, done", false, nil, 0}, {"away", false, boom, 1}} {
+		t.Run(tc.name, func(t *testing.T) {
+			before := len(api.Messages().Recent)
+			s.setActive(tc.front)
+			s.env.Try("设置没有保存", func() error { return tc.err }, func() { s.note("已保存") })
+			tt.Frame()
+			got := api.Messages()
+			if len(got.Recent)-before != tc.want || len(got.Pending) != 0 {
+				t.Fatalf("recent %+v, pending %+v", got.Recent, got.Pending)
+			}
+			if tc.want == 1 && (got.Recent[0].Title != "设置没有保存" || got.Recent[0].Raw != "disk full" || got.Recent[0].Level != app.NoticeFailed) {
+				t.Errorf("kept %+v", got.Recent[0])
+			}
+			if tc.want == 0 {
+				return
+			}
+			if len(s.notes.cards) != 1 {
+				t.Fatalf("%d cards, want one for when they are back", len(s.notes.cards))
+			}
+			// Back, it is not said twice: 消息 has it instead of the card.
+			s.setActive(true)
+			clickBell(t, tt)
+			after(tt, time.Second)
+			if len(s.notes.cards) != 0 || !tt.HasText("设置没有保存") {
+				t.Errorf("with 消息 open: %d cards, %q", len(s.notes.cards), tt.Texts())
+			}
+		})
+	}
+}
+
+// TestFailureKeptAsItCloses: a deletion that the closing window carries out, and
+// that fails, is in 消息 by the time Close returns: then the window's process
+// ends. The window is still said to be in front.
+func TestFailureKeptAsItCloses(t *testing.T) {
+	api := fake.NewInstant()
+	s := New(api, Options{Mac: true, Remote: true})
+	s.setActive(true)
+	s.env.Undoable(deletionOf("A", errors.New("disk full")).Undo)
+	s.Close()
+	if got := api.Messages().Recent; len(got) != 1 || got[0].Level != app.NoticeFailed {
+		t.Errorf("kept %+v", got)
+	}
+}
+
+// TestRefusalNotKept: the user who answers the system's prompt with no has the
+// window in front again only after the answer. That is not kept, for they know.
+func TestRefusalNotKept(t *testing.T) {
+	for _, back := range []bool{true, false} {
+		api := fake.NewInstant()
+		s := New(api, Options{Mac: true})
+		t.Cleanup(s.Close)
+		s.setActive(false)
+		s.toast(env.Note{Level: env.Attention, Title: "钥匙串没有授权"})
+		s.setActive(back)
+		s.waitKept(5 * time.Second)
+		if got := len(api.Messages().Recent); (got == 0) != back {
+			t.Errorf("back %v: %d kept", back, got)
+		}
+	}
 }
