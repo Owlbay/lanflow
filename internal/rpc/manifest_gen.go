@@ -141,7 +141,8 @@ var apiMethods = []Method{
 	{Name: "CoreReleases", Params: []Param{{Name: "channel", Type: "string"}, {Name: "refresh", Type: "bool"}}, Results: []string{"[]model.CoreRelease"}, Error: true, Level: LevelRead, Doc: "CoreReleases lists the newest releases of channel (model.CoreChannelStable / CoreChannelAlpha) for this OS/arch, newest first, from GitHub; the list is cached for about an hour unless refresh. Blocks on the network."},
 	{Name: "InstalledCores", Results: []string{"[]model.InstalledCore"}, Level: LevelRead, Doc: "InstalledCores is a cheap read: the bundled core first, then every installed version, newest first (TopicCores)."},
 	{Name: "InstallCore", Params: []Param{{Name: "channel", Type: "string"}, {Name: "version", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "InstallCore downloads version of channel (\"\" = the newest) into the data directory and verifies it (mihomo -v, and -t against the current runtime config) without switching to it; progress is published through CoreDownload / TopicCoreDownload."},
-	{Name: "UseCore", Params: []Param{{Name: "version", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "UseCore switches the running core to the installed version (\"\" = bundled) with a fast stop/start on the same config, controller and ports; the system proxy is left alone. On failure the previous core is restored and started again."},
+	{Name: "UseCore", Params: []Param{{Name: "version", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "UseCore switches the running core to the installed version (\"\" = bundled) with a fast stop/start on the same config, controller and ports; the system proxy is left alone. On failure the previous core is restored and started again. With TUN on, a core the helper has not accepted yet needs the user: nothing is changed then, and the AuthError (perm.RegisterCore) says so. The window goes on with SwitchCore."},
+	{Name: "SwitchCore", Params: []Param{{Name: "version", Type: "string"}}, Error: true, Level: LevelUI, Doc: "SwitchCore is UseCore for what the user clicked just now: the system prompts for the helper to accept the core, while the one in use runs on, and the switch follows. It ends like RunPermissionOp. Window only."},
 	{Name: "RemoveCore", Params: []Param{{Name: "version", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "RemoveCore deletes an installed version; the active and the bundled core are refused."},
 	{Name: "CheckCoreUpdate", Results: []string{"model.CoreUpdateInfo"}, Error: true, Level: LevelRead, Doc: "CheckCoreUpdate looks for a newer version in Settings.CoreChannel."},
 	{Name: "CoreDownload", Results: []string{"model.CoreDownload"}, Level: LevelRead, Doc: "CoreDownload is a cheap read of the download progress (TopicCoreDownload)."},
@@ -605,6 +606,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.InstallCore(args[0].Interface().(string), args[1].Interface().(string))
 	case "UseCore":
 		return []any{}, api.UseCore(args[0].Interface().(string))
+	case "SwitchCore":
+		return []any{}, api.SwitchCore(args[0].Interface().(string))
 	case "RemoveCore":
 		return []any{}, api.RemoveCore(args[0].Interface().(string))
 	case "CheckCoreUpdate":

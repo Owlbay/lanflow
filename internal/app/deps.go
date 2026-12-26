@@ -114,6 +114,10 @@ type helperAPI interface {
 	// Check requires.
 	SetBundled(ctx context.Context, path string) error
 	Install(ctx context.Context, o helper.InstallOptions) error
+	// Register has the installed helper accept another core beside the one it
+	// runs; helper.ErrCannotRegister, before any prompt, when only Install will
+	// do.
+	Register(ctx context.Context, o helper.InstallOptions) error
 	Uninstall(ctx context.Context) error
 }
 
@@ -363,6 +367,9 @@ func (realHelper) SetBundled(ctx context.Context, path string) error {
 }
 func (realHelper) Install(ctx context.Context, o helper.InstallOptions) error {
 	return helper.Install(ctx, o)
+}
+func (realHelper) Register(ctx context.Context, o helper.InstallOptions) error {
+	return helper.Register(ctx, o)
 }
 func (realHelper) Uninstall(ctx context.Context) error { return helper.Uninstall(ctx) }
 

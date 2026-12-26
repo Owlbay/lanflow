@@ -489,7 +489,7 @@ func TestPermissionNote(t *testing.T) {
 func TestPermissionOps(t *testing.T) {
 	for op, want := range map[app.PermissionOp][3]string{
 		perm.RemoveHelper:      {"卸载…", "卸载权限组件 | TUN 模式将关闭，下次开启时要重新安装。 | 卸载", "danger"},
-		perm.RegisterCore:      {"切换…", "切换内核 | TUN 正在运行，切换需要管理员密码。 | 切换", ""},
+		perm.RegisterCore:      {"切换…", "切换内核 | 切换需要管理员密码。 | 切换", ""},
 		perm.RemoveCertificate: {"移除…", "移除抓包根证书 | 从系统信任中移除这张根证书。系统会要求确认。 | 移除", "danger"},
 		perm.MergeKeychain:     {"继续", "合并已保存的密码 | 把已保存的密码合并到一处，macOS 可能连续询问几次。 | 继续", ""},
 	} {
@@ -506,6 +506,30 @@ func TestPermissionOps(t *testing.T) {
 		wantCalls(t, w, "before the yes")
 		w.agree()
 		wantCalls(t, w, "after the yes", "op "+string(op))
+	}
+}
+
+// The switch to another core says that TUN runs only when it does, in the
+// question and in the line alike.
+func TestCoreQuestionWithTUN(t *testing.T) {
+	for stopped, want := range map[bool]string{false: "TUN 正在运行，切换需要管理员密码", true: "切换需要管理员密码"} {
+		w := newPermWindow()
+		if err := w.api.InstallTUNHelper(); err != nil {
+			t.Fatal(err)
+		}
+		if err := w.api.SetTUN(true); err != nil {
+			t.Fatal(err)
+		}
+		if stopped {
+			if err := w.api.StopCore(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		w.api.SetPermission(perm.Helper, perm.Allowed, false, perm.RegisterCore)
+		n := w.PermissionOpNote(perm.RegisterCore)
+		if n.OnTap(); n.Text != want || !slices.Equal(w.asked, []string{"切换内核 | " + want + "。 | 切换"}) {
+			t.Errorf("stopped %v: line %q, asked %q, want %q", stopped, n.Text, w.asked, want)
+		}
 	}
 }
 

@@ -503,7 +503,7 @@ var cancelCases = map[Permission]struct {
 	cases map[string]cancelCase
 }{
 	perm.Keychain:    {waits: "permission-on-use/T03c"},
-	perm.Helper:      {cases: helperCancelCases}, // helperperm_test.go
+	perm.Helper:      {cases: bothCases(helperCancelCases, coreCancelCases)}, // helperperm_test.go, coreregister_test.go
 	perm.Certificate: {cases: certificateCancelCases},
 	perm.VPN:         {cases: vpnCancelCases},
 	perm.Notifications: {cases: map[string]cancelCase{

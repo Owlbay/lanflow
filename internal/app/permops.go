@@ -34,6 +34,9 @@ type permOp struct {
 	// whoever asked, and also when they are gone. It is not for the callers of
 	// Prompt to do, for the user may do op from the list of what is left.
 	after permAfter
+	// notOfPerm: that after failed is no trouble with the permission, and is
+	// said elsewhere: it does not become its PermissionStatus.Problem.
+	notOfPerm bool
 }
 
 // Prompt does op, which src wants. The user gets the system's prompt when its
@@ -100,6 +103,9 @@ func (s *Service) RunPermissionOp(op PermissionOp) error {
 // RunPermissionOpFrom is RunPermissionOp for the window that is there until
 // window ends.
 func (s *Service) RunPermissionOpFrom(window context.Context, op PermissionOp) error {
+	if v := s.waitingCore(); op == perm.RegisterCore && v != "" {
+		return s.SwitchCoreFrom(window, v) // also if that needs nobody by now
+	}
 	return s.Prompt(byWindow(window), op)
 }
 
@@ -109,7 +115,7 @@ func PermissionOpText(op PermissionOp) (title, detail string) {
 	case perm.RemoveHelper:
 		return i18n.T("权限组件没有卸载"), i18n.T("卸载需要管理员密码。")
 	case perm.RegisterCore:
-		return i18n.T("新内核还没有启用"), i18n.T("TUN 正在运行，切换需要管理员密码。")
+		return i18n.T("新内核还没有启用"), i18n.T("切换需要管理员密码。")
 	case perm.RemoveCertificate:
 		return i18n.T("系统里还留着对抓包根证书的信任"), i18n.T("移除时系统会要求确认。")
 	case perm.RegenerateCertificate:

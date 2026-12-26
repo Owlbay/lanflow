@@ -53,12 +53,12 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 					}
 					env.OneLine(c, env.Text(c, env.TextBody, file)).TextColor(color).MaxWidth(260).Tooltip(file)
 					if st.Core == model.CoreMissing && !dl.Active {
-						env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载内核"), OnClick: func() { p.updateCore("") }})
+						env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载内核"), Disabled: p.coresHeld(), OnClick: func() { p.updateCore("") }})
 					}
 					if s.CorePath != "" && s.CoreVersion == "" {
-						env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("恢复内置"), Disabled: dl.Active, OnClick: func() { p.useCore("") }})
+						env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("恢复内置"), Disabled: p.coresHeld(), OnClick: func() { p.useCore("") }})
 					}
-					env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("更改…"), Disabled: dl.Active, OnClick: func() { go p.chooseCore() }})
+					env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("更改…"), Disabled: p.coresHeld(), OnClick: func() { go p.chooseCore() }})
 				})
 			})
 		}

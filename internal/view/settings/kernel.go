@@ -12,24 +12,17 @@ import (
 // (docs/design.md:485). The download itself is API.DownloadCore; the page
 // only decides when to ask first and shows the progress it publishes.
 
-// updateCore downloads and installs version ("" = the pinned release).
-// With the TUN helper installed, the helper has to be registered again
-// for the new binary (it only runs the core recorded at install time), so
-// the user is told about the administrator prompt first.
+// updateCore downloads and installs version ("" = the pinned release, for
+// want of any core), and switches to it. With TUN on the user agrees to that
+// first (env.SwitchCore).
 func (p *Page) updateCore(version string) {
 	e := p.e
-	ok := i18n.T("Mihomo 内核已下载完成")
-	if version != "" {
-		ok = i18n.Tf("内核已更新到 %s", version)
-	}
-	run := func() {
-		e.Run(func() error { return e.API.DownloadCore(version) }, ok)
-	}
-	if !e.API.TUNHelperInstalled() {
-		run()
+	if version == "" {
+		e.Run(func() error { return e.API.DownloadCore("") }, i18n.T("Mihomo 内核已下载完成"))
 		return
 	}
-	e.Confirm(i18n.T("更新内核？"), i18n.T("会请求一次管理员权限；更新完成后内核重新启动。"), i18n.T("更新"), false, run)
+	e.SwitchCore(version, func() (string, error) { return version, e.API.DownloadCore(version) }, p.coreBusy(version),
+		p.coreSwitched(i18n.Tf("内核已更新到 %s", version)))
 }
 
 // exportDialog is the state of 导出设置.

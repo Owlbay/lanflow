@@ -101,7 +101,7 @@ func Install(ctx context.Context, o InstallOptions) error { return installOrRegi
 // which goes on running: both can be started after. Prompts for admin rights
 // unless CoreBin is registered already. ErrCannotRegister, before any prompt,
 // means that only Install will do, which restarts the helper and ends its
-// core.
+// core: also after the helper has failed to do it.
 func Register(ctx context.Context, o InstallOptions) error { return register(ctx, o) }
 
 // Uninstall removes the helper. Prompts for admin rights.

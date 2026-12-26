@@ -6,6 +6,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
+	"lanflow/internal/platform/perm"
 )
 
 // Perms is the fake with a system that shows its prompts for as long as the
@@ -31,8 +32,8 @@ func NewPerms() *Perms { return PermsOver(fake.NewInstant()) }
 func PermsOver(f *fake.Fake) *Perms { return &Perms{Fake: f, waiting: map[app.Permission]bool{}} }
 
 // Calls are the calls so far and forgets them: "recheck", or what was asked
-// with its subject, as "request vpn", "op remove-helper", "cancel vpn" and
-// "settings vpn".
+// with its subject, as "request vpn", "op remove-helper", "switch v1.19.34",
+// "cancel vpn" and "settings vpn".
 func (p *Perms) Calls() []string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -110,6 +111,17 @@ func (p *Perms) RunPermissionOp(op app.PermissionOp) error {
 		}
 	}
 	return p.Fake.RunPermissionOp(op)
+}
+
+// SwitchCore implements app.API.
+func (p *Perms) SwitchCore(version string) error {
+	p.call("switch " + version)
+	if p.Answer != nil {
+		if err := p.Answer(perm.Helper, perm.RegisterCore); err != nil {
+			return err
+		}
+	}
+	return p.Fake.SwitchCore(version)
 }
 
 // CancelPermission implements app.API.

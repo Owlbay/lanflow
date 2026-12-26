@@ -420,11 +420,15 @@ func TestUseCoreBundledAndTUNHelperOrder(t *testing.T) {
 			}
 			return realFind(custom)
 		}
-		h.helper.installed = true
+		h.helper.installed, h.helper.core = true, filepath.Join(h.dir, "bundled-mihomo")
 	})
 	_ = os.WriteFile(filepath.Join(h.dir, "bundled-mihomo"), []byte("bundled"), 0o700)
 	h.s.refreshHelper()
 	old, newer := twoCores(t, h)
+	h.helper.mu.Lock()
+	h.helper.core, h.helper.also = old, filepath.Join(h.dir, "bundled-mihomo")
+	h.helper.mu.Unlock()
+	h.s.refreshHelper()
 	set := h.s.Settings()
 	set.TUN = true
 	if err := h.s.SaveSettings(set); err != nil {
@@ -436,39 +440,36 @@ func TestUseCoreBundledAndTUNHelperOrder(t *testing.T) {
 	if !h.s.Status().TUN {
 		t.Fatalf("precondition: TUN should run: %+v", h.s.Status())
 	}
-	h.helper.mu.Lock()
-	h.helper.installs = nil
-	h.helper.mu.Unlock()
 	stopsBefore := h.mgr.stops
 	h.mgr.mu.Lock()
 	h.mgr.onStop = func() {
 		h.helper.mu.Lock()
 		defer h.helper.mu.Unlock()
-		if len(h.helper.installs) != 0 {
-			t.Error("with a helper-run core, the helper must be re-registered after the stop")
+		if len(h.helper.registers) != 1 {
+			t.Error("the helper must accept the core before the one in use is stopped")
 		}
 	}
 	h.mgr.mu.Unlock()
-	if err := h.s.UseCore("v1.19.33"); err != nil {
-		t.Fatalf("UseCore: %v", err)
+	if err := h.s.SwitchCore("v1.19.33"); err != nil {
+		t.Fatalf("SwitchCore: %v", err)
 	}
 	h.mgr.mu.Lock()
 	h.mgr.onStop = nil
 	h.mgr.mu.Unlock()
 	h.helper.mu.Lock()
-	var installs []string
-	for _, o := range h.helper.installs {
-		installs = append(installs, o.CoreBin)
+	var registers []string
+	for _, o := range h.helper.registers {
+		registers = append(registers, o.CoreBin)
 	}
+	installs := len(h.helper.installs)
 	h.helper.mu.Unlock()
-	if len(installs) != 1 || installs[0] != newer || h.mgr.stops != stopsBefore+1 {
-		t.Fatalf("helper installs = %v stops=%d", installs, h.mgr.stops-stopsBefore)
+	if len(registers) != 1 || registers[0] != newer || installs != 0 || h.mgr.stops != stopsBefore+1 {
+		t.Fatalf("registered %v, installs %d, stops %d", registers, installs, h.mgr.stops-stopsBefore)
 	}
-	_ = old
 
 	// back to the bundled core
-	if err := h.s.UseCore(""); err != nil {
-		t.Fatalf("UseCore(bundled): %v", err)
+	if err := h.s.SwitchCore(""); err != nil {
+		t.Fatalf("SwitchCore(bundled): %v", err)
 	}
 	if set := h.s.Settings(); set.CorePath != "" || set.CoreVersion != "" {
 		t.Fatalf("bundled should clear CorePath/CoreVersion: %+v", set)

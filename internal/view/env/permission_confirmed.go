@@ -22,7 +22,7 @@ func (e *Env) RunConfirmedOp(op app.PermissionOp, done func()) {
 	if e.permissions.asking[key] > 0 {
 		return
 	}
-	e.awaitPermission(key, func(err error) {
+	e.awaitPermission(key, nil, func(err error) {
 		_, refused := app.AuthNeeded(err)
 		switch {
 		case refused, errors.Is(err, app.ErrAuthCanceled):

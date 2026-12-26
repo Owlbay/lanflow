@@ -170,8 +170,9 @@ func (phoneSysProxy) Restore(sysproxy.Saved) error      { return nil }
 // phoneHelper: the system VPN needs no helper; it is always "installed".
 type phoneHelper struct{}
 
-func (phoneHelper) Check(context.Context) error                          { return nil }
-func (phoneHelper) CheckCore(context.Context, string) error              { return nil }
-func (phoneHelper) SetBundled(context.Context, string) error             { return nil }
-func (phoneHelper) Install(context.Context, helper.InstallOptions) error { return nil }
-func (phoneHelper) Uninstall(context.Context) error                      { return nil }
+func (phoneHelper) Check(context.Context) error                           { return nil }
+func (phoneHelper) CheckCore(context.Context, string) error               { return nil }
+func (phoneHelper) SetBundled(context.Context, string) error              { return nil }
+func (phoneHelper) Install(context.Context, helper.InstallOptions) error  { return nil }
+func (phoneHelper) Register(context.Context, helper.InstallOptions) error { return nil }
+func (phoneHelper) Uninstall(context.Context) error                       { return nil }

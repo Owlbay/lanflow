@@ -447,8 +447,14 @@ type API interface {
 	// UseCore switches the running core to the installed version ("" =
 	// bundled) with a fast stop/start on the same config, controller and
 	// ports; the system proxy is left alone. On failure the previous core
-	// is restored and started again.
+	// is restored and started again. With TUN on, a core the helper has not
+	// accepted yet needs the user: nothing is changed then, and the AuthError
+	// (perm.RegisterCore) says so. The window goes on with SwitchCore.
 	UseCore(version string) error
+	// SwitchCore is UseCore for what the user clicked just now: the system
+	// prompts for the helper to accept the core, while the one in use runs on,
+	// and the switch follows. It ends like RunPermissionOp. Window only.
+	SwitchCore(version string) error
 	// RemoveCore deletes an installed version; the active and the bundled
 	// core are refused.
 	RemoveCore(version string) error

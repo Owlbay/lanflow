@@ -635,16 +635,18 @@ type fakeHelper struct {
 	installs   []helper.InstallOptions // every Install call (coredl tests)
 	installErr error
 	removeErr  error
-	checkErr   error  // when set, Check returns it (version mismatch tests)
-	slow       int    // Check times out this many more times
-	bundled    string // last SetBundled path
-	core       string // when set, the core it was installed with: CheckCore refuses others
+	checkErr   error                   // when set, Check returns it (version mismatch tests)
+	slow       int                     // Check times out this many more times
+	bundled    string                  // last SetBundled path
+	core       string                  // when set, the core it was installed with: CheckCore refuses others
+	also       string                  // the core before core, which it still accepts
+	registers  []helper.InstallOptions // every Register call that prompted; installErr ends them too
 }
 
 func (h *fakeHelper) CheckCore(_ context.Context, bin string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.core != "" && h.core != bin {
+	if h.core != "" && h.core != bin && h.also != bin {
 		return helper.ErrCoreMismatch
 	}
 	return nil
@@ -677,6 +679,22 @@ func (h *fakeHelper) SetBundled(_ context.Context, path string) error {
 	h.mu.Unlock()
 	return nil
 }
+func (h *fakeHelper) Register(_ context.Context, o helper.InstallOptions) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.installed || h.checkErr != nil {
+		return helper.ErrCannotRegister
+	}
+	if h.core == "" || o.CoreBin == h.core || o.CoreBin == h.also {
+		return nil
+	}
+	h.registers = append(h.registers, o)
+	if h.installErr != nil {
+		return h.installErr
+	}
+	h.core, h.also = o.CoreBin, h.core
+	return nil
+}
 func (h *fakeHelper) Install(_ context.Context, o helper.InstallOptions) error {
 	h.mu.Lock()
 	h.installs = append(h.installs, o)
@@ -687,7 +705,7 @@ func (h *fakeHelper) Install(_ context.Context, o helper.InstallOptions) error {
 	h.installed = true
 	h.checkErr = nil
 	if h.core != "" {
-		h.core = o.CoreBin
+		h.core, h.also = o.CoreBin, ""
 	}
 	h.mu.Unlock()
 	return nil

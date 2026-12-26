@@ -644,6 +644,11 @@ func (cl *Client) UseCore(version string) (err error) {
 	return
 }
 
+func (cl *Client) SwitchCore(version string) (err error) {
+	err = cl.call("SwitchCore", []any{version})
+	return
+}
+
 func (cl *Client) RemoveCore(version string) (err error) {
 	err = cl.call("RemoveCore", []any{version})
 	return

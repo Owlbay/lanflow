@@ -56,7 +56,22 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 		case app.EvBackupFailed, app.EvBackupStale:
 			return run(api.BackupNow)
 		case app.EvCoreNotUpdated:
-			return run(func() error { return updateCore(api) })
+			return func() {
+				left := false
+				if !s.env.SwitchCore("notice", func() (version string, err error) {
+					version, left, err = updateCore(api)
+					return version, err
+				}, nil, func(err error) {
+					switch {
+					case err != nil:
+						s.env.Toast(err.Error(), true)
+					case left:
+						s.openPlace(app.PlaceCores)
+					}
+				}) {
+					s.openPlace(app.PlaceCores) // which shows what is waited for
+				}
+			}
 		}
 	case app.ActViewLogs:
 		return func() { s.navigate(env.Logs, "") }
@@ -105,20 +120,24 @@ func (s *Shell) noticeAction(n app.Notice, a app.NoticeAction) func() {
 	return nil
 }
 
-// updateCore installs the newest core and switches to it.
-func updateCore(api app.API) error {
+// updateCore installs the newest core and switches to it; version is that
+// core's. A core file of the user's own is left in use: switching is up to them.
+func updateCore(api app.API) (version string, left bool, err error) {
 	info, err := api.CheckCoreUpdate()
 	if err != nil {
-		return err
+		return "", false, err
 	}
 	if info.Available {
 		if err := api.InstallCore(info.Channel, info.Latest); err != nil {
-			return err
+			return "", false, err
 		}
 	} else if !info.Installed {
-		return nil // it is in use
+		return "", false, nil // it is in use
 	}
-	return api.UseCore(info.Latest)
+	if set := api.Settings(); set.CorePath != "" && set.CoreVersion == "" {
+		return "", true, nil
+	}
+	return info.Latest, false, api.UseCore(info.Latest)
 }
 
 // placeOpens reports whether openPlace has somewhere to go for p. The agents'

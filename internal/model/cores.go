@@ -36,6 +36,12 @@ type InstalledCore struct {
 	InstalledAt time.Time
 	SHA256      string // hex; "" for the bundled core
 	Source      string // download URL, or "bundled" / "migrated"
+	// Waiting: the automatic update installed it with TUN on, and the user is
+	// to switch to it.
+	Waiting bool
+	// NeedsUser: of the core that is Waiting, that the switch takes the user's
+	// password (AuthError, perm.RegisterCore).
+	NeedsUser bool
 }
 
 // CoreUpdateInfo is the result of a CheckCoreUpdate.

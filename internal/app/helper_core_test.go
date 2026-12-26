@@ -172,8 +172,9 @@ func TestSwitchToTheHelpersCoreRestoresTUN(t *testing.T) {
 	}
 }
 
-// A switch rolled back, with the old core's registration refused by the user:
-// the old core runs without the helper, so its config must be without TUN.
+// A switch rolled back, with a helper that was installed anew for the new core
+// and does not accept the old one any more: that runs without the helper, so its
+// config must be without TUN. Nothing prompts for it.
 func TestRollbackWithoutHelperDropsTUN(t *testing.T) {
 	h := newHarness(t, func(h *harness) { h.core.findFn = realFind; h.helper.installed = true })
 	old, newer := twoCores(t, h)
@@ -192,14 +193,15 @@ func TestRollbackWithoutHelperDropsTUN(t *testing.T) {
 		if spec.Bin != newer {
 			return nil
 		}
-		h.helper.mu.Lock()
-		h.helper.installErr = errors.New("cancelled")
-		h.helper.mu.Unlock()
 		return errors.New("boom")
 	}
 	h.mgr.mu.Unlock()
-	if err := h.s.UseCore("v1.19.33"); err == nil {
+	h.s.d.helper = &anewHelper{fakeHelper: h.helper, ended: h.mgr.gone}
+	if err := h.s.SwitchCore("v1.19.33"); err == nil {
 		t.Fatal("the switch did not fail")
+	}
+	if n := len(h.helper.installs); n != 1 {
+		t.Errorf("%d prompts", n)
 	}
 	st := h.s.Status()
 	if st.Core != model.CoreRunning || st.TUN || !st.HelperReinstall || h.mgr.runnerName() != "exec" || runtimeTUN(t, h) {
@@ -207,8 +209,8 @@ func TestRollbackWithoutHelperDropsTUN(t *testing.T) {
 	}
 }
 
-// Another core is registered before the settings name it, which is no
-// mismatch.
+// With TUN off the helper keeps the core of before, as after an update of the
+// app: it takes the new one when TUN is turned on, and until then nobody is told.
 func TestSwitchingCoreAsksForNoReinstall(t *testing.T) {
 	srv, _ := coreServer(t, []byte("new core"), http.StatusOK)
 	useCoreServer(t, srv)
@@ -227,7 +229,7 @@ func TestSwitchingCoreAsksForNoReinstall(t *testing.T) {
 	if err := h.s.DownloadCore(""); err != nil {
 		t.Fatal(err)
 	}
-	if st := h.s.Status(); st.HelperReinstall || !st.TUNAvailable {
+	if st := h.s.Status(); !st.HelperReinstall || st.TUNAvailable {
 		t.Errorf("status %+v", st)
 	}
 	if ns := reinstallNotices(h.s); len(ns) != 0 {

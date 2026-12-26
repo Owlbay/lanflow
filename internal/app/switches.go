@@ -405,6 +405,7 @@ func (s *Service) endTUNChange() {
 	s.state.st.TUNChanging = ""
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
+	s.goBackground(func() { s.opNeeded(perm.RegisterCore) }) // not with TUN off
 }
 
 func (s *Service) setTUNLocked(on bool) error {

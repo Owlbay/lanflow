@@ -73,6 +73,7 @@ func init() {
 			"无法设置内核的可执行权限：%v":             "Could not make the core executable: %v",
 			"下载的内核无法运行：%v":                "The downloaded core does not run: %v",
 			"下载的内核版本为 %s，与请求的 %s 不符，已放弃。": "The downloaded core is version %s, not the requested %s. Discarded.",
+			"权限组件未能登记新内核：%v。仍在使用原来的内核。":   "The helper could not register the new core: %v. The previous core is still in use.",
 			"新内核无法运行当前配置，已保留现有内核：%v":      "The new core cannot run the current config; the existing core is kept: %v",
 			"无法替换现有内核文件：%v":               "Could not replace the existing core file: %v",
 			"无法安装内核文件：%v":                 "Could not install the core file: %v",
@@ -86,14 +87,13 @@ func init() {
 			"GitHub 接口的请求次数已达上限，约 %d 分钟后恢复": "GitHub API rate limit reached; it resets in about %d min",
 
 			// internal/app/cores_switch.go
-			"下载的内核文件无法使用，已恢复原内核。": "The downloaded core cannot be used; the previous core was restored.",
-			"内核已下载，但权限组件未能登记新内核（%v），已恢复原内核。可稍后重试，或先在设置中卸载权限组件再更新。": "The core was downloaded, but the helper could not register it (%v); the previous core was restored. Retry later, or uninstall the helper in Settings first and update again.",
-			"新内核启动失败：%v。已恢复原内核，但原内核也未能启动：%v":                       "The new core failed to start: %v. The previous core was restored, but it failed to start too: %v",
-			"新内核启动失败：%v。已恢复并重新启动原内核。":                              "The new core failed to start: %v. The previous core was restored and restarted.",
-			"新内核启动失败：%v。已恢复原内核。":                                   "The new core failed to start: %v. The previous core was restored.",
-			"%v 原内核重新启动也失败了：%v":                                    "%v Restarting the previous core failed as well: %v",
-			"Lanflow 正在退出，内核不再启动。":                                 "Lanflow is quitting; the core will not start.",
-			"内核无法运行：%v": "The core cannot run: %v",
+			"下载的内核文件无法使用，已恢复原内核。":            "The downloaded core cannot be used; the previous core was restored.",
+			"新内核启动失败：%v。已恢复原内核，但原内核也未能启动：%v": "The new core failed to start: %v. The previous core was restored, but it failed to start too: %v",
+			"新内核启动失败：%v。已恢复并重新启动原内核。":        "The new core failed to start: %v. The previous core was restored and restarted.",
+			"新内核启动失败：%v。已恢复原内核。":             "The new core failed to start: %v. The previous core was restored.",
+			"%v 原内核重新启动也失败了：%v":              "%v Restarting the previous core failed as well: %v",
+			"Lanflow 正在退出，内核不再启动。":           "Lanflow is quitting; the core will not start.",
+			"内核无法运行：%v":                      "The core cannot run: %v",
 
 			// internal/app/diag.go
 			"没有选择保存位置。":   "No save location was chosen.",

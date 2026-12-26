@@ -332,7 +332,7 @@ func TestPermissionOpWaits(t *testing.T) {
 	api.SetWaiting(perm.Helper, false)
 	answer <- app.ErrAuthCanceled
 	a.Settle(tt.Frame)
-	if b, _ := tt.AccessByRole(ui.RoleButton, "切换…"); b.Busy || b.Description != "TUN 正在运行，切换需要管理员密码" {
+	if b, _ := tt.AccessByRole(ui.RoleButton, "切换…"); b.Busy || b.Description != "切换需要管理员密码" {
 		t.Errorf("called off: the button is %+v", b)
 	}
 }

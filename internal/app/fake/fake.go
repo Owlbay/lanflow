@@ -84,6 +84,7 @@ type Fake struct {
 	probeHist          map[string][]histItem // what ProbeHistory sums up, by target (probe_more.go)
 	statsReset         bool                  // ResetTrafficStats was called: TrafficStats is empty
 	f2                 *feat2                // WebDAV backup and mirror state (feat2.go), allocated on first use
+	coreOK             string                // what SwitchCore was about
 	cores              []model.InstalledCore // installed Mihomo versions (CoreReleases / InstalledCores / UseCore…)
 	cachesCleaned      bool                  // CleanCaches was called: CacheUsage reports the core cache only
 	syncTest           *SyncTest             // configuration sync answers (configsync.go)
@@ -2058,7 +2059,11 @@ func (f *Fake) CoreReleases(channel string, refresh bool) ([]model.CoreRelease, 
 func (f *Fake) InstalledCores() []model.InstalledCore {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]model.InstalledCore(nil), f.coresLocked()...)
+	list := append([]model.InstalledCore(nil), f.coresLocked()...)
+	for i, c := range list {
+		list[i].NeedsUser = c.Waiting && f.lacksCoreLocked(c.Version) != nil
+	}
+	return list
 }
 
 // InstallCore simulates a download in a few steps and adds the version.
@@ -2119,9 +2124,54 @@ func (f *Fake) InstallCore(channel, version string) error {
 	return nil
 }
 
-// UseCore switches after a short "启动" phase.
+// SetWaitingCore has version installed by the automatic update, with TUN on:
+// the user is to switch to it.
+func (f *Fake) SetWaitingCore(version string) {
+	f.mu.Lock()
+	f.cores = append(f.coresLocked(), model.InstalledCore{Version: version, Channel: model.CoreChannelStable, Path: "/Users/me/Library/Application Support/Lanflow/cores/" + version + "/mihomo", Size: 46 << 20, InstalledAt: time.Now(), Waiting: true})
+	f.mu.Unlock()
+	f.emit(app.TopicCores)
+}
+
+// AcceptCore has the helper accept version, as after a switch that failed: it
+// takes no password any more.
+func (f *Fake) AcceptCore(version string) {
+	f.mu.Lock()
+	f.coreOK = version
+	f.mu.Unlock()
+	f.emit(app.TopicCores)
+}
+
+// SwitchCore implements app.API: the user agrees.
+func (f *Fake) SwitchCore(version string) error {
+	f.mu.Lock()
+	f.coreOK = version
+	p := f.perms[perm.Helper]
+	p.Ops = slices.DeleteFunc(slices.Clone(p.Ops), func(op app.PermissionOp) bool { return op == perm.RegisterCore })
+	if p.ID != "" {
+		f.perms[perm.Helper] = p
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicPerms)
+	return f.UseCore(version)
+}
+
+// lacksCoreLocked is an AuthError while the helper has yet to accept version.
+func (f *Fake) lacksCoreLocked(version string) error {
+	if !f.set.TUN || version == f.set.CoreVersion || version == f.coreOK {
+		return nil
+	}
+	return &app.AuthError{Permission: perm.Helper, State: perm.Allowed, Op: perm.RegisterCore}
+}
+
+// UseCore switches after a short "启动" phase. With TUN on it needs the user,
+// but for the core SwitchCore was about.
 func (f *Fake) UseCore(version string) error {
 	f.mu.Lock()
+	if err := f.lacksCoreLocked(version); err != nil {
+		f.mu.Unlock()
+		return err
+	}
 	if f.coreDL.Active {
 		f.mu.Unlock()
 		return errors.New(i18n.T("内核正在下载中，请稍候。"))
@@ -2161,7 +2211,9 @@ func (f *Fake) UseCore(version string) error {
 			f.st.CoreVersion = "v1.19.33"
 		}
 	}
-	f.coresLocked()
+	for i := range f.coresLocked() {
+		f.cores[i].Waiting = false
+	}
 	f.coreDL = model.CoreDownload{Done: label}
 	f.mu.Unlock()
 	f.emit(app.TopicCoreDownload, app.TopicCores, app.TopicSettings, app.TopicStatus)
@@ -2235,6 +2287,17 @@ func (f *Fake) DownloadCore(version string) error {
 		f.mu.Unlock()
 		f.emit(app.TopicCoreDownload)
 	}
+	f.mu.Lock()
+	if err := f.lacksCoreLocked(version); err != nil && f.st.Core != model.CoreMissing {
+		f.coreDL = model.CoreDownload{Done: version}
+		if !slices.ContainsFunc(f.coresLocked(), func(c model.InstalledCore) bool { return c.Version == version }) {
+			f.cores = append(f.cores, model.InstalledCore{Version: version, Channel: model.CoreChannelStable, Path: "/Users/me/Library/Application Support/Lanflow/cores/" + version + "/mihomo", Size: total, InstalledAt: time.Now()})
+		}
+		f.mu.Unlock()
+		f.emit(app.TopicCoreDownload, app.TopicCores)
+		return err
+	}
+	f.mu.Unlock()
 	for _, ph := range []string{"校验", "安装", "启动"} {
 		f.mu.Lock()
 		f.coreDL.Phase = ph

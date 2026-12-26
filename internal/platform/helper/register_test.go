@@ -300,3 +300,30 @@ func TestCheckCoreAmongTwo(t *testing.T) {
 		t.Fatalf("a copy that is gone: %v", err)
 	}
 }
+
+// Register gives up on a helper that has failed to register a core, before
+// another prompt: it has to be installed anew. One that was only canceled has
+// not failed.
+func TestRegisterGivesUpOnFailedHelper(t *testing.T) {
+	c := newRegClient(t)
+	o := c.options(t, "core 2")
+	click := func(out string) error {
+		c.prompts = nil
+		c.prompt = func() (string, error) { return out, exitStatus(t, 1) }
+		return Register(context.Background(), o)
+	}
+	if err := click(canceledOut); !errors.Is(err, ErrCanceled) || len(c.prompts) != 1 {
+		t.Fatalf("canceled: %v, ran %q", err, c.prompts)
+	}
+	if err := click("0:300: execution error: lanflow-helper: x (1)"); err == nil || errors.Is(err, ErrCannotRegister) || len(c.prompts) != 1 {
+		t.Fatalf("failed: %v, ran %q", err, c.prompts)
+	}
+	if err := click(""); !errors.Is(err, ErrCannotRegister) || len(c.prompts) != 0 {
+		t.Fatalf("after it failed: %v, ran %q", err, c.prompts)
+	}
+	// What is registered already needs neither.
+	o.CoreBin = c.file(t, "mihomo-1", "core 1")
+	if err := click(""); err != nil || len(c.prompts) != 0 {
+		t.Fatalf("the core it runs: %v, ran %q", err, c.prompts)
+	}
+}

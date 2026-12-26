@@ -124,6 +124,9 @@ func (e *Env) permissionNote(u PermissionUse, st app.PermissionStatus) Permissio
 func (e *Env) PermissionOpNote(op app.PermissionOp) PermissionNote {
 	key := keyOfOp(op)
 	_, detail := app.PermissionOpText(op)
+	if op == perm.RegisterCore {
+		detail = e.corePassword()
+	}
 	n := PermissionNote{Text: noStop(detail), Missing: true, Busy: e.permissions.asking[key] > 0,
 		OnTap: func() { e.RunPermissionOp(op) }}
 	switch op {

@@ -299,6 +299,7 @@ var actionTopics = map[string][]app.Topic{
 
 	"RequestPermissions":     {app.TopicPerms, app.TopicStatus},
 	"RunPermissionOp":        {app.TopicPerms, app.TopicStatus, app.TopicCapture},
+	"SwitchCore":             {app.TopicPerms, app.TopicStatus, app.TopicSettings, app.TopicCores, app.TopicCoreDownload},
 	"CancelPermission":       {app.TopicPerms},
 	"OpenPermissionSettings": {app.TopicPerms},
 }

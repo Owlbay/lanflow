@@ -16,9 +16,10 @@ import "context"
 // was left out in the background it sets going again without waiting for it.
 //
 // Its error stops what waited for it, goes to the log, and stays in
-// PermissionStatus.Problem until it goes through (followAgain, or upon the
-// next change), the feature got there by itself (followSettled), or the
-// permission is taken away. Nothing tries again by itself. When the service ends meanwhile, or has ended, the rest is up to its
+// PermissionStatus.Problem (but for permOp.notOfPerm) until it goes through
+// (followAgain, or upon the next change), the feature got there by itself
+// (followSettled), or the permission is taken away. Nothing tries again by
+// itself. When the service ends meanwhile, or has ended, the rest is up to its
 // next start: that id is given at the first look is no change.
 type permAfter func(ctx context.Context) error
 
@@ -70,7 +71,7 @@ func (s *Service) followed(f *permFollow, err error) {
 		a.problems = map[askKey]error{}
 	}
 	delete(a.problems, f.key)
-	if failed && (f.key.op != "" || !a.states[f.key.id].missing) { // else taken away meanwhile
+	if failed && !s.d.permOps[f.key.op].notOfPerm && (f.key.op != "" || !a.states[f.key.id].missing) { // else taken away meanwhile
 		a.problems[f.key] = err
 	}
 	a.mu.Unlock()

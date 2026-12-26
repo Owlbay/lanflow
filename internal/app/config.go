@@ -113,6 +113,7 @@ func (s *Service) saveSettingsFor(edit func(cur model.Settings) model.Settings, 
 	ours := s.state.weSetProxy
 	s.mu.Unlock()
 	defer func() { // whatever was stored in the end
+		s.followCoreSettings(old)
 		s.followLists(old.Probe)
 		s.followHistory()
 	}()

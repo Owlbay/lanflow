@@ -771,8 +771,14 @@ func (s *Service) bootstrap() {
 			s.helperProbeCloseOnce.Do(func() { close(helperDone) })
 		}
 	}
-	s.goBackground(s.learnBundledVersion)
+	probed := make(chan struct{})
+	s.goBackground(func() {
+		s.learnBundledVersion()
+		<-probed // the version of the core in use
+		s.settleWaitingCore()
+	})
 	probeWG.Wait()
+	close(probed)
 
 	if s.takeOver() {
 		s.goBackground(func() { _ = s.RefreshNetwork() })

@@ -347,6 +347,7 @@ func (s *Server) promptFor(ss *session, method string, args []reflect.Value) (re
 	p, ok := s.service().(interface {
 		RequestPermissionsFrom(window context.Context, ids []app.Permission) error
 		RunPermissionOpFrom(window context.Context, op app.PermissionOp) error
+		SwitchCoreFrom(window context.Context, version string) error
 	})
 	if !ok {
 		return nil, nil, false
@@ -356,6 +357,8 @@ func (s *Server) promptFor(ss *session, method string, args []reflect.Value) (re
 		return []any{}, p.RequestPermissionsFrom(ss.window(), args[0].Interface().([]app.Permission)), true
 	case "RunPermissionOp":
 		return []any{}, p.RunPermissionOpFrom(ss.window(), args[0].Interface().(app.PermissionOp)), true
+	case "SwitchCore":
+		return []any{}, p.SwitchCoreFrom(ss.window(), args[0].Interface().(string)), true
 	}
 	return nil, nil, false
 }

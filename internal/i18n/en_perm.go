@@ -8,6 +8,7 @@ func init() {
 			"权限组件没有卸载":                     "The helper has not been removed",
 			"卸载需要管理员密码。":                   "Removing it needs an administrator password.",
 			"新内核还没有启用":                     "The new core is not in use yet",
+			"切换需要管理员密码。":                   "Switching needs an administrator password.",
 			"TUN 正在运行，切换需要管理员密码。":          "TUN is running; switching needs an administrator password.",
 			"系统里还留着对抓包根证书的信任":              "The system still trusts the capture root certificate",
 			"移除时系统会要求确认。":                  "The system will ask you to confirm the removal.",

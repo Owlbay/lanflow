@@ -67,8 +67,9 @@ import (
 // have the system tell what the window shows; Status.ChainsBroken. Kind
 // "local-network", with Host in ErrorData. LookForICloud, without which
 // ConfigSyncStatus says nothing of iCloud while sync does not use it
-// (ICloudUnknown). ConfigSyncStatus.Denied.
-// UIState.ShortcutsConfirmed.
+// (ICloudUnknown). ConfigSyncStatus.Denied. UIState.ShortcutsConfirmed.
+// SwitchCore, the only way to another core while TUN is on, and
+// InstalledCore.Waiting and NeedsUser.
 const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).

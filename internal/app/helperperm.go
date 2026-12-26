@@ -31,6 +31,7 @@ func (s *Service) addHelper() {
 	s.d.perms[perm.Helper] = helperItem{s}
 	s.d.permGiven[perm.Helper] = s.helperGiven
 	s.d.permOps[perm.RemoveHelper] = permOp{needed: s.helperThere, run: s.removeHelper, after: s.helperRemoved}
+	s.d.permOps[perm.RegisterCore] = permOp{needed: s.coreWaits, run: s.registerCore, after: s.useRegisteredCore, notOfPerm: true}
 }
 
 // helperItem is perm.Helper: given is a helper that TUN can use now.
@@ -223,6 +224,9 @@ func (s *Service) helperRemoved(context.Context) error {
 func (s *Service) helperGiven(context.Context) error {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if s.bringsCoreBack() {
+		return nil
+	}
 	s.mu.Lock()
 	s.state.oldHelperCore = false
 	installed := s.state.helperInstalled
@@ -353,6 +357,9 @@ func (s *Service) goesWithHelper() bool {
 	s.mu.Lock()
 	ran, old, bin := s.state.tunRunner, s.state.oldHelperCore, s.state.coreBin
 	s.mu.Unlock()
+	if r := s.registeredCore(); r != nil && r.installed {
+		bin = r.bin // which the helper is installed for
+	}
 	if !ran || !old && !s.helperChanging.Load() {
 		return false
 	}

@@ -46,6 +46,10 @@ func (l *lacking) RunPermissionOpFrom(window context.Context, op app.PermissionO
 	return l.from(window, func() error { return l.RunPermissionOp(op) })
 }
 
+func (l *lacking) SwitchCoreFrom(window context.Context, version string) error {
+	return l.from(window, func() error { return l.SwitchCore(version) })
+}
+
 // from waits for window to go when the test watches it.
 func (l *lacking) from(window context.Context, do func() error) error {
 	if l.windows == nil {
@@ -107,6 +111,9 @@ func TestAuthErrorCrossesProcesses(t *testing.T) {
 				t.Fatalf("an agent had the system ask for %s", op)
 			}
 		}
+		if ctl.SwitchCore("") == nil {
+			t.Fatal("an agent had the system ask for a core")
+		}
 		if ps := l.Permissions(); len(ps) != 0 {
 			t.Fatalf("asked for: %+v", ps)
 		}
@@ -143,6 +150,7 @@ func TestPromptsEndWithWindow(t *testing.T) {
 		for method, call := range map[string]func(c *remote.Client) error{
 			"permissions": func(c *remote.Client) error { return c.RequestPermissions([]app.Permission{perm.Helper}) },
 			"operation":   func(c *remote.Client) error { return c.RunPermissionOp(perm.RemoveHelper) },
+			"core":        func(c *remote.Client) error { return c.SwitchCore("") },
 		} {
 			t.Run(name+"/"+method, func(t *testing.T) {
 				h := &harness{dir: shortDir(t), fake: fake.NewInstant()}

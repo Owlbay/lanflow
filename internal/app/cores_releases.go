@@ -18,6 +18,7 @@ import (
 	"lanflow/internal/fsx"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 )
 
 // Release lists of the two channels, from the GitHub API:
@@ -519,9 +520,10 @@ func (s *Service) checkCoreUpdate() (info model.CoreUpdateInfo, fetchErr, err er
 // coreUpdateLoop checks for a new core daily while Settings.CoreAutoCheck
 // is on and the app's own update check is not disabled (first a few
 // minutes after launch), notifies, and installs and switches when
-// CoreAutoInstall is on. It wakes at least every coreUpdateTick, and at
-// the retry time a failed check scheduled (coreCheckFailed) when that is
-// sooner.
+// CoreAutoInstall is on; with TUN on, or a core file the user has picked, it
+// only installs, and the switch is left to the user (leaveCoreForUser). It
+// wakes at least every coreUpdateTick, and at the retry time a failed check scheduled
+// (coreCheckFailed) when that is sooner.
 func (s *Service) coreUpdateLoop() {
 	t := time.NewTimer(coreUpdateDelay)
 	defer t.Stop()
@@ -623,7 +625,10 @@ func (s *Service) runCoreUpdateCheck() {
 		return
 	}
 	s.coreCheckSucceeded()
-	if !info.Available {
+	s.settleWaitingCore()
+	// One that waits for the user, or did when TUN was on, is there already.
+	waits := set.CoreAutoInstall && info.Latest != "" && info.Latest == s.waitingCore()
+	if !info.Available && !waits {
 		s.Settle(UntilCoreUpdated)
 		s.alog.Infof("core update check: %s is current (%s)", info.Current, info.Channel)
 		return
@@ -633,10 +638,21 @@ func (s *Service) runCoreUpdateCheck() {
 		return // 设置 › 内核 shows it
 	}
 	err = s.InstallCore(info.Channel, info.Latest)
-	if err == nil {
+	_, custom := s.activeCore()
+	tried := err == nil && !custom
+	if tried {
 		err = s.useCore(info.Latest, false)
 	}
+	if _, asks := AuthNeeded(err); asks || err == nil && custom {
+		s.leaveCoreForUser(info)
+		return
+	}
 	if err != nil {
+		if tried && !errors.Is(err, errCoreBusy) && s.rootCtx.Err() == nil {
+			// Else it is tried each day, and the connection lost each time.
+			s.markWaiting(func(c model.InstalledCore) bool { return c.Waiting && c.Version != info.Latest })
+			s.opNeeded(perm.RegisterCore)
+		}
 		s.Raise(NewNotice(EvCoreNotUpdated, i18n.T("内核没有更新"), i18n.Tf("仍在使用 %s。", strings.TrimPrefix(info.Current, "v"))).Because(err))
 		return
 	}

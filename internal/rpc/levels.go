@@ -290,6 +290,7 @@ var methodLevels = map[string]Level{
 	"RecheckPermissions":     LevelUI,
 	"RequestPermissions":     LevelUI,
 	"RunPermissionOp":        LevelUI,
+	"SwitchCore":             LevelUI,
 	"CancelPermission":       LevelUI,
 	"OpenPermissionSettings": LevelUI,
 

@@ -89,6 +89,16 @@ var settingsSnapshots = append([]snapshot{
 	{name: "settings-sniffer", page: env.Settings, arg: "sniffer"},
 	{name: "settings-override", page: env.Settings, arg: "override"},
 	{name: "settings-kernel", page: env.Settings, arg: "kernel"},
+	{name: "settings-kernel-waiting", page: env.Settings, desktop: true, arg: "kernel", prep: func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+		if err := api.InstallTUNHelper(); err != nil {
+			t.Fatal(err)
+		}
+		if err := api.SetTUN(true); err != nil {
+			t.Fatal(err)
+		}
+		api.SetWaitingCore("v1.19.34")
+		tt.Frame()
+	}},
 	{name: "settings-advanced", page: env.Settings, arg: "advanced"},
 	{name: "settings-sync", page: env.Settings, arg: "sync"},
 	{name: "settings-agent", page: env.Settings, desktop: true, arg: "agent"},

@@ -322,45 +322,45 @@ func TestDownloadCoreRollsBackWhenStartFails(t *testing.T) {
 	}
 }
 
-func TestDownloadCoreReregistersHelper(t *testing.T) {
+// With TUN off the helper has no part in it, whatever core it accepts.
+func TestDownloadCoreLeavesHelperAlone(t *testing.T) {
 	srv, _ := coreServer(t, []byte("new core"), http.StatusOK)
 	useCoreServer(t, srv)
 	h := newHarness(t, func(h *harness) {
 		h.core.findFn = realFind
 		h.core.versionFn = reportsPinned
 		h.helper.installed = true
+		h.helper.installErr = errors.New("prompted")
 	})
+	old := installOldCore(t, h)
+	h.helper.set(func(f *fakeHelper) { f.core = old })
 	h.s.refreshHelper()
 	if err := h.s.DownloadCore(""); err != nil {
 		t.Fatalf("DownloadCore: %v", err)
 	}
 	h.helper.mu.Lock()
 	defer h.helper.mu.Unlock()
-	if len(h.helper.installs) != 1 || h.helper.installs[0].CoreBin != h.s.coreVersionPath(pinnedCoreVersion) {
-		t.Fatalf("helper should be re-installed with the new core: %+v", h.helper.installs)
+	if len(h.helper.installs)+len(h.helper.registers) != 0 {
+		t.Fatalf("the helper was asked: %+v %+v", h.helper.installs, h.helper.registers)
 	}
 }
 
-func TestDownloadCoreHelperFailureRollsBack(t *testing.T) {
+// With TUN on the download is kept, and the switch is up to the user.
+func TestDownloadCoreWithTUNKeepsTheCoreInUse(t *testing.T) {
 	srv, _ := coreServer(t, []byte("new core"), http.StatusOK)
 	useCoreServer(t, srv)
-	h := newHarness(t, func(h *harness) {
-		h.core.findFn = realFind
-		h.core.versionFn = reportsPinned
-		h.helper.installed = true
-		h.helper.installErr = errors.New("用户取消了授权")
-	})
-	h.s.refreshHelper()
-	err := h.s.DownloadCore("")
-	if err == nil || !strings.Contains(err.Error(), "权限组件") {
-		t.Fatalf("expected helper error, got %v", err)
+	h := newHarness(t, func(h *harness) { h.core.findFn = realFind; h.core.versionFn = reportsPinned })
+	old := installOldCore(t, h)
+	h.helper.set(func(f *fakeHelper) { f.core = old })
+	withTUN(h)
+	if err := h.s.DownloadCore(""); !lacksCore(err) {
+		t.Fatalf("err = %v", err)
 	}
-	// the download is kept as an installed version; only the switch failed
 	if _, serr := os.Stat(h.s.coreVersionPath(pinnedCoreVersion)); serr != nil {
 		t.Fatal("installed core should stay on disk")
 	}
-	if set := h.s.Settings(); set.CorePath != "" || set.CoreVersion != "" {
-		t.Fatalf("settings should be restored, got %q %q", set.CorePath, set.CoreVersion)
+	if set := h.s.Settings(); set.CorePath != old || set.CoreVersion != "v1.19.32" {
+		t.Fatalf("settings changed: %q %q", set.CorePath, set.CoreVersion)
 	}
 }
 

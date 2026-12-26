@@ -9,7 +9,8 @@ import (
 )
 
 // registerFailed is set while the installed helper is one that could not
-// register a core although it should have: the next Install replaces it.
+// register a core although it should have: Register gives up on it, and the
+// next Install replaces it.
 var registerFailed atomic.Bool
 
 // commandFailed is of a command that ran as root and failed, unlike one that
@@ -32,6 +33,9 @@ func register(ctx context.Context, o InstallOptions) error {
 	}
 	if copied, _ := copyOf(resp, o.CoreBin); copied != "" {
 		return nil
+	}
+	if registerFailed.Load() {
+		return ErrCannotRegister // it would fail again, after another password
 	}
 	args, err := coreArgs("register", o)
 	if err != nil {

@@ -3,6 +3,7 @@ package env
 import (
 	"errors"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"lanflow/internal/app"
@@ -26,6 +27,9 @@ type permissions struct {
 	failed map[permissionKey]bool    // asking went wrong the last time, in this window
 	later  app.Unfinished            // what waits for one given in the system settings
 	runs   map[string]*permissionRun // by PermissionWork.Name
+
+	coreFrom string                 // SwitchCore's, of the last click
+	core     atomic.Pointer[string] // the version that click came to
 }
 
 // permissionKey is a permission, or an operation of it.
@@ -47,6 +51,10 @@ type PermissionWork struct {
 	// app.AuthError, having changed nothing, when it lacks a permission. It
 	// runs again once that is given.
 	Do func() error
+	// Prompt has the system prompt for an operation Do lacks, where that is
+	// about one of several: API.SwitchCore of the core clicked. nil is
+	// API.RunPermissionOp.
+	Prompt func() error
 	// Done has the outcome. An app.AuthError is a refusal, which the page
 	// says in its place (PermissionNote); should the user give the
 	// permission in the system settings, Do and Done run after all. Done
@@ -223,7 +231,11 @@ func (e *Env) askPermissionQuestion(name string, key permissionKey, q permission
 func (e *Env) promptForRun(r *permissionRun, key permissionKey) {
 	r.asking = true
 	r.w.busy(true)
-	e.awaitPermission(key, func(err error) {
+	var prompt func() error
+	if key.op != "" {
+		prompt = r.w.Prompt
+	}
+	e.awaitPermission(key, prompt, func(err error) {
 		w := r.w // a later click's, it may be
 		r.asking = false
 		w.busy(false)
@@ -257,9 +269,9 @@ func (e *Env) keepPermissionRun(r *permissionRun, key permissionKey) {
 		}}, at)
 }
 
-// awaitPermission has the system prompt for key, and done is told on the UI
-// thread how that ended.
-func (e *Env) awaitPermission(key permissionKey, done func(err error)) {
+// awaitPermission has the system prompt for key, with prompt where that is not
+// nil, and done is told on the UI thread how that ended.
+func (e *Env) awaitPermission(key permissionKey, prompt func() error, done func(err error)) {
 	p := &e.permissions
 	if p.asking == nil {
 		p.asking = map[permissionKey]int{}
@@ -268,7 +280,10 @@ func (e *Env) awaitPermission(key permissionKey, done func(err error)) {
 	delete(p.failed, key)
 	e.redraw()
 	e.Then(func() error {
-		if key.op != "" {
+		switch {
+		case prompt != nil:
+			return prompt()
+		case key.op != "":
 			return e.API.RunPermissionOp(key.op)
 		}
 		return e.API.RequestPermissions([]app.Permission{key.id})
@@ -321,7 +336,7 @@ func (e *Env) askPermission(key permissionKey, from []PermissionAsker) {
 		if e.permissions.asking[key] > 0 {
 			return
 		}
-		e.awaitPermission(key, func(err error) {
+		e.awaitPermission(key, nil, func(err error) {
 			_, refused := app.AuthNeeded(err)
 			if err == nil || refused || errors.Is(err, app.ErrAuthCanceled) {
 				return
@@ -452,7 +467,7 @@ func (e *Env) permissionQuestion(key permissionKey) permissionQuestion {
 	case perm.RemoveHelper:
 		return permissionQuestion{title: i18n.T("卸载权限组件"), body: i18n.T("TUN 模式将关闭，下次开启时要重新安装。"), ok: i18n.T("卸载"), danger: true}
 	case perm.RegisterCore:
-		return permissionQuestion{title: i18n.T("切换内核"), body: i18n.T("TUN 正在运行，切换需要管理员密码。"), ok: i18n.T("切换")}
+		return permissionQuestion{title: i18n.T("切换内核"), body: e.corePassword(), ok: i18n.T("切换")}
 	case perm.RemoveCertificate:
 		return permissionQuestion{title: i18n.T("移除抓包根证书"), body: i18n.T("从系统信任中移除这张根证书。系统会要求确认。"), ok: i18n.T("移除"), danger: true}
 	case perm.MergeKeychain:
