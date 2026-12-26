@@ -227,6 +227,7 @@ func TestTrayPanelTUNHelperOutlives(t *testing.T) {
 			first := newTrayPanel(tr, tr.h)
 			tt := ui.NewTester(first.View, trayPanelWidth, trayPanelMaxH)
 			trayTap(t, tt, "TUN 模式")
+			waitUntil(t, func() bool { tt.Frame(); return tt.HasText("安装并开启") }) // found out off the UI thread
 			trayClick(t, tt, "安装并开启")
 			waitUntil(t, func() bool { return a.installs.Load() == 1 })
 			first.work.gone(first)
