@@ -91,6 +91,10 @@ type Options struct {
 	// and a bar of tabs (shell_phone.go) around pages of one column
 	// (env.Env.Phone, docs/phone-ui.md), on a tablet the desktop's pages.
 	Mobile bool
+	// Headless: the system may start the app with nothing on the screen
+	// (Android, for a tile or a widget). The window is made all the same, and
+	// is not in front before Shown.
+	Headless bool
 }
 
 // pageView is what every page package exports.
@@ -214,6 +218,7 @@ type Shell struct {
 	// unsure: the window came up, and where is not known yet (opens). Until then
 	// neither it nor the system tells a notice.
 	unsure  atomic.Bool
+	unseen  atomic.Bool                 // the window has yet to be on the screen (Options.Headless)
 	focused func() bool                 // whether the window has the focus, from opens on
 	later   func(time.Duration, func()) // time.AfterFunc, replaced in tests
 
@@ -254,6 +259,7 @@ func New(api app.API, opts Options) *Shell {
 	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}, sys: newDelivery(api.NotificationPermission)}
 	s.later = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 	s.sys.pending = pendingKeys(api)
+	s.unseen.Store(opts.Headless)
 	s.keys = newKeys(s)
 	s.gate = consentGate{due: api.UIState().DisclaimerAccepted < model.DisclaimerVersion, quit: s.quit}
 	s.env = &env.Env{
@@ -476,6 +482,9 @@ func (s *Shell) opens(focused func() bool) {
 	s.active.Store(true)
 	switch {
 	case s.opts.Mobile:
+		if s.unseen.Load() {
+			s.sys.expectWindow() // it is about to show, unless the app was started without
+		}
 	case s.hidden.Load():
 		s.unsure.Store(true) // once it shows
 	default:
@@ -516,7 +525,7 @@ func (s *Shell) look(left time.Duration) {
 // inFront reports whether the user is at the window. Safe from any goroutine.
 func (s *Shell) inFront() bool {
 	if s.opts.Mobile { // no window events there
-		return !s.hidden.Load()
+		return !s.hidden.Load() && !s.unseen.Load()
 	}
 	return s.active.Load() && !s.hidden.Load() && !s.unsure.Load()
 }
@@ -542,7 +551,7 @@ func (s *Shell) tellFront() {
 func (s *Shell) toldFront() (came bool) {
 	s.frontMu.Lock()
 	defer s.frontMu.Unlock()
-	if s.unsure.Load() && !s.hidden.Load() {
+	if (s.unsure.Load() || s.unseen.Load()) && !s.hidden.Load() {
 		return false
 	}
 	front := s.inFront()
@@ -566,6 +575,13 @@ func (s *Shell) cameToFront() {
 // Phone builds wire OS suspend/resume events here directly because phone
 // windows do not emit desktop hide/minimize events.
 func (s *Shell) SetBackground(hidden bool) { s.setBackground(hidden) }
+
+// Shown is told each time the app comes to the screen, with Options.Headless:
+// the first time after a start with nothing there is no resume.
+func (s *Shell) Shown() {
+	s.unseen.Store(false)
+	s.setBackground(false)
+}
 
 // setBackground passes the window's visibility to a service that adapts
 // to it (the real one does, the fake does not), and tells the pages that

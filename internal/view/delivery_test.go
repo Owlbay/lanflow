@@ -932,6 +932,96 @@ func TestOpeningWindow(t *testing.T) {
 	}
 }
 
+// TestHeadlessPhone: Android starts the app for a tile or a widget with nothing on
+// the screen, and says nothing about it. The system tells then, until the app is
+// opened, which is no resume (main_phone.go).
+func TestHeadlessPhone(t *testing.T) {
+	type phone struct {
+		*Shell
+		api    *fake.Fake
+		clock  *timers
+		system *sysSpy
+	}
+	open := func(t *testing.T, opts Options, shown bool) phone {
+		api := fake.NewInstant()
+		api.SetPermission(perm.Notifications, perm.Allowed, false)
+		p := phone{New(api, opts), api, &timers{now: time.Now()}, &sysSpy{}}
+		t.Cleanup(p.Close)
+		p.sys.work = func(fn func()) { fn() }
+		p.clock.drive(p.sys)
+		p.later = p.clock.after
+		if shown {
+			p.Shown() // the Activity was there before the window
+		}
+		p.opens(func() bool { return false })
+		p.sys.start(p.system.show, p.system.remove)
+		return p
+	}
+	raise := func(p phone, ev app.EventID, title string) {
+		p.api.PushNotice(notice(ev, title))
+		p.clock.pass(time.Second)
+	}
+	is := func(t *testing.T, p phone, front bool, told ...string) {
+		t.Helper()
+		if got := p.system.told(); p.inFront() != front || !slices.Equal(got, told) || len(p.system.taken()) != 0 {
+			t.Errorf("in front %v, the system told %q, taken away %q; want %v, %q", p.inFront(), got, p.system.taken(), front, told)
+		}
+	}
+	android := Options{Mobile: true, Sync: true, Headless: true}
+
+	t.Run("nothing on the screen", func(t *testing.T) {
+		p := open(t, android, false)
+		p.clock.pass(windowComes)
+		raise(p, app.EvVPNTaken, "VPN 已断开")
+		is(t, p, false, "VPN 已断开")
+	})
+	t.Run("told as it starts", func(t *testing.T) {
+		p := open(t, android, false)
+		raise(p, app.EvVPNTaken, "VPN 已断开")
+		is(t, p, false) // the app may be about to show
+		p.clock.pass(windowComes)
+		is(t, p, false, "VPN 已断开")
+	})
+	t.Run("opened later", func(t *testing.T) {
+		p := open(t, android, false)
+		p.clock.pass(time.Minute)
+		raise(p, app.EvVPNTaken, "one")
+		frames := 0
+		p.invalidate = func() { frames++ }
+		p.Shown()
+		if frames == 0 {
+			t.Error("no frame as it opens")
+		}
+		p.clock.pass(time.Minute)
+		raise(p, app.EvRecovery, "two")
+		is(t, p, true, "one")
+		p.SetBackground(true) // suspend
+		raise(p, app.EvTUNFailed, "three")
+		is(t, p, false, "one", "three")
+		p.SetBackground(false) // resume
+		p.Shown()
+		raise(p, app.EvSubStale, "four")
+		is(t, p, true, "one", "three")
+	})
+	t.Run("opened by the user", func(t *testing.T) {
+		for _, first := range []bool{true, false} {
+			p := open(t, android, first)
+			raise(p, app.EvRecovery, "one")
+			if !first {
+				p.Shown() // in time for what waited
+			}
+			p.clock.pass(time.Minute)
+			is(t, p, true)
+		}
+	})
+	t.Run("iOS", func(t *testing.T) {
+		p := open(t, Options{Mobile: true, Sync: true}, false)
+		raise(p, app.EvRecovery, "one")
+		p.clock.pass(time.Minute)
+		is(t, p, true)
+	})
+}
+
 // TestWindowBeforeStart: a service that takes the place of another has the window
 // attached, and hears where it is, before it is ready itself.
 func TestWindowBeforeStart(t *testing.T) {

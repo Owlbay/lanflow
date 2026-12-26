@@ -40,7 +40,7 @@ func runPhone() {
 	view.ApplyLanguage(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance)
 	view.ApplyTheme(api.UIState().Theme)
-	shell := view.New(api, view.Options{Mobile: true})
+	shell := view.New(api, view.Options{Mobile: true, Headless: runtime.GOOS == "android"})
 
 	// Deep links (lanflow://, clash://install-config) open the import
 	// dialog, as on the desktop; registered before Run for the launch URL.
@@ -57,6 +57,9 @@ func runPhone() {
 	// with it.
 	mygo.Power.OnResume(func() { view.ApplyAppearance(api.Settings().Appearance) })
 	if runtime.GOOS == "android" {
+		// Also as the app first opens in a process that a tile or a widget
+		// started, which is no resume.
+		mygo.App.OnDidBecomeActive(shell.Shown)
 		if w, ok := api.(interface{ AndroidResumed() }); ok {
 			mygo.Power.OnResume(w.AndroidResumed)
 		}
