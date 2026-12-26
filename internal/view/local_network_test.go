@@ -11,6 +11,7 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
+	"lanflow/internal/view/subs"
 )
 
 // lanAPI is a system whose local network does not answer.
@@ -62,6 +63,7 @@ func TestLocalNetworkOffersSettings(t *testing.T) {
 	})
 	t.Run("import", func(t *testing.T) {
 		api, s, tt := newLANSketch(t)
+		s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, nil)
 		s.navigate(env.Subs, "import-url")
 		tt.Frame()
 		tt.Frame()
