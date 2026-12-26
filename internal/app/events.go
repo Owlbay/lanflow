@@ -86,6 +86,7 @@ const (
 	EvWindowOld      EventID = "service-old.window"
 	EvTrayDone       EventID = "tray.done"
 	EvTrayFailed     EventID = "tray.failed"
+	EvActionFailed   EventID = "action.failed"
 )
 
 // NoticeLevel is how much a notice asks of the user. It decides the icon,
@@ -394,6 +395,10 @@ var eventRows = []eventRow{
 		record: RecordNone, place: NoPlace, until: UntilNever},
 	{id: EvTrayFailed, key: "tray", on: onlyDesktop, category: CategoryConn, level: NoticeFailed, form: FormCard,
 		system: true, record: RecordRecent, place: PlaceOverview, actions: [2]NoticeAction{ActRetry}, until: UntilNever},
+	// What the user did in the window failed once they had left it (view:
+	// Shell.keepFailure). The window has its card; this is only kept.
+	{id: EvActionFailed, key: "action", category: NoCategory, level: NoticeFailed, form: FormCard,
+		record: RecordRecent, place: NoPlace, until: UntilNever},
 }
 
 var eventByID = func() map[EventID]*eventRow {

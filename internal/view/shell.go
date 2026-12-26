@@ -934,8 +934,8 @@ const keepWait = 500 * time.Millisecond
 // moment later that it is in front: the user has just answered the system's
 // prompt, which had the focus.
 func (s *Shell) keepFailure(n env.Note) *app.Notice {
-	kept := app.Notice{Key: "action", Level: app.NoticeFailed, Form: app.FormCard, Record: app.RecordRecent,
-		Title: n.Title, Detail: n.Detail, Raw: n.Raw, At: time.Now()}
+	kept := app.NewNotice(app.EvActionFailed, n.Title, n.Detail)
+	kept.Raw, kept.At = n.Raw, time.Now()
 	s.mu.Lock()
 	s.keeping++
 	s.mu.Unlock()
