@@ -17,6 +17,7 @@ var (
 	procRoInitialize             = combase.NewProc("RoInitialize")
 	procRoUninitialize           = combase.NewProc("RoUninitialize")
 	procRoGetActivationFactory   = combase.NewProc("RoGetActivationFactory")
+	procRoActivateInstance       = combase.NewProc("RoActivateInstance")
 	procWindowsCreateString      = combase.NewProc("WindowsCreateString")
 	procWindowsDeleteString      = combase.NewProc("WindowsDeleteString")
 	procWindowsGetStringRawBuffe = combase.NewProc("WindowsGetStringRawBuffer")
@@ -65,6 +66,18 @@ func Factory(class string, iid *windows.GUID) (*Object, error) {
 	defer procWindowsDeleteString.Call(name)
 	var o *Object
 	r, _, _ := procRoGetActivationFactory.Call(name, uintptr(unsafe.Pointer(iid)), uintptr(unsafe.Pointer(&o)))
+	return got(o, hresult(r))
+}
+
+// Activate is a new object of class, which takes nothing to make.
+func Activate(class string) (*Object, error) {
+	name, err := newString(class)
+	if err != nil {
+		return nil, err
+	}
+	defer procWindowsDeleteString.Call(name)
+	var o *Object
+	r, _, _ := procRoActivateInstance.Call(name, uintptr(unsafe.Pointer(&o)))
 	return got(o, hresult(r))
 }
 
@@ -125,6 +138,25 @@ func (o *Object) WithString(i int, s string) (*Object, error) {
 	}
 	defer procWindowsDeleteString.Call(h)
 	return o.Object(i, h)
+}
+
+// Strings calls the method at index i, whose arguments are strings and which
+// gives nothing.
+func (o *Object) Strings(i int, args ...string) error {
+	var hs []uintptr
+	defer func() {
+		for _, h := range hs {
+			procWindowsDeleteString.Call(h)
+		}
+	}()
+	for _, s := range args {
+		h, err := newString(s)
+		if err != nil {
+			return err
+		}
+		hs = append(hs, h)
+	}
+	return o.Call(i, hs...)
 }
 
 // Query is the interface iid of the same object.

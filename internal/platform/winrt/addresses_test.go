@@ -20,7 +20,7 @@ var keepers = []string{"Call", "Object", "SyscallN", "call"}
 // variable, nor for a slice that is built first.
 func TestAddressesStay(t *testing.T) {
 	seen := 0
-	for _, dir := range []string{".", "../netinfo", "../perm"} {
+	for _, dir := range []string{".", "../netinfo", "../notify", "../perm"} {
 		files, err := filepath.Glob(filepath.Join(dir, "*_windows.go"))
 		if err != nil || len(files) == 0 {
 			t.Fatalf("%s: %d files, %v", dir, len(files), err)

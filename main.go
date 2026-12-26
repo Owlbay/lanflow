@@ -149,6 +149,7 @@ func runSingle(locked bool) {
 	if w, ok := api.(interface{ AppLogWriter() io.Writer }); ok {
 		log.SetOutput(io.MultiWriter(os.Stderr, w.AppLogWriter()))
 	}
+	useNotifications()
 	i18n.SetLang(api.Settings().Language)
 	view.ApplyLanguage(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance)
@@ -205,7 +206,8 @@ func runSingle(locked bool) {
 	// Deep links (lanflow://import?url=…, clash://install-config?url=…) open
 	// the import dialog with the link filled in; registered before Run so
 	// the URL the app was launched with arrives too (docs/design.md §9 / §6.1).
-	mygo.App.OnOpenURL(shell.OpenImportLink)
+	// On Windows a click on a notification is one as well.
+	mygo.App.OnOpenURL(shell.OpenLink)
 	clicked := false // a notification, which may have started the app
 	view.OnNotificationClick(func(arg string) {
 		clicked = true

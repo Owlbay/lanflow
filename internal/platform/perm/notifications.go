@@ -3,6 +3,8 @@ package perm
 import (
 	"context"
 	"time"
+
+	"lanflow/internal/platform/notify"
 )
 
 // What the system of a phone, or Windows, says of the notifications; apart
@@ -26,6 +28,17 @@ func toastState(forbidden, enabled *uint64) State {
 		return Restricted
 	case enabled != nil && *enabled == 0:
 		return Blocked
+	}
+	return NotNeeded
+}
+
+// toastSetting is toastState with what Windows says of Lanflow alone.
+func toastSetting(set notify.Switch) State {
+	switch set {
+	case notify.OffForApp, notify.OffForUser:
+		return Blocked
+	case notify.OffByPolicy:
+		return Restricted
 	}
 	return NotNeeded
 }

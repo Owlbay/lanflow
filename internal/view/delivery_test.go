@@ -18,6 +18,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/app/remote"
+	"lanflow/internal/platform/notify"
 	"lanflow/internal/platform/perm"
 	"lanflow/internal/rpc"
 	"lanflow/internal/view/env"
@@ -422,6 +423,69 @@ func TestClickOldNotification(t *testing.T) {
 		if arg, ok := ClickedNotification(id); ok {
 			t.Errorf("%q opens %q", id, arg)
 		}
+	}
+}
+
+// TestNoticeLink: on Windows a click on a notification comes as a link, which a
+// web page can make up. It opens a page of the window, as the click does, and
+// leaves everything else as it was.
+func TestNoticeLink(t *testing.T) {
+	open := func(t *testing.T, windows bool, link string) (*fake.Fake, *Shell, *ui.Tester) {
+		t.Helper()
+		api, s, tt := newSketch(t)
+		s.opts.Windows = windows
+		s.navigate(env.Logs, "")
+		tt.Frame()
+		s.Open(link)
+		tt.Frame()
+		tt.Frame()
+		return api, s, tt
+	}
+	for key, want := range map[string]env.Page{"conn": env.Overview, "sub": env.Subs, "backup": env.Settings, "tun": env.Settings} {
+		if _, s, _ := open(t, true, notify.Link(key)); s.Page() != want {
+			t.Errorf("%s: opened %s, want %s", key, s.Page(), want)
+		}
+	}
+
+	// Nothing but those: no action, folder, command or import.
+	was := fake.NewInstant().Status()
+	for _, link := range []string{
+		notify.Link("quit"), notify.Link(OpenLogs), notify.Link("notice:conn"),
+		notify.Link("settings-file"), notify.Link("crash-report"), notify.Link("app-update"),
+		notify.Link("lanflow://import?url=https://example.com/sub"), notify.Link("https://example.com"), notify.Link("../../x.exe"),
+		"lanflow://notice?key=tun&action=allow", "lanflow://notice/allow?key=conn", "lanflow://notice?key=conn&url=https://example.com/sub",
+	} {
+		api, s, tt := open(t, true, link)
+		if s.Page() != env.Logs {
+			t.Errorf("%s: opened %s", link, s.Page())
+		}
+		if s.recovery || tt.HasText("允许") || tt.HasText("导入") {
+			t.Errorf("%s: asks something", link)
+		}
+		if got := api.Status(); got.TUN != was.TUN || got.Core != was.Core || got.SystemProxy != was.SystemProxy {
+			t.Errorf("%s: changed something", link)
+		}
+	}
+	// "tun" is also what the tray has the window turn TUN on by (OpenTUN).
+	if api, _, _ := open(t, true, notify.Link("tun")); api.Status().TUN != was.TUN {
+		t.Error("tun: turned TUN on or off")
+	}
+	if slices.Contains(linkPlaces, app.PlaceDataFolder) || slices.Contains(linkPlaces, app.PlaceFeedback) {
+		t.Error("a link leads out of the pages")
+	}
+
+	// "recovery" asks only while there is something to ask.
+	if _, s, _ := open(t, true, notify.Link("recovery")); s.recovery {
+		t.Error("recovery: asked for nothing")
+	}
+
+	// Elsewhere a click is told by the system itself: the link is none.
+	if _, s, _ := open(t, false, notify.Link("conn")); s.Page() != env.Logs {
+		t.Errorf("not on Windows: opened %s", s.Page())
+	}
+	// An import link stays one.
+	if _, s, _ := open(t, true, "lanflow://import?url=https://example.com/sub"); s.Page() != env.Subs {
+		t.Errorf("import: opened %s", s.Page())
 	}
 }
 

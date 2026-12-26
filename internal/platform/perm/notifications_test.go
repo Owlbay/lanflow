@@ -6,6 +6,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"lanflow/internal/platform/notify"
 )
 
 // TestToastState: Windows asks nobody, but the user and the administrator can
@@ -24,6 +26,17 @@ func TestToastState(t *testing.T) {
 	} {
 		if got := toastState(c.forbidden, c.enabled); got != c.want {
 			t.Errorf("%v, %v: %s, want %s", c.forbidden, c.enabled, got, c.want)
+		}
+	}
+}
+
+// TestToastSetting: the same for what Windows says of Lanflow alone.
+func TestToastSetting(t *testing.T) {
+	for set, want := range map[notify.Switch]State{
+		notify.On: NotNeeded, notify.OffForApp: Blocked, notify.OffForUser: Blocked, notify.OffByPolicy: Restricted, 9: NotNeeded,
+	} {
+		if got := toastSetting(set); got != want {
+			t.Errorf("%d: %s, want %s", set, got, want)
 		}
 	}
 }

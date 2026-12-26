@@ -47,6 +47,7 @@ func runService(args split.Args) {
 		defer c.CatchPanic("main")
 	}
 	setupLogging(api)
+	useNotifications()
 	i18n.SetLang(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance) // the tray's panel and menu are here
 	view.ApplyTheme(api.UIState().Theme)
@@ -340,6 +341,7 @@ func runWindow(args split.Args) {
 			log.SetOutput(f)
 		}
 	}
+	useNotifications()
 
 	var (
 		shell           *view.Shell

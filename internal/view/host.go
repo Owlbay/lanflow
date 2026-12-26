@@ -127,7 +127,7 @@ func (s *Shell) Open(arg string) {
 	case OpenQuit:
 		s.quit()
 	default:
-		s.OpenImportLink(arg)
+		s.OpenLink(arg)
 	}
 }
 

@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"golang.org/x/sys/windows/registry"
+
+	"lanflow/internal/platform/notify"
 )
 
 func addNotifications(m Items) { m[Notifications] = notifications{} }
@@ -13,14 +15,18 @@ const (
 	toastPolicy = `Software\Policies\Microsoft\Windows\CurrentVersion\PushNotifications`
 )
 
-// notifications takes no permission on Windows. All there is to see is the
-// switch for all of them, 系统 › 通知. One's own switch has the name that
-// real notifications will give the app (specs/notifications T10): what the
+// notifications takes no permission on Windows, but there are the switches in
+// 系统 › 通知: the one for all of them, and Lanflow's own. That one Windows tells
+// only while Lanflow has real notifications (notify.Use): the name that the
 // balloons of the tray go by is made up by Windows.
 type notifications struct{}
 
-func (notifications) Query(context.Context) State {
-	return toastState(registryNumber(toastPolicy, "NoToastApplicationNotification"), registryNumber(toastSwitch, "ToastEnabled"))
+func (notifications) Query(ctx context.Context) State {
+	st := toastState(registryNumber(toastPolicy, "NoToastApplicationNotification"), registryNumber(toastSwitch, "ToastEnabled"))
+	if set, ok := notify.Setting(ctx); ok && st == NotNeeded {
+		return toastSetting(set)
+	}
+	return st
 }
 
 // Request is never due: nothing is CanAsk.

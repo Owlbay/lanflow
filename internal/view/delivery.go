@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo"
 
 	"lanflow/internal/app"
+	"lanflow/internal/platform/notify"
 	"lanflow/internal/platform/perm"
 )
 
@@ -382,6 +383,30 @@ func (s *Shell) openClicked(arg string) bool {
 		})
 	}
 	return ok
+}
+
+// linkPlaces are where a link may lead: they only show something in the window.
+// An agent's question is answered there, not by the link.
+var linkPlaces = []app.NoticePlace{app.PlaceOverview, app.PlaceProxies, app.PlaceSubs, app.PlaceCapture,
+	app.PlaceSync, app.PlaceTUN, app.PlaceCores, app.PlaceAuth, app.PlaceRecovery, app.PlaceAgentAsks}
+
+// OpenLink opens a lanflow:// or clash:// link: the import dialog, or on Windows
+// what a notification is about, whose click comes as a link. A web page can
+// make that one up. So all it does is show the window, at one of linkPlaces if
+// it has the key of a notification.
+func (s *Shell) OpenLink(link string) {
+	if s.opts.Windows {
+		if key, ok := notify.LinkKey(link); ok {
+			if arg, ok := ClickedNotification(key); ok && slices.Contains(linkPlaces, app.PlaceOf(key)) {
+				s.openClicked(arg)
+			} else {
+				log.Printf("lanflow: a link to no notification: %q", link)
+			}
+			s.ShowWindow()
+			return
+		}
+	}
+	s.OpenImportLink(link)
 }
 
 // systemShow gives n to the system, and waits until that has it. On macOS and
