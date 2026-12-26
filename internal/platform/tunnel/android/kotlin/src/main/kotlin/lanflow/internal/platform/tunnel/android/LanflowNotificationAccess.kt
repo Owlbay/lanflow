@@ -81,6 +81,10 @@ private class AndroidNotifications : Notifications {
         (PluginHost.activity ?: ctx).startActivity(page)
     }
 
+    override suspend fun blocked(): List<String> = withContext(Dispatchers.Default) {
+        LanflowNotices.blocked(Native.context)
+    }
+
     private companion object {
         const val RATIONALE = "notifications.rationale"
         const val REFUSED = "notifications.refused"

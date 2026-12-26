@@ -179,14 +179,13 @@ func (s *Service) pushAndroidNotification(force bool) {
 	}
 	node := resolveNodeMap(groupIndex(px), group)
 	ns := tunnel.NotificationStats{
-		Mode:        st.Mode,
-		Node:        node,
-		ShowSpeed:   set.NotifySpeed,
-		ProxyUp:     st.ProxyUp,
-		ProxyDown:   st.ProxyDown,
-		DirectUp:    st.DirectUp,
-		DirectDown:  st.DirectDown,
-		Connections: st.Connections,
+		Mode:       st.Mode,
+		Node:       node,
+		ShowSpeed:  set.NotifySpeed,
+		ProxyUp:    st.ProxyUp,
+		ProxyDown:  st.ProxyDown,
+		DirectUp:   st.DirectUp,
+		DirectDown: st.DirectDown,
 	}
 	s.goBackground(func() {
 		s.d.android.UpdateNotification(ns)
@@ -244,12 +243,44 @@ func (s *Service) handleAndroidCommand(cmd string) {
 			next = model.ModeRule
 		}
 		_ = s.SetMode(next)
+	case "vpn_taken":
+		s.goBackground(s.vpnTaken)
 	case "refresh_status":
 		s.pushAndroidExternalStateAnew()
 	case "screen_off":
 		s.setScreenOff(true)
 	case "screen_on":
 		s.setScreenOff(false)
+	}
+}
+
+// takenWait is how long the core may take to go after its VPN did.
+var takenWait = 5 * time.Second
+
+// vpnTaken tells that another app's VPN is up since ours was revoked, which
+// ends the core without a word (core.ErrVPNRevoked) and may be doing so still.
+// A core that stays has a VPN of its own again, one that failed was told of, and
+// one that the user has started or stopped since is no news.
+func (s *Service) vpnTaken() {
+	look := time.NewTicker(takenWait / 50)
+	defer look.Stop()
+	for range 50 {
+		s.opMu.Lock()
+		s.mu.Lock()
+		st, revoked := s.state.st.Core, s.state.vpnRevoked
+		s.mu.Unlock()
+		if revoked {
+			s.Raise(NewNotice(EvVPNTaken, i18n.T("VPN 已断开"), i18n.T("被其他 VPN 应用接管。")))
+		}
+		s.opMu.Unlock()
+		if st != model.CoreRunning && st != model.CoreStarting {
+			return
+		}
+		select {
+		case <-look.C:
+		case <-s.rootCtx.Done():
+			return
+		}
 	}
 }
 

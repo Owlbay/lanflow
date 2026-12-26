@@ -563,25 +563,20 @@ func (t *androidTunnel) UpdateNotification(st NotificationStats) {
 		return
 	}
 	modeLabel := modeName(st.Mode)
-	title := "Lanflow · " + modeLabel
+	title := modeLabel
 	if st.Node != "" && st.Mode != model.ModeDirect {
-		title = fmt.Sprintf("%s · %s", title, st.Node)
+		title = st.Node + " · " + modeLabel
 	}
-	text := i18n.T("VPN 运行中")
+	text := ""
 	if st.ShowSpeed {
 		text = i18n.Tf("代理 ↑%s ↓%s\n直连 ↑%s ↓%s",
 			fmtSpeed(st.ProxyUp), fmtSpeed(st.ProxyDown),
 			fmtSpeed(st.DirectUp), fmtSpeed(st.DirectDown))
 	}
-	sub := ""
-	if st.Connections > 0 {
-		sub = i18n.Tn(st.Connections, "%d 个连接", st.Connections)
-	}
 	_ = v.UpdateNotification(android.NotifyStats{
 		Title:     title,
 		Text:      text,
-		SubText:   sub,
-		ShowSpeed: st.ShowSpeed,
+		Locked:    i18n.T("VPN 已连接"),
 		StopLabel: i18n.T("停止"),
 		ModeLabel: i18n.Tf("模式：%s", modeLabel),
 	})

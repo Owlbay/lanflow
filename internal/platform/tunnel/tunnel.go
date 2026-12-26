@@ -102,14 +102,13 @@ type AppProxyOption struct {
 // NotificationStats carries live routing and split-speed data for the VPN
 // foreground notification.
 type NotificationStats struct {
-	Mode        model.Mode
-	Node        string
-	ShowSpeed   bool
-	ProxyUp     int64
-	ProxyDown   int64
-	DirectUp    int64
-	DirectDown  int64
-	Connections int
+	Mode       model.Mode
+	Node       string
+	ShowSpeed  bool
+	ProxyUp    int64
+	ProxyDown  int64
+	DirectUp   int64
+	DirectDown int64
 }
 
 // ExternalState carries the proxy state, live speeds, and appearance

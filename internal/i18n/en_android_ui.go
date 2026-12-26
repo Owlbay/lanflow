@@ -8,11 +8,12 @@ func init() {
 			// internal/app/android.go
 			"核心进程已退出": "Core process exited",
 
+			// internal/view/notify_channel.go
+			"订阅与同步需要处理": "Subscriptions or sync need your attention",
+
 			// internal/platform/tunnel/tunnel_android.go
-			"VPN 运行中":                "VPN Running",
+			"VPN 已连接":                "VPN connected",
 			"代理 ↑%s ↓%s\n直连 ↑%s ↓%s": "Proxy ↑%s ↓%s\nDirect ↑%s ↓%s",
-			"%d 个连接":                 "%d connections",
-			"%d 个连接|one":             "%d connection",
 			"停止":                     "Stop",
 			"模式：%s":                  "Mode: %s",
 			"未选择节点":                  "No node selected",

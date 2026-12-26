@@ -219,9 +219,9 @@ private class AndroidVPN : VPN {
         }
     }
 
-    override suspend fun notify(title: String, body: String, onClick: () -> Unit) {
-        LanflowNotices.post(title, body, onClick)
-    }
+    override fun notify(n: Notice) = LanflowNotices.post(Native.context, n)
+
+    override fun removeNotice(key: String) = LanflowNotices.remove(Native.context, key)
 
     private fun archivePackageInfo(pm: PackageManager, path: String): PackageInfo? {
         return when {

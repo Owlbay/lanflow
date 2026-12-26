@@ -14,4 +14,9 @@
     <string name="lanflow_widget_status_connected">已连接</string>
     <string name="lanflow_widget_connect_vpn">连接 VPN</string>
     <string name="lanflow_widget_disconnect_vpn">断开 VPN</string>
+    <string name="lanflow_channel_status">连接状态</string>
+    <string name="lanflow_channel_conn">连接中断</string>
+    <string name="lanflow_channel_subs">订阅与同步</string>
+    <string name="lanflow_notice_mode">模式</string>
+    <string name="lanflow_notice_stop">停止</string>
 </resources>

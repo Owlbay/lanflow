@@ -695,7 +695,7 @@ func TestFallback(t *testing.T) {
 		key, want string
 	}{
 		{1, "已导出 %d 条连接", "1 件の接続を書き出しました"}, {2, "已导出 %d 条连接", "2 件の接続を書き出しました"},
-		{1, "%d 个连接", "1 connection"}, {2, "%d 个连接", "2 connections"},
+		{1, "仅 %d 个应用", "Only 1 app"}, {2, "仅 %d 个应用", "Only 2 apps"},
 	} {
 		if got := Tn(c.n, c.key, c.n); got != c.want {
 			t.Errorf("Tn(%d, %q) = %q, want %q", c.n, c.key, got, c.want)

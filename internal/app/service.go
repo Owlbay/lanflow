@@ -313,6 +313,7 @@ type state struct {
 	crashWindowStart time.Time                    // start of the current crash counting window
 	crashGen         uint64                       // bumped on manual Start/Stop/Restart/Shutdown to cancel pending retries
 	crashTimer       *time.Timer                  // pending exponential-backoff restart timer
+	vpnRevoked       bool                         // the core is down because Android revoked its VPN, and nothing was asked of it since
 	autoFail         map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
 	youDone          bool                         // You() fetched (or being fetched) for this start
 	youBusy          bool                         // a fetchYou loop is running

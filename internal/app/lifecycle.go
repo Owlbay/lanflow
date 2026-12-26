@@ -641,6 +641,7 @@ func rolledBack(err error, raw string) Notice {
 // setCoreLocked sets the core's state in Status with its error text ("" for
 // none); mu must be held.
 func (s *Service) setCoreLocked(st model.CoreState, msg string) {
+	s.state.vpnRevoked = false
 	s.state.st.Core, s.state.st.CoreError, s.state.st.CoreErrorKind = st, msg, ""
 }
 
@@ -1723,6 +1724,9 @@ func (s *Service) handleExternalStopLocked(cause error) {
 	if g := s.coreDownLocked(); g.helper {
 		s.noteRootStopped()
 	}
+	s.mu.Lock()
+	s.state.vpnRevoked = errors.Is(cause, core.ErrVPNRevoked)
+	s.mu.Unlock()
 	s.em.emit(TopicStatus, TopicConns, TopicExits, TopicProxies)
 	s.alog.Infof("core stopped externally: %v", cause)
 	s.pushAndroidExternalState()

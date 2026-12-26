@@ -75,7 +75,8 @@ type VPN interface {
 	// Settings tiles, or notification actions ("toggle", "start", "stop",
 	// "cycle_mode", "refresh_status"). "connect" is a "start" that lacked the
 	// user's permission for the VPN: it comes once the app is on the screen,
-	// to ask for it.
+	// to ask for it. "vpn_taken" says that another app's VPN came up right
+	// after Lanflow's was "revoked" (Events).
 	Commands(ctx context.Context) iter.Seq2[string, error]
 	// UpdateWidgetState pushes the current proxy state, speed text, localized
 	// labels, and appearance preference to home screen widgets and Quick
@@ -91,13 +92,18 @@ type VPN interface {
 	// OpenInstallSettings opens the page of the system settings that gives
 	// it.
 	OpenInstallSettings() error
-	// Notify shows a system notification under the app's own small icon,
-	// which mygo.Notification cannot set. As that does, it asks for the
-	// notification permission when it is missing and the app is on screen,
-	// waits for the answer, and fails when notifications are not allowed. A
-	// tap opens the app, then runs onClick, at most once, while the
-	// process that posted the notification lives.
-	Notify(ctx context.Context, title, body string, onClick func()) error
+	// Notify shows n under the app's own small icon, which mygo.Notification
+	// cannot set, and returns once the system has it. It never asks for the
+	// permission, which is for Notifications to do: without it, or with the
+	// app's notifications turned off, it fails. With the channel turned off
+	// the system drops n and says nothing (Notifications.Blocked).
+	//
+	// A tap opens the app and tells mygo.App.OnNotificationClick n's Key, also
+	// when it starts the process.
+	Notify(n Notice) error
+	// RemoveNotice takes away the notification with key, one of an earlier run
+	// too.
+	RemoveNotice(key string) error
 }
 
 // Notifications is whether Lanflow may show notifications, which the user is
@@ -116,6 +122,32 @@ type Notifications interface {
 	// OpenSettings opens the page of Lanflow's notifications in the system
 	// settings.
 	OpenSettings(ctx context.Context) error
+	// Blocked lists the channels (ChannelStatus, ChannelConn, ChannelSubs) that
+	// the user turned off in the system settings. It asks for nothing and is
+	// quick; the answer changes only there, so ask again as the app comes back
+	// to the screen. It does not tell of the switch of all of them, nor of the
+	// permission: see Access.
+	Blocked(ctx context.Context) ([]string, error)
+}
+
+// The channels of Lanflow's notifications, as the system settings list them.
+// Android keeps what the user sets for each by its ID, so an ID never changes.
+const (
+	ChannelStatus = "lanflow.vpn"  // 连接状态: the VPN's own, there while it is up
+	ChannelConn   = "lanflow.conn" // 连接中断
+	ChannelSubs   = "lanflow.subs" // 订阅与同步
+)
+
+// Notice is a notification of something that happened.
+type Notice struct {
+	Key     string // another one with it takes its place
+	Channel string // ChannelConn or ChannelSubs
+	Title   string
+	Body    string
+	// Locked is all of it that a locked screen shows whose user hides what
+	// is private: no name of a subscription, a node or a network.
+	Locked string
+	Silent bool
 }
 
 // NotificationAccess is what Android tells of Lanflow's notifications.
@@ -160,9 +192,8 @@ type AppInfo struct {
 // NotifyStats carries live status and speed text for the VPN notification.
 type NotifyStats struct {
 	Title     string
-	Text      string
-	SubText   string
-	ShowSpeed bool
+	Text      string // "" for a title alone
+	Locked    string // as Notice.Locked
 	StopLabel string // the stop action's text, in the app's language
 	ModeLabel string // the cycle-mode action's text, in the app's language
 }

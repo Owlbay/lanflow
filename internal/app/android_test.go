@@ -424,7 +424,7 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	}
 	last := ah.notifs[len(ah.notifs)-1]
 	ah.mu.Unlock()
-	if last.ProxyUp != 1024 || last.ProxyDown != 4096 || last.DirectUp != 512 || last.DirectDown != 2048 || last.Connections != 3 {
+	if last.ProxyUp != 1024 || last.ProxyDown != 4096 || last.DirectUp != 512 || last.DirectDown != 2048 {
 		t.Fatalf("unexpected notification payload: %+v", last)
 	}
 }

@@ -14,4 +14,9 @@
     <string name="lanflow_widget_status_connected">接続済み</string>
     <string name="lanflow_widget_connect_vpn">VPN を接続</string>
     <string name="lanflow_widget_disconnect_vpn">VPN を切断</string>
+    <string name="lanflow_channel_status">接続状態</string>
+    <string name="lanflow_channel_conn">接続の中断</string>
+    <string name="lanflow_channel_subs">サブスクリプションと同期</string>
+    <string name="lanflow_notice_mode">モード</string>
+    <string name="lanflow_notice_stop">停止</string>
 </resources>
