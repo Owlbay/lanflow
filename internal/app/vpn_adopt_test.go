@@ -735,7 +735,8 @@ func TestFoundVPNOnItsWay(t *testing.T) {
 	t.Run("the user disconnects", func(t *testing.T) {
 		h, x, did := begin(t, "connecting")
 		must(t, h.s.StopCore())
-		if !waitFor(func() bool { x.mu.Lock(); defer x.mu.Unlock(); return x.stops == 1 }) {
+		// Twice where a look that had found it up waited for the click's stop.
+		if !waitFor(func() bool { x.mu.Lock(); defer x.mu.Unlock(); return x.stops > 0 && x.status == "disconnected" }) {
 			t.Fatal("the VPN stays up")
 		}
 		over(t, h)
