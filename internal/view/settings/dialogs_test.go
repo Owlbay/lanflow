@@ -722,6 +722,34 @@ func TestPhoneEditorsAreRows(t *testing.T) {
 	}
 }
 
+// TestBypassDialogDefault: 恢复默认 is the row that ends the content of 不走代理的地址,
+// above 取消 and 保存, and only fills the text in.
+func TestBypassDialogDefault(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet} {
+		f := fake.NewInstant()
+		e, _ := testEnv(f)
+		e.SetForm(form)
+		p := New(e)
+		p.tab = tabProxy
+		tt := ui.NewTester(p.View, 1100, 1600)
+		settle(tt)
+		was := f.Settings().Bypass
+		p.bypass.start("example.com")
+		settle(tt)
+		row, _ := tt.AccessByRole(ui.RoleButton, "恢复默认")
+		text, _ := tt.AccessByRole(ui.RoleTextField, "不走代理的地址")
+		save, _ := tt.AccessByRole(ui.RoleButton, "保存")
+		if row.Bounds.H == 0 || row.Bounds.Y < text.Bounds.Y+text.Bounds.H || row.Bounds.Y+row.Bounds.H > save.Bounds.Y {
+			t.Errorf("form %v: text %+v, 恢复默认 %+v, 保存 %+v", form, text.Bounds, row.Bounds, save.Bounds)
+		}
+		clickRole(t, tt, ui.RoleButton, "恢复默认")
+		settle(tt)
+		if p.bypass.text != strings.Join(defaultBypass, "\n") || !p.bypass.open || !slices.Equal(f.Settings().Bypass, was) {
+			t.Errorf("form %v: open %v, %q; saved %q", form, p.bypass.open, p.bypass.text, f.Settings().Bypass)
+		}
+	}
+}
+
 // TestHostsDialogButton: 自定义 hosts puts its text into the form, for 应用 to
 // save: its button says 更新, as on a phone.
 func TestHostsDialogButton(t *testing.T) {

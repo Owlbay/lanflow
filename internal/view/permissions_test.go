@@ -58,7 +58,7 @@ func TestPermissionConfirmFocus(t *testing.T) {
 		role              ui.Role
 		name, item, title string
 	}{
-		{ui.RoleButton, "切换…", "", "切换内核"},
+		{ui.RoleButton, "切换…", "", "切换内核？"},
 		{ui.RoleMenuButton, "更多", "卸载…", "卸载权限组件"},
 	} {
 		described := ""

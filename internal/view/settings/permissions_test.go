@@ -255,7 +255,7 @@ func TestPermissionsToDo(t *testing.T) {
 		}
 		clickRole(t, tt, ui.RoleButton, "切换…")
 		tt.Frame()
-		if got := api.Calls(); !slices.Equal(got, []string{"op register-core"}) || !slices.Equal(r.confirms, []string{"切换内核"}) {
+		if got := api.Calls(); !slices.Equal(got, []string{"op register-core"}) || !slices.Equal(r.confirms, []string{"切换内核？"}) {
 			t.Errorf("form %d: 切换… does %q after %q", form, got, r.confirms)
 		}
 		if tt.HasText("新内核还没有启用") {

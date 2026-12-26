@@ -53,7 +53,7 @@ func TestWaitingCoreRow(t *testing.T) {
 		r.confirmAccept = false
 		clickRole(t, tt, ui.RoleButton, "切换…")
 		tt.Frame()
-		if got := api.Calls(); len(got) != 0 || !slices.Equal(r.confirms, []string{"切换内核"}) || p.cores.busy != "" {
+		if got := api.Calls(); len(got) != 0 || !slices.Equal(r.confirms, []string{"切换内核？"}) || p.cores.busy != "" {
 			t.Fatalf("form %d: our question turned down: %q after %q, busy %q", form, got, r.confirms, p.cores.busy)
 		}
 
@@ -139,7 +139,7 @@ func TestUpdateCoreWithTUN(t *testing.T) {
 	api, r, p, _ := corePage(t, env.FormDesktop, true)
 	api.Answer = func(app.Permission, app.PermissionOp) error { return app.ErrAuthCanceled }
 	p.updateCore(waitingCore)
-	if got := api.Calls(); !slices.Equal(got, []string{"switch " + waitingCore}) || !slices.Equal(r.confirms, []string{"切换内核"}) || len(r.toasts) != 0 {
+	if got := api.Calls(); !slices.Equal(got, []string{"switch " + waitingCore}) || !slices.Equal(r.confirms, []string{"切换内核？"}) || len(r.toasts) != 0 {
 		t.Fatalf("%q after %q, told %q", got, r.confirms, r.toasts)
 	}
 	api.Answer = nil

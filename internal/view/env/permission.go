@@ -623,7 +623,7 @@ func (e *Env) permissionQuestion(key permissionKey) permissionQuestion {
 	case perm.RemoveHelper:
 		return permissionQuestion{title: i18n.T("卸载权限组件"), body: i18n.T("TUN 模式将关闭，下次开启时要重新安装。"), ok: i18n.T("卸载"), danger: true}
 	case perm.RegisterCore:
-		return permissionQuestion{title: i18n.T("切换内核"), body: e.corePassword(), ok: i18n.T("切换")}
+		return permissionQuestion{title: i18n.T("切换内核？"), body: e.corePassword(), ok: i18n.T("切换")}
 	case perm.RemoveCertificate:
 		return permissionQuestion{title: i18n.T("移除抓包根证书"), body: i18n.T("从系统信任中移除这张根证书。系统会要求确认。"), ok: i18n.T("移除"), danger: true}
 	case perm.MergeKeychain:

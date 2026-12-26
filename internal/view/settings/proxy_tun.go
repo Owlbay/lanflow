@@ -153,14 +153,17 @@ func (d *dialogText) start(text string) {
 }
 
 // linesDialog is a dialog that edits a list, one item a line, under what
-// note says. ok is its button; extra draws what else goes at the bottom.
-func linesDialog(c *ui.Context, d *dialogText, title, label, note, okLabel string, ok func(), extra func()) {
+// note says. ok is its button; last draws the row that ends the content.
+func linesDialog(c *ui.Context, d *dialogText, title, label, note, okLabel string, ok func(), last func()) {
 	env.Dialog(c.Key("lines:"+label), &d.open, env.DialogOptions{Title: title, Unsaved: d.text != d.saved,
 		OK: &env.Btn{Label: okLabel, OnClick: func() { d.open = false; ok() }}},
 		func() {
 			env.Text(c, env.TextCaption, note).TextColor(env.Tokens(c).Muted)
 			linesField(c, "lines-"+strconv.Itoa(d.session), label, &d.text, "", 8, 16)
-		}, extra)
+			if last != nil {
+				last()
+			}
+		}, nil)
 }
 
 func (p *Page) bypassDialog(c *ui.Context, s model.Settings) {
@@ -168,9 +171,9 @@ func (p *Page) bypassDialog(c *ui.Context, s model.Settings) {
 		s.Bypass = lines(p.bypass.text)
 		p.save(s, i18n.T("已更新不走代理的地址"), nil)
 	}, func() {
-		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("恢复默认"), OnClick: func() {
-			p.bypass.text = strings.Join(defaultBypass, "\n")
-		}})
+		env.RowGroup(c, func() {
+			env.RowAction(c, env.Btn{Label: i18n.T("恢复默认"), OnClick: func() { p.bypass.text = strings.Join(defaultBypass, "\n") }})
+		})
 	})
 }
 

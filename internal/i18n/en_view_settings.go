@@ -144,6 +144,7 @@ func init() {
 			"已切换到内核 %s":  "Switched to core %s",
 			"新内核 %s 已下载": "New core %s downloaded",
 			"切换内核":       "Switch core",
+			"切换内核？":      "Switch core?",
 			"切换":         "Switch",
 			"内核更新":       "Core Updates",
 			"更新通道":       "Update channel",
