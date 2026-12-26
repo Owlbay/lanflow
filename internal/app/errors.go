@@ -12,8 +12,8 @@ import (
 // nothing of it.
 var ErrTUNChanging = i18n.Error("TUN 模式正在切换，请稍后再试")
 
-// ErrDelayTestsCancelled is returned by TestAllDelays when CancelDelayTests
-// ended it: the nodes without a result kept the delay they had, so what
+// ErrDelayTestsCancelled is returned by the delay tests when they ended before
+// every node was done, as by CancelDelayTests: the nodes without a result kept the delay they had, so what
 // Proxies() holds is not its outcome.
 var ErrDelayTestsCancelled = i18n.Error("测速已停止")
 

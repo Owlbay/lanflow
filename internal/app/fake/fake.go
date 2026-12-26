@@ -1151,15 +1151,11 @@ func (f *Fake) testNames(names []string, cancel chan struct{}) error {
 	return nil
 }
 
-// As the real service, only TestAllDelays tells that it was cancelled, the
-// one error there is.
 func (f *Fake) TestGroupDelay(group string) error {
-	_ = f.testDelays(f.Proxies().GroupNodes(group))
-	return nil
+	return f.testDelays(f.Proxies().GroupNodes(group))
 }
 func (f *Fake) TestProxyDelay(name string) error {
-	_ = f.testDelays(f.Proxies().GroupNodes(name))
-	return nil
+	return f.testDelays(f.Proxies().GroupNodes(name))
 }
 func (f *Fake) TestAllDelays() error { return f.testDelays(nodes) }
 func (f *Fake) pprov(name string) *model.ProxyProvider {

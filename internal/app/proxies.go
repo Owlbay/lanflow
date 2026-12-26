@@ -825,8 +825,7 @@ func (s *Service) TestGroupDelay(group string) error {
 	if !found {
 		return fmt.Errorf(i18n.T("没有找到代理组「%s」"), group)
 	}
-	s.testNodes(members)
-	return nil
+	return s.testAll(members)
 }
 
 // TestProxyDelay tests one node; for a group it tests all the group's
@@ -842,7 +841,13 @@ func (s *Service) TestProxyDelay(name string) error {
 		names = []string{name}
 	}
 	// A timeout is reported by the delay (超时), not as an action failure.
-	s.testNodes(names)
+	return s.testAll(names)
+}
+
+func (s *Service) testAll(names []string) error {
+	if !s.testNodes(names) {
+		return ErrDelayTestsCancelled
+	}
 	return nil
 }
 
@@ -861,10 +866,7 @@ func (s *Service) TestAllDelays() error {
 	}
 	s.mu.Unlock()
 	sort.Strings(names)
-	if !s.testNodes(names) {
-		return ErrDelayTestsCancelled
-	}
-	return nil
+	return s.testAll(names)
 }
 
 // ---- proxy providers (代理集合) ----

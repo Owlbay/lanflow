@@ -169,13 +169,15 @@ type API interface {
 	// ---- proxies ----
 	SelectProxy(group, name string) error
 	UnfixProxy(group string) error
-	TestGroupDelay(group string) error // returns when done; Proxies() shows Testing meanwhile
+	// TestGroupDelay returns when every node is done, or ErrDelayTestsCancelled
+	// when the test ended before that, as the two below. Proxies() shows Testing
+	// meanwhile.
+	TestGroupDelay(group string) error
 	TestProxyDelay(name string) error
 	// TestAllDelays returns when every node is done, or ErrDelayTestsCancelled
-	// when CancelDelayTests ended it before that.
+	// when the test ended before that.
 	TestAllDelays() error
-	// CancelDelayTests ends every delay test in progress (the three above;
-	// the calls of the first two return nil). Results that arrived stay; the
+	// CancelDelayTests ends every delay test in progress. Results that arrived stay; the
 	// other nodes keep the delay they had, not a timeout.
 	CancelDelayTests() error
 	// SuggestPort returns a mixed port that is free now and is none of the

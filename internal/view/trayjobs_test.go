@@ -374,6 +374,27 @@ type stopsCore struct {
 
 func (x stopsCore) SetTUN(on bool) error { return x.tun(on) }
 
+// TestTrayDelayCalledOff: a delay test that the user stopped is not said to be
+// done, nor to have failed.
+func TestTrayDelayCalledOff(t *testing.T) {
+	x := newTrayAway(t, true)
+	x.Delay = 5 * time.Second
+	ended := make(chan struct{})
+	go func() {
+		x.b.jobs.run(func() error { return x.TestGroupDelay("节点选择") }, "「节点选择」测速完成")
+		close(ended)
+	}()
+	waitUntil(t, func() bool { return x.Proxies().TestTotal > 0 })
+	if err := x.CancelDelayTests(); err != nil {
+		t.Fatal(err)
+	}
+	<-ended
+	x.pump()
+	if len(x.flashed()) != 0 || len(x.system.told()) != 0 || len(x.Messages().Recent) != 0 {
+		t.Errorf("beside the icon %q, the system told %q", x.flashed(), x.system.told())
+	}
+}
+
 // TestTrayDoneKeepsLaterFailure: where what went well is told by a notification
 // too, it does not take the place of what failed since it began.
 func TestTrayDoneKeepsLaterFailure(t *testing.T) {
