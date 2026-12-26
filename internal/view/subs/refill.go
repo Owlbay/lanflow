@@ -94,38 +94,40 @@ func (p *Page) refillDialog(c *ui.Context) {
 	}
 	goTo := func(fn func()) func() { return func() { p.refill = false; fn() } }
 	env.Dialog(c.Key("refill"), &p.refill, env.DialogOptions{Title: i18n.T("重新填写")}, func() {
-		group := func(title string, items []model.UnreadableItem, open func(id string)) {
-			if len(items) == 0 {
-				return
-			}
-			env.RowGroup(c.Key(title), func() {
-				for _, it := range items {
-					env.RowAction(c.Key(it.ID), env.Btn{Label: it.Name, OnClick: goTo(func() { open(it.ID) })})
+		env.DialogFields(c, 12, func() {
+			group := func(title string, items []model.UnreadableItem, open func(id string)) {
+				if len(items) == 0 {
+					return
 				}
-			}, env.RowGroupOptions{Title: title})
-		}
-		if u.Auth {
-			env.RowGroup(c.Key("auth"), func() {
-				env.RowAction(c, env.Btn{Label: i18n.T("代理认证"), OnClick: goTo(func() { p.e.Navigate(env.Settings, "advanced#"+i18n.T("代理认证")) })})
+				env.RowGroup(c.Key(title), func() {
+					for _, it := range items {
+						env.RowAction(c.Key(it.ID), env.Btn{Label: it.Name, OnClick: goTo(func() { open(it.ID) })})
+					}
+				}, env.RowGroupOptions{Title: title})
+			}
+			if u.Auth {
+				env.RowGroup(c.Key("auth"), func() {
+					env.RowAction(c, env.Btn{Label: i18n.T("代理认证"), OnClick: goTo(func() { p.e.Navigate(env.Settings, "advanced#"+i18n.T("代理认证")) })})
+				})
+			}
+			group(i18n.T("订阅链接"), u.Links, func(id string) {
+				for _, s := range p.e.API.Subscriptions() {
+					if s.ID == id {
+						p.showEdit(s)
+					}
+				}
 			})
-		}
-		group(i18n.T("订阅链接"), u.Links, func(id string) {
-			for _, s := range p.e.API.Subscriptions() {
-				if s.ID == id {
-					p.showEdit(s)
-				}
+			group(i18n.T("节点密码"), u.Nodes, func(id string) { p.e.Navigate(env.Proxies, env.EditNodeArg(id)) })
+			passwords := make([]model.UnreadableItem, len(u.Passwords))
+			for i, id := range u.Passwords {
+				passwords[i].ID = id
+				passwords[i].Name, _ = env.LostPassword(id)
 			}
+			group(i18n.T("其他密码"), passwords, func(id string) {
+				_, at := env.LostPassword(id)
+				p.e.Navigate(env.Settings, at)
+			})
+			group(i18n.T("聚合订阅：删除后重新创建"), u.Aggregates, func(string) { p.e.Navigate(env.Aggregate, "") })
 		})
-		group(i18n.T("节点密码"), u.Nodes, func(id string) { p.e.Navigate(env.Proxies, env.EditNodeArg(id)) })
-		passwords := make([]model.UnreadableItem, len(u.Passwords))
-		for i, id := range u.Passwords {
-			passwords[i].ID = id
-			passwords[i].Name, _ = env.LostPassword(id)
-		}
-		group(i18n.T("其他密码"), passwords, func(id string) {
-			_, at := env.LostPassword(id)
-			p.e.Navigate(env.Settings, at)
-		})
-		group(i18n.T("聚合订阅：删除后重新创建"), u.Aggregates, func(string) { p.e.Navigate(env.Aggregate, "") })
 	}, nil)
 }

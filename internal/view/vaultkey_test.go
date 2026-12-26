@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -128,6 +129,36 @@ func TestUpdateAsksForKeychain(t *testing.T) {
 	settleToast(tt)
 	if saysPart(tt, "订阅暂停更新") || tt.HasText("链接暂时读不到") {
 		t.Errorf("still said: %q", tt.Texts())
+	}
+}
+
+// TestRefillListScrolls: a list longer than the window stays in it, and its last
+// row can be got to.
+func TestRefillListScrolls(t *testing.T) {
+	for name, sketch := range map[string]func(*testing.T) (*fake.Fake, *Shell, *ui.Tester){"desktop": newSketch, "phone": newPhoneSketch} {
+		t.Run(name, func(t *testing.T) {
+			api, s, tt := sketch(t)
+			nodes := make([]model.UnreadableItem, 60)
+			for i := range nodes {
+				nodes[i] = model.UnreadableItem{ID: fmt.Sprint("n", i), Name: fmt.Sprint("node ", i)}
+			}
+			api.SetUnreadable(model.Unreadable{Reason: model.UnreadableMissing, Nodes: nodes}, 0)
+			s.navigate(env.Subs, "")
+			settleToast(tt)
+			click(t, tt, "重新填写…")
+			settleToast(tt)
+			list, ok := tt.AccessByRole(ui.RoleDialog, "重新填写")
+			if !ok {
+				t.Fatalf("no list: %q", tt.Texts())
+			}
+			at := list.Bounds
+			tt.Scroll(at.X+at.W/2, at.Y+at.H/2, 0, 1e5)
+			settleToast(tt)
+			last, ok := tt.AccessByRole(ui.RoleButton, "node 59")
+			if !ok || at.Y < 0 || at.Y+at.H > 844 || last.Bounds.Y < at.Y || last.Bounds.Y+last.Bounds.H > at.Y+at.H {
+				t.Errorf("the list %+v, its last row %+v (%v)", at, last.Bounds, ok)
+			}
+		})
 	}
 }
 
