@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"sync"
+	"time"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/platform/keychain"
@@ -325,6 +326,7 @@ func (s *Service) retrySecrets() {
 	if !s.cs.held.retryAt.IsZero() {
 		s.cs.held.retryAt = s.d.now()
 	}
+	s.cs.unwritten.retryAt = time.Time{}
 	s.cs.dirty = true
 	s.cs.mu.Unlock()
 	s.em.emit(TopicSettings)

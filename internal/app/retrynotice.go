@@ -73,7 +73,7 @@ func (s *Service) retryDataSync() error {
 	if dir == "" {
 		return errors.New(i18n.T("配置同步未开启。"))
 	}
-	if err := s.configLocked(); err != nil {
+	if err := s.loadsLocked(); err != nil {
 		return err
 	}
 	if set.Manual {

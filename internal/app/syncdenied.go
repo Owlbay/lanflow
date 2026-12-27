@@ -24,7 +24,9 @@ import (
 // and something came of it: the same, written, loaded, or waiting for the user.
 // Until then the file goes only through resumeSyncLocked, never the way a
 // change of the last second does (loadExternal, writeSyncFile). A file iCloud
-// has yet to download, or one that cannot be read or opened, leaves it.
+// has yet to download, or one that cannot be read or opened, leaves it. It is
+// the same after waiting for the keychain or a new key (pauseSync), and after a
+// write that failed (notWritten).
 
 // syncReadDir is os.ReadDir (a variable for tests).
 var syncReadDir = os.ReadDir
@@ -71,7 +73,7 @@ func (s *Service) forgetSyncDenied() {
 	}
 }
 
-// noteStopped records that the folder dir could not be read. Which one iCloud
+// noteStopped records that the folder dir could not be synced. Which one iCloud
 // sync uses depends on what can be seen (detectICloudDir), so there it is
 // recorded of all of them: once allowed, it may be another.
 func (s *Service) noteStopped(dir string) {
@@ -145,7 +147,9 @@ func (s *Service) resumeInBackground(dir, path string, snap syncfile.Snapshot, d
 		s.refuseExternal(path, data, hash, &retryError{err: err})
 		return
 	}
-	if err := s.resumeSyncLocked(dir, path, snap, saves, true); err != nil && !errors.Is(err, ErrConfigSyncChoice) {
+	err := s.resumeSyncLocked(dir, path, snap, saves, true)
+	var unwritten *unwrittenError
+	if err != nil && !errors.Is(err, ErrConfigSyncChoice) && !errors.As(err, &unwritten) { // that one is told, and tried again
 		s.holdExternal(path, hash, data, true, 0)
 		s.syncFailed(path, hash, err, 0)
 	}

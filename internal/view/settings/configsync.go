@@ -92,7 +92,7 @@ func syncModes(e *env.Env, st model.ConfigSyncStatus) (cur string, opts []string
 		case off:
 			p.setSync(model.SyncOff, "", "")
 		case icloud:
-			p.syncJob(syncFailed(p.e.API.ConfigSyncStatus(), model.SyncICloud, ""), func() error {
+			p.syncJobAs(func() string { return syncFailed(p.e.API.ConfigSyncStatus(), model.SyncICloud, "") }, func() error {
 				// As it is now, not as it was when the choices were listed.
 				p.e.API.LookForICloud()
 				if now := p.e.API.ConfigSyncStatus(); onIOS(p.e) && !now.ICloudAvailable {
@@ -394,9 +394,13 @@ func syncStateText(st model.ConfigSyncStatus, mac bool) string {
 
 // pausedActs is the button of the banner while the sync waits for the key: the
 // list of what is to be entered again is on 订阅.
-func (p *Page) pausedActs() []bannerAct {
+func (p *Page) pausedActs(st model.ConfigSyncStatus) []bannerAct {
 	u := p.e.API.Unreadable()
 	switch {
+	case st.NewKeyBackups > 0:
+		return []bannerAct{{label: i18n.T("新建密钥…"), do: func() {
+			p.e.AskAgain(&app.NewKeyError{Backups: st.NewKeyBackups}, func() error { return nil }, "")
+		}}}
 	case u.ToEnter():
 		return []bannerAct{{label: i18n.T("重新填写…"), do: func() { p.e.Navigate(env.Subs, env.EnterAgain) }}}
 	case u.Reason != "":
@@ -419,12 +423,14 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 		return other
 	}
 	if st.Paused { // for the key, with its reason
-		p.syncBanner(c, "paused", "warn", st.Error, p.pausedActs())
+		p.syncBanner(c, "paused", "warn", st.Error, p.pausedActs(st))
 	} else if st.Denied {
 		p.syncBanner(c, "denied", "warn", st.Error, []bannerAct{{label: i18n.T("重新选择…"), do: p.pickAgain}})
 	} else if st.Error != "" {
 		msg := i18n.Tf("同步文件的修改没有加载，配置保持不变：%s", st.Error)
-		if st.ErrorLine > 0 && !strings.Contains(st.Error, i18n.Tf("第 %d 行", st.ErrorLine)) {
+		if st.WriteFailed {
+			msg = st.Error
+		} else if st.ErrorLine > 0 && !strings.Contains(st.Error, i18n.Tf("第 %d 行", st.ErrorLine)) {
 			msg = i18n.Tf("同步文件第 %d 行的修改没有加载，配置保持不变：%s", st.ErrorLine, st.Error)
 		}
 		var show []bannerAct
@@ -510,7 +516,7 @@ func (p *Page) syncBanners(c *ui.Context, st model.ConfigSyncStatus, busy bool) 
 // setSync calls SetConfigSync off the UI thread; a folder with a
 // different lanflow.yaml opens the 合并 dialog.
 func (p *Page) setSync(mode, dir, choice string) {
-	p.syncJob(syncFailed(p.e.API.ConfigSyncStatus(), mode, dir), func() error { return p.turnSync(mode, dir, choice) }, p.sayAway(syncOK(mode, choice)))
+	p.syncJobAs(func() string { return syncFailed(p.e.API.ConfigSyncStatus(), mode, dir) }, func() error { return p.turnSync(mode, dir, choice) }, p.sayAway(syncOK(mode, choice)))
 }
 
 // turnSync is setSync's job, off the UI thread.
@@ -554,7 +560,20 @@ func syncOK(mode, choice string) string {
 
 // syncJob runs job with the section marked busy; failed and done are Env.Try's.
 func (p *Page) syncJob(failed string, job func() error, done func()) {
-	p.e.WithKey(env.KeyWork{Do: job, Done: p.e.Ended(failed, done), Busy: func(on bool) {
+	p.syncJobAs(func() string { return failed }, job, done)
+}
+
+// syncJobAs is syncJob with a title that depends on what the job got to before
+// it failed.
+func (p *Page) syncJobAs(failed func() string, job func() error, done func()) {
+	ended := func(err error) {
+		title := ""
+		if err != nil {
+			title = failed()
+		}
+		p.e.Ended(title, done)(err)
+	}
+	p.e.WithKey(env.KeyWork{Do: job, Done: ended, Busy: func(on bool) {
 		p.mu.Lock()
 		p.sync.busy = on
 		p.mu.Unlock()

@@ -91,20 +91,19 @@ type nodeSecretKey struct {
 
 // applyPlan is what loading a document changes.
 type applyPlan struct {
-	cur, next             localState
-	put                   []model.Subscription // subscriptions to add or update
-	del                   []model.Subscription // URL subscriptions the file no longer has
-	delNodes              []string             // manual node IDs the file no longer has
-	clearedNodeSecrets    []nodeSecretKey      // manual node secret fields explicitly cleared in the file
-	keptCur               string               // the current subscription, which the file drops but stays
-	missing               []string             // names of subscriptions without a link on this machine
-	missingNodes          []string             // names of manual nodes without credentials on this machine
-	unresolvedRefs        map[string]string    // manualNodes.<id>.<field> → unresolved keychain:<key> ref
-	replaceUnresolvedRefs bool
-	fresh                 []string // IDs of new subscriptions to download
-	changed               []string // "settings", "overrides", "customRules", "manualNodes", "proxyChains", "subscriptions"
-	before                []byte   // lanflow.yaml of this machine now
-	after                 []byte   // lanflow.yaml of this machine after loading
+	cur, next          localState
+	put                []model.Subscription // subscriptions to add or update
+	del                []model.Subscription // URL subscriptions the file no longer has
+	delNodes           []string             // manual node IDs the file no longer has
+	clearedNodeSecrets []nodeSecretKey      // manual node secret fields explicitly cleared in the file
+	keptCur, keptCurID string               // the current subscription, which the file drops but stays
+	missing            []string             // names of subscriptions without a link on this machine
+	missingNodes       []string             // names of manual nodes without credentials on this machine
+	unresolvedRefs     map[string]string    // syncPersist.Missing after loading; nil when the file does not say
+	fresh              []string             // IDs of new subscriptions to download
+	changed            []string             // "settings", "overrides", "customRules", "manualNodes", "proxyChains", "subscriptions"
+	before             []byte               // lanflow.yaml of this machine now
+	after              []byte               // lanflow.yaml of this machine after loading
 }
 
 // planDoc works out what loading doc does, without changing anything.
@@ -156,7 +155,7 @@ func (s *Service) planDoc(doc syncfile.Doc) (*applyPlan, error) {
 		case sub.Source != urlSubscriptionK:
 			next.subs = append(next.subs, sub) // local file subscriptions stay
 		case sub.ID == curID:
-			p.keptCur = sub.Name
+			p.keptCur, p.keptCurID = sub.Name, sub.ID
 			next.subs = append(next.subs, sub)
 		default:
 			p.del = append(p.del, sub)
@@ -191,7 +190,6 @@ func (s *Service) planDoc(doc syncfile.Doc) (*applyPlan, error) {
 	// ---- manual nodes: a file without the key keeps this machine's ----
 	next.manualNodes = model.CloneManualNodes(cur.manualNodes)
 	if doc.ManualNodes != nil {
-		p.replaceUnresolvedRefs = true
 		p.unresolvedRefs = map[string]string{}
 		curNodes := map[string]model.ManualNode{}
 		for _, n := range cur.manualNodes {
@@ -342,7 +340,11 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itse
 	if len(p.changed) == 0 {
 		res.Diff = nil
 		res.Summary = i18n.T("文件与本机配置一致，没有需要加载的内容。")
-		return res, s.digestOf(p.cur), nil
+		if dryRun {
+			return res, "", nil
+		}
+		s.noteUnresolved(p) // which no comparison shows
+		return res, s.digestOf(p.inFile(doc)), nil
 	}
 	res.Summary = p.summary()
 	if dryRun {
@@ -352,11 +354,16 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itse
 		var de *docError
 		return res, "", &retryError{err: err, limited: !errors.As(err, &de)}
 	}
-	if err := s.storePlan(p); err != nil {
+	undoMissing, err := s.expectMissing(p.unresolvedRefs)
+	if err == nil {
+		err = s.storePlan(p)
+	}
+	if err != nil {
 		if rerr := s.restorePlan(p); rerr != nil {
 			s.alog.Errorf("config load: undo after a failed save: %v", rerr)
 			return res, "", &retryError{err: fmt.Errorf(i18n.T("保存配置失败，可能只加载了一部分：%v"), err)}
 		}
+		undoMissing()
 		return res, "", &retryError{err: fmt.Errorf(i18n.T("保存配置失败，已恢复原有配置：%v"), err)}
 	}
 	warn, err := s.applyPlanSettings(p, itself)
@@ -364,6 +371,8 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itse
 		if rerr := s.restorePlan(p); rerr != nil {
 			s.alog.Errorf("config load: undo after a failed apply: %v", rerr)
 			err = fmt.Errorf(i18n.T("%w（恢复原有配置时又出错，可能只加载了一部分：%v）"), err, rerr)
+		} else {
+			undoMissing()
 		}
 		return res, "", &retryError{err: err}
 	}
@@ -392,7 +401,31 @@ func (s *Service) applyDocIn(doc syncfile.Doc, dryRun bool, syncDir string, itse
 		}
 		s.goBackground(func() { s.downloadSynced(id) })
 	}
-	return res, s.digestOf(p.next), nil
+	return res, s.digestOf(p.inFile(doc)), nil
+}
+
+// inFile is what loading doc makes of this machine's configuration, without what
+// stays here although doc does not have it: that is still to be written, and not
+// to be dropped unasked for a later version.
+func (p *applyPlan) inFile(doc syncfile.Doc) localState {
+	st := p.next
+	if doc.ManualNodes == nil {
+		st.manualNodes = nil
+	}
+	if doc.ProxyChains == nil {
+		st.chains = nil
+	}
+	if p.keptCurID != "" {
+		st.subs = slices.DeleteFunc(slices.Clone(st.subs), func(sub model.Subscription) bool { return sub.ID == p.keptCurID })
+		st.ovs = slices.DeleteFunc(slices.Clone(st.ovs), func(o model.Override) bool { return o.ID == p.keptCurID })
+	}
+	return st
+}
+
+func (s *Service) noteUnresolved(p *applyPlan) {
+	if p.unresolvedRefs != nil {
+		s.setMissingNodes(p.unresolvedRefs)
+	}
 }
 
 // summary says what loading the plan does, in one sentence.
@@ -535,9 +568,7 @@ func (s *Service) storeOverrides(want []model.Override) error {
 // and forgets credentials of deleted or cleared manual nodes. It runs after
 // everything else succeeded.
 func (s *Service) dropPlan(p *applyPlan) {
-	if p.replaceUnresolvedRefs {
-		s.setUnresolvedNodeRefs(p.unresolvedRefs)
-	}
+	s.noteUnresolved(p)
 	for _, id := range p.delNodes {
 		s.forgetManualNodeSecrets(id)
 	}
@@ -784,12 +815,7 @@ func (s *Service) ApplyConfigFile(path string, dryRun bool) (res model.ConfigApp
 	}
 	if !dryRun && path == syncPath {
 		// loaded: the poller must not load it again
-		s.settleFile(path, syncfile.Hash(data), doc, key.key, fileLoaded, saves, agreed)
-		s.releaseHeld()
-		s.primeSeal(doc, key, true)
-		s.cs.mu.Lock()
-		s.cs.canon, s.cs.dirty = syncfile.Unstamped(doc), true
-		s.cs.mu.Unlock()
+		s.syncLoaded(path, syncfile.Hash(data), doc, key, res, saves, agreed)
 	}
 	return res, nil
 }

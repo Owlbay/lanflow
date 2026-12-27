@@ -313,7 +313,7 @@ func TestSyncKeyReadFailsAtRequest(t *testing.T) {
 			_, _, err = b.s.parseImport(data)
 			return err
 		}, keeps: true},
-		"change the passphrase": {do: func(b *harness, _ string) error { return b.s.SetSyncPassphrase(sealPass2) }, keeps: true, writes: true},
+		"change the passphrase": {do: func(b *harness, _ string) error { return b.s.SetSyncPassphrase(sealPass2) }, keeps: true, again: ErrSyncHeld}, // that version is not loaded
 		"data bundle":           {do: func(b *harness, dir string) error { return second(b.s.dataKeyFor(dir)) }, keeps: true},
 		"confirm": {
 			prepare: func(t *testing.T, b *harness, dir string) {
@@ -555,6 +555,12 @@ func TestWebDAVPasswordStaysDue(t *testing.T) {
 			reopenAs(t, b)
 			if err := b.s.SetSyncPassphrase(sealPass + "2"); err != nil {
 				t.Fatal(err)
+			}
+		},
+		"turned off": func(t *testing.T, b *harness, _ string) {
+			reopenAs(t, b)
+			if err := b.s.SetSyncPassphrase(""); !errors.Is(err, ErrSyncHeld) {
+				t.Fatalf("the file would not have it any more: %v", err)
 			}
 		},
 		"no password here": func(t *testing.T, b *harness, _ string) {
@@ -830,13 +836,13 @@ func TestDuePasswordFollowsTheFile(t *testing.T) {
 			t.Errorf("%s: due %v %q, want %q", when, due, got, pw)
 		}
 	}
-	b.s.primeSeal(doc, docKey{stale: true}, true)
+	b.s.primeSeal("", doc, docKey{stale: true}, true)
 	want("not opened", newValues.webdav)
 	none := doc
 	none.WebDAVPassword = syncfile.WebDAVPasswordRef
-	b.s.primeSeal(none, key, true)
+	b.s.primeSeal("", none, key, true)
 	want("none in the file", newValues.webdav)
-	b.s.primeSeal(doc, key, true)
+	b.s.primeSeal("", doc, key, true)
 	want("opened", "dav-2")
 	// one entered here is no longer due, whatever the file has
 	ks.mu.Lock()
@@ -845,7 +851,7 @@ func TestDuePasswordFollowsTheFile(t *testing.T) {
 	if err := b.s.SetWebDAVPassword("dav-entered"); err != nil {
 		t.Fatal(err)
 	}
-	b.s.primeSeal(doc, key, true)
+	b.s.primeSeal("", doc, key, true)
 	if pw := b.s.passwordToSeal(true); pw != "dav-entered" {
 		t.Errorf("to be written: %q", pw)
 	}
@@ -1243,6 +1249,22 @@ func (f *firstSet) Set(key string, value []byte) error {
 		}
 	}
 	return f.SecretStore.Set(key, value)
+}
+
+// underWay returns once what was started on h (done gets its result) has looked at
+// the sync file, and waits for the password that is being saved. It holds runMu by
+// then, or was over without waiting: on a busy machine it may take long to start at
+// all, and would come after the save.
+func underWay(t *testing.T, h *harness, done <-chan error) {
+	t.Helper()
+	for end := time.Now().Add(time.Minute); len(done) == 0 && h.s.cs.runMu.TryLock(); time.Sleep(time.Millisecond) {
+		h.s.cs.runMu.Unlock()
+		if time.Now().After(end) {
+			t.Error("not started")
+			return
+		}
+	}
+	time.Sleep(500 * time.Millisecond)
 }
 
 // TestEnteredPasswordStays: the user enters a password while the one of the
@@ -1737,7 +1759,11 @@ func TestPasswordEnteredMeanwhile(t *testing.T) {
 				done := make(chan error, 1)
 				b.s.cs.secrets = &firstSet{SecretStore: ks, set: func() error {
 					go func() { done <- do(b, dir) }()
-					time.Sleep(500 * time.Millisecond) // it has looked, and waits
+					if name == "import" { // it does not take runMu
+						time.Sleep(500 * time.Millisecond)
+					} else {
+						underWay(t, b, done)
+					}
 					return nil
 				}}
 				if err := b.s.SetWebDAVPassword(entered); err != nil {
@@ -1915,7 +1941,7 @@ func TestPasswordByCase(t *testing.T) {
 						done := make(chan error, 1)
 						b.s.cs.secrets = &firstSet{SecretStore: ks, set: func() error {
 							go func() { done <- c.do(b, dir) }()
-							time.Sleep(500 * time.Millisecond) // it has looked, and waits
+							underWay(t, b, done)
 							return nil
 						}}
 						if err := b.s.SetWebDAVPassword(entered); err != nil {

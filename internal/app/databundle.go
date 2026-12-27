@@ -953,10 +953,8 @@ func (s *Service) applyDataPlan(planID string, choices map[string]string, itself
 	if err != nil {
 		return res, s.authNeeded(err)
 	}
-	if !itself {
-		if err := s.needKey(); err != nil {
-			return res, err // the plan stays
-		}
+	if err := s.needKey(); err != nil {
+		return res, err // the plan stays
 	}
 	s.dropDataPlan(planID)
 	if snap.fingerprint() != rec.fp {

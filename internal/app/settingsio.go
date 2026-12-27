@@ -471,8 +471,7 @@ func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 		p.discard()
 		return 0, fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 	}
-	s.refreshStore(TopicProxies, TopicStatus)
-	s.markSyncDirty()
+	s.nodesChanged()
 
 	_, hasSub := s.d.store.Current()
 	if s.running() {
@@ -484,7 +483,7 @@ func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 		}
 		if err != nil {
 			_, _ = s.d.store.SetManualNodes(old)
-			s.refreshStore(TopicProxies, TopicStatus)
+			s.nodesChanged()
 			return 0, err
 		}
 		return added, nil

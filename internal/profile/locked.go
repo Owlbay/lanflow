@@ -93,7 +93,7 @@ func (s *Store) ManualNodeLocked(n model.ManualNode) bool {
 // nodeLocked is ManualNodeLocked; mu held.
 func (s *store) nodeLocked(n model.ManualNode) bool {
 	for _, f := range manualNodeSecretFields(&n) {
-		if *f.ptr == "" && manualNodeUses(n, f.name) && s.locked[manualNodeFieldAAD(n.ID, f.name)].Sealed() {
+		if *f.ptr == "" && ManualNodeUses(n, f.name) && s.locked[manualNodeFieldAAD(n.ID, f.name)].Sealed() {
 			return true
 		}
 	}

@@ -194,17 +194,17 @@ func TestLayerWaitsForKeychain(t *testing.T) {
 func TestSyncPausedSaysWhy(t *testing.T) {
 	_, e, _, p := newShut(false)
 	f := e.API.(*shutAPI).Fake
-	if acts := p.pausedActs(); len(acts) != 0 {
+	if acts := p.pausedActs(f.ConfigSyncStatus()); len(acts) != 0 {
 		t.Fatalf("%d buttons", len(acts))
 	}
 	f.SetPermission(perm.Keychain, perm.Denied, true)
 	f.SetUnreadable(model.Unreadable{Reason: model.UnreadableWaiting, Auth: true}, 0)
-	acts := p.pausedActs()
+	acts := p.pausedActs(f.ConfigSyncStatus())
 	if len(acts) != 1 || acts[0].label != "重试" {
 		t.Fatalf("waiting: %+v", acts)
 	}
 	f.SetPermission(perm.Keychain, perm.NotAsked, false)
-	if acts = p.pausedActs(); len(acts) != 1 || acts[0].label != "继续" {
+	if acts = p.pausedActs(f.ConfigSyncStatus()); len(acts) != 1 || acts[0].label != "继续" {
 		t.Fatalf("not asked yet: %+v", acts)
 	}
 	acts[0].do()
@@ -215,11 +215,39 @@ func TestSyncPausedSaysWhy(t *testing.T) {
 	var page env.Page
 	arg := ""
 	e.Navigate = func(to env.Page, a string) { page, arg = to, a }
-	if acts = p.pausedActs(); len(acts) != 1 || acts[0].label != "重新填写…" {
+	if acts = p.pausedActs(f.ConfigSyncStatus()); len(acts) != 1 || acts[0].label != "重新填写…" {
 		t.Fatalf("missing: %+v", acts)
 	}
 	if acts[0].do(); page != env.Subs || arg != env.EnterAgain {
 		t.Errorf("to %s %q", page, arg)
+	}
+}
+
+// TestSyncPausedForNewKey: with only the yes to a new key missing, the banner
+// asks for that, and is gone with it.
+func TestSyncPausedForNewKey(t *testing.T) {
+	f := fake.NewInstant()
+	if err := f.SetConfigSync(model.SyncFolder, "/d", ""); err != nil {
+		t.Fatal(err)
+	}
+	f.SetUnreadable(model.Unreadable{}, 2)
+	e, r := testEnv(f)
+	p := New(e)
+	p.tab = tabSync
+	tt := ui.NewTester(p.View, 1000, 1400)
+	const why = "配置同步已暂停：本机的加密密钥不见了。请先新建密钥。"
+	if !tt.HasText(why) {
+		t.Fatalf("not said: %q", tt.Texts())
+	}
+	if err := tt.Click("新建密钥…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if len(r.confirms) != 1 || !strings.Contains(r.confirms[0], "新建加密密钥？") {
+		t.Errorf("asked %q", r.confirms)
+	}
+	if st := f.ConfigSyncStatus(); st.Paused || tt.HasText(why) {
+		t.Errorf("still paused: %+v", st)
 	}
 }
 

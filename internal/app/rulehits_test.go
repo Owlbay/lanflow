@@ -795,23 +795,23 @@ func TestRuleHitsTopic(t *testing.T) {
 	if err := h.s.StartCore(); err != nil {
 		t.Fatal(err)
 	}
-	flags := func() (dirty, local bool) {
+	dirty := func() bool {
 		h.s.cs.mu.Lock()
 		defer h.s.cs.mu.Unlock()
-		return h.s.cs.dirty, h.s.cs.localChanged
+		return h.s.cs.dirty
 	}
 	h.s.cs.mu.Lock()
 	h.s.cs.dirty = false
 	h.s.cs.mu.Unlock()
 	h.s.goBackground(h.s.configSyncLoop)
-	if !waitFor(func() bool { d, _ := flags(); return d }) { // it listens now
+	if !waitFor(dirty) { // it listens now
 		t.Fatal("the config sync did not start")
 	}
 	h.s.refreshRules()
 	waitEmitterIdle(t, h.s.em)
 	h.s.cs.mu.Lock()
 	h.s.cs.canon = []byte("x")
-	h.s.cs.dirty, h.s.cs.localChanged = false, false
+	h.s.cs.dirty = false
 	h.s.cs.mu.Unlock()
 	log := logTopics(t, h.s)
 
@@ -826,8 +826,8 @@ func TestRuleHitsTopic(t *testing.T) {
 	if log.count(TopicRuleHits) != 1 || log.count(TopicRules) != 0 || log.count(TopicStatus) != 0 {
 		t.Fatalf("after hits: %v", log.n)
 	}
-	if dirty, local := flags(); dirty || local {
-		t.Fatalf("hits count as a config change: dirty=%v localChanged=%v", dirty, local)
+	if dirty() {
+		t.Fatal("hits count as a config change")
 	}
 	if r := h.s.Rules(); r[0].HitCount != 3 || r[0].HitAt.IsZero() {
 		t.Fatalf("hits = %+v", r[0])
@@ -838,7 +838,7 @@ func TestRuleHitsTopic(t *testing.T) {
 	if log.count(TopicRuleHits) != 1 || log.count(TopicRules) != 1 {
 		t.Fatalf("after a disabled rule: %v", log.n)
 	}
-	if _, local := flags(); !local {
+	if !dirty() {
 		t.Fatal("TopicRules is watched by the config sync") // else the check above proves nothing
 	}
 }

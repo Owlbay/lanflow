@@ -68,7 +68,8 @@ import (
 // AndroidChannelsOff. SetFront, without which a service would
 // have the system tell what the window shows; Status.ChainsBroken. Kind
 // "local-network", with Host in ErrorData. Unreadable and NewLocalKey, with Kind
-// "new-key" and Backups in ErrorData; ConfigSyncStatus.Paused. LookForICloud,
+// "new-key" and Backups in ErrorData; ConfigSyncStatus.Paused, NewKeyBackups
+// and WriteFailed. LookForICloud,
 // without which ConfigSyncStatus says nothing of iCloud while sync does not use it
 // (ICloudUnknown). ConfigSyncStatus.Denied. UIState.ShortcutsConfirmed.
 // SwitchCore, the only way to another core while TUN is on, and

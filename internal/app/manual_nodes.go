@@ -87,8 +87,7 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		p.discard()
 		return n, fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 	}
-	s.refreshStore(TopicProxies, TopicStatus)
-	s.markSyncDirty()
+	s.nodesChanged()
 
 	var outNode model.ManualNode
 	for _, x := range saved {
@@ -103,12 +102,12 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		if p.tmp != "" {
 			if err := s.reloadPrepared(p); err != nil {
 				_, _ = s.d.store.SetManualNodes(old)
-				s.refreshStore(TopicProxies, TopicStatus)
+				s.nodesChanged()
 				return n, heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
 			}
 		} else if err := s.reloadLocked(); err != nil {
 			_, _ = s.d.store.SetManualNodes(old)
-			s.refreshStore(TopicProxies, TopicStatus)
+			s.nodesChanged()
 			return n, heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
 		}
 		s.onManualNodeSaved(prev, outNode)
@@ -145,8 +144,7 @@ func (s *Service) DeleteManualNode(id string) error {
 		if _, err := s.d.store.SetManualNodes(next); err != nil {
 			return fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 		}
-		s.refreshStore(TopicProxies, TopicStatus)
-		s.markSyncDirty()
+		s.nodesChanged()
 		s.onManualNodeDeleted(id)
 		if s.running() {
 			return s.stopLocked()
@@ -170,8 +168,7 @@ func (s *Service) DeleteManualNode(id string) error {
 		p.discard()
 		return fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 	}
-	s.refreshStore(TopicProxies, TopicStatus)
-	s.markSyncDirty()
+	s.nodesChanged()
 
 	var err error
 	switch {
@@ -184,7 +181,7 @@ func (s *Service) DeleteManualNode(id string) error {
 	}
 	if takenBack(err) {
 		_, _ = s.d.store.SetManualNodes(old)
-		s.refreshStore(TopicProxies, TopicStatus)
+		s.nodesChanged()
 		return heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
 	}
 	s.onManualNodeDeleted(id)
@@ -200,9 +197,17 @@ func newNodeSecret(prev *model.ManualNode, n model.ManualNode) bool {
 	})
 }
 
+// nodesChanged follows a change of the stored manual nodes, also one that was
+// taken back: the file may have it by then.
+func (s *Service) nodesChanged() {
+	s.refreshStore(TopicProxies, TopicStatus)
+	s.markSyncDirty()
+	s.em.emit(TopicSettings) // ConfigSyncStatus says what is still to be uploaded
+}
+
 func (s *Service) onManualNodeSaved(prev *model.ManualNode, cur model.ManualNode) {
 	s.markSyncDirty()
-	s.clearUnresolvedNodeRefsForNode(cur.ID)
+	s.nodeSaved(prev, cur)
 	if prev == nil || s.Settings().Sync.Mode == model.SyncOff {
 		return
 	}
@@ -215,7 +220,7 @@ func (s *Service) onManualNodeSaved(prev *model.ManualNode, cur model.ManualNode
 
 func (s *Service) onManualNodeDeleted(id string) {
 	s.markSyncDirty()
-	s.clearUnresolvedNodeRefsForNode(id)
+	s.nodeDeleted(id)
 	if s.Settings().Sync.Mode != model.SyncOff {
 		s.forgetManualNodeSecrets(id)
 	}

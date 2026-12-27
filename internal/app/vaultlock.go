@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"gopkg.in/yaml.v3"
 
@@ -281,27 +282,59 @@ func (s *Service) pausedForKey() error {
 	return err
 }
 
-// syncPaused reports whether configuration sync has to wait for the key,
-// and keeps the status in step. runMu held.
-func (s *Service) syncPaused() bool {
+// syncPaused is why configuration sync with the folder dir has to wait for the
+// key, nil when it does not: something it carries cannot be read, or a new key
+// waits for the user's yes, without which what it loads would be stored in the
+// clear. It keeps the status in step. runMu held.
+func (s *Service) syncPaused(dir string) error {
 	err := s.pausedForKey()
+	if err == nil {
+		err = s.needKey()
+	}
+	s.pauseSync(dir, err)
+	return err
+}
+
+// pauseSync has the status say that sync waits for the key, as err says, or no
+// longer does (nil). Both sides may change meanwhile, so they are compared
+// before anything is loaded or written again (noteStopped). runMu held.
+func (s *Service) pauseSync(dir string, err error) {
 	s.cs.mu.Lock()
 	was := s.cs.locked
 	s.cs.locked = err != nil
+	if was && err == nil { // the error of before is no longer shown
+		s.cs.unwritten.retryAt = time.Time{}
+		if s.cs.held.path != "" && !s.cs.held.pending {
+			s.cs.held, s.cs.readAt = heldFile{}, time.Time{} // looked at again, it says why
+		}
+	}
 	s.cs.mu.Unlock()
 	switch {
 	case err != nil:
-		why := err.Error()
-		if heldBack(err) {
+		s.noteStopped(dir)
+		why, backups := err.Error(), 0
+		if lost, ok := NewKeyNeeded(err); ok {
+			why, backups = i18n.T("本机的加密密钥不见了。请先新建密钥。"), lost.Backups
+			if s.unreadableReason() == model.UnreadableDamaged {
+				why = i18n.T("本机的加密密钥已损坏。请先新建密钥。")
+			}
+		} else if heldBack(err) {
 			why, _ = s.permissionText(perm.Keychain)
 		}
 		s.setSyncStatus(func(st *model.ConfigSyncStatus) {
-			st.State, st.Error, st.ErrorLine, st.Paused = model.SyncStateError, i18n.T("配置同步已暂停：")+why, 0, true
+			st.State, st.Error, st.ErrorLine, st.WriteFailed = model.SyncStateError, i18n.T("配置同步已暂停：")+why, 0, false
+			st.Paused, st.NewKeyBackups = true, backups
 		})
 	case was:
-		s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.State, st.Error, st.Paused = model.SyncStateOK, "", false })
+		s.setSyncStatus(func(st *model.ConfigSyncStatus) {
+			if !st.Paused {
+				return // what the user did meanwhile has its own state
+			}
+			if st.State, st.Error = model.SyncStateOK, ""; st.Pending != nil {
+				st.State = model.SyncStatePending
+			}
+		})
 	}
-	return err != nil
 }
 
 // ---- what cannot be read ----

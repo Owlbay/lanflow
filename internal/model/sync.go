@@ -88,7 +88,10 @@ type ConfigSyncStatus struct {
 	Denied bool
 	// Paused: something the file carries cannot be read on this machine
 	// (API.Unreadable), so sync waits; Error says so.
-	Paused        bool
+	Paused bool
+	// NewKeyBackups: Paused is for the user's yes to a new local key
+	// (API.NewLocalKey), as so many old backups open only with the lost one.
+	NewKeyBackups int
 	ICloudDir     string
 	ICloudHasFile bool
 
@@ -107,6 +110,9 @@ type ConfigSyncStatus struct {
 	// unknown. The running configuration was left as it was.
 	Error     string
 	ErrorLine int
+	// WriteFailed: Error is that this machine's configuration could not be
+	// written, not that a change of the file was refused.
+	WriteFailed bool
 
 	// Pending is the external change waiting for the user's confirmation
 	// (State == SyncStatePending), nil when none. Until it is confirmed,

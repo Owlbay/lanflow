@@ -92,6 +92,15 @@ func (f *Fake) needKey(id string) error {
 	return nil
 }
 
+// newKeyFor is how many old backups a new key waits for the user's yes for, with
+// nothing left to be entered again; else 0.
+func (u unreadable) newKeyFor() int {
+	if u.Count() > 0 || u.Reason == model.UnreadableWaiting {
+		return 0
+	}
+	return u.backups
+}
+
 func is(id string) func(model.UnreadableItem) bool {
 	return func(it model.UnreadableItem) bool { return it.ID == id }
 }

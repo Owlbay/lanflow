@@ -11,10 +11,12 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
@@ -316,6 +318,37 @@ func Encode(doc Doc) []byte {
 	}
 	_ = enc.Close()
 	return buf.Bytes()
+}
+
+// EncodingID tells how this build encodes a Doc: with other keys, or keys of
+// another type, it is another one, and the same configuration is another text.
+var EncodingID = sync.OnceValue(func() string { return encodingID(reflect.TypeOf(Doc{})) })
+
+func encodingID(t reflect.Type) string {
+	h := sha256.New()
+	h.Write([]byte(header))
+	var list func(t reflect.Type, path string)
+	list = func(t reflect.Type, path string) {
+		fmt.Fprintf(h, "%s %s\n", path, t.Kind())
+		switch t.Kind() {
+		case reflect.Pointer:
+			list(t.Elem(), path)
+		case reflect.Slice, reflect.Array:
+			list(t.Elem(), path+"[]")
+		case reflect.Map:
+			list(t.Elem(), path+"{}")
+		case reflect.Struct:
+			if t == timeType {
+				return
+			}
+			for _, f := range fieldsOf(t, path) {
+				fmt.Fprintf(h, "%s %v\n", f.path, f.omitEmpty)
+				list(t.Field(f.index).Type, f.path)
+			}
+		}
+	}
+	list(t, "")
+	return hex.EncodeToString(h.Sum(nil)[:6])
 }
 
 // Decode reads lanflow.yaml. Settings missing from the file keep the

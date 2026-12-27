@@ -130,3 +130,24 @@ func TestKeychainRefused(t *testing.T) {
 		})
 	}
 }
+
+// Config sync that waits for the yes to a new key says so, with the way there:
+// nothing else on the page does. Of any other wait for the key 订阅 tells.
+func TestSyncWaitsForNewKey(t *testing.T) {
+	const why = "配置同步已暂停：本机的加密密钥不见了。请先新建密钥。"
+	for _, backups := range []int{0, 1} {
+		f := fake.NewInstant()
+		f.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Dir: "/d", Path: "/d/lanflow.yaml", State: model.SyncStateError, Paused: true, NewKeyBackups: backups, Error: why}
+		e, r := testEnv(f)
+		tt := ui.NewTester(New(e).View, 1000, 1600)
+		if said := tt.HasText(why); said != (backups > 0) {
+			t.Errorf("%d backups: said %v", backups, said)
+		}
+		if backups == 0 {
+			continue
+		}
+		if err := tt.Click("查看"); err != nil || !slices.Contains(r.nav, "settings:sync") {
+			t.Errorf("%v, went to %q", err, r.nav)
+		}
+	}
+}

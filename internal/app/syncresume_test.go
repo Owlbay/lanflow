@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"io/fs"
@@ -296,8 +297,8 @@ func TestSyncResumeByHand(t *testing.T) {
 	asksWithout(t, h, dir, "debug", file)
 }
 
-// Unlocking loads the file with its secrets, but not in place of what changed
-// here while the folder could not be read.
+// Unlocking brings the secrets that only the file has, and asks where both sides
+// changed while the folder could not be read.
 func TestSyncResumeByUnlocking(t *testing.T) {
 	for _, c := range []struct{ name, here, there string }{
 		{"nothing changed", "", ""},
@@ -336,15 +337,18 @@ func TestSyncResumeByUnlocking(t *testing.T) {
 				asksWithout(t, h, dir, "debug", file)
 				return
 			}
-			if c.here+c.there != "" {
-				want = c.here + c.there
-			}
-			here, there := h.s.Settings().LogLevel, readSync(t, dir).Settings.LogLevel
-			if here != want || there != want || h.s.ConfigSyncStatus().Pending != nil {
-				t.Errorf("here %q, there %q, want %q", here, there, want)
-			}
 			if got := subURL(h, sub.ID); got != sealLink {
 				t.Errorf("the link is %q", got)
+			}
+			// By hand, the rest is the user's to upload or to load.
+			if syncBytes(t, dir) != file || h.s.Settings().LogLevel != cmp.Or(c.here, want) {
+				t.Errorf("not left as it was: here %q, there %q", h.s.Settings().LogLevel, fileLevel(t, dir))
+			}
+			must(t, second(h.s.SyncConfigNow(model.SyncDirBoth)))
+			want = cmp.Or(c.here+c.there, want)
+			here, there := h.s.Settings().LogLevel, fileLevel(t, dir)
+			if here != want || there != want || h.s.ConfigSyncStatus().Pending != nil {
+				t.Errorf("here %q, there %q, want %q", here, there, want)
 			}
 		})
 	}
@@ -461,9 +465,9 @@ func TestSyncResumeWriteFails(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 	h.s.recheckPermissions()
 	step(h)
-	held, ok := h.s.syncHeld(syncPath(dir))
-	if st := h.s.ConfigSyncStatus(); !ok || held.retryAt.IsZero() || st.State != model.SyncStateError || !isStopped(t, h, dir) {
-		t.Fatalf("held %+v %v, status %+v, stopped %v", held, ok, st, isStopped(t, h, dir))
+	waits := h.s.writeWaits(syncPath(dir), syncfile.Look(dir), time.Now())
+	if st := h.s.ConfigSyncStatus(); !waits || st.State != model.SyncStateError || !isStopped(t, h, dir) {
+		t.Fatalf("waits %v, status %+v, stopped %v", waits, st, isStopped(t, h, dir))
 	}
 	must(t, os.Chmod(dir, 0o700))
 	h.s.retrySecrets() // the retry is due

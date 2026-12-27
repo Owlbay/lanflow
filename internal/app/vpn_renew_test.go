@@ -667,6 +667,7 @@ func testSyncRefusedOnce(t *testing.T, settings bool) {
 	try("again", 0)
 	must(t, h.s.SetMode(model.ModeGlobal)) // told the core alone
 	try("in another mode", 0)
+	must(t, h.s.SetMode(model.ModeRule)) // changed here too, another version or the passphrase would have the user asked
 	write(marked, "b.example")
 	try("changed", 2)
 	try("changed, again", 0)

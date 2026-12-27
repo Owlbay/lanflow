@@ -1135,10 +1135,20 @@ func TestLoadsAskFirst(t *testing.T) {
 		},
 		"pending change": func(t *testing.T, s *Service, folder string) func() error {
 			with(t, s, filepath.Join(folder, syncfile.FileName))
-			for range 3 {
+			// Seen before the key was found to be lost; after that sync waits.
+			k := s.d.perms[perm.Keychain].(*keychainItem)
+			found := func(why error) {
+				k.mu.Lock()
+				defer k.mu.Unlock()
+				k.lost = why
+			}
+			why := k.whyLost()
+			found(nil)
+			for range 4 {
 				s.syncStep()
 				time.Sleep(2 * time.Millisecond)
 			}
+			found(why)
 			p := s.ConfigSyncStatus().Pending
 			if p == nil {
 				t.Fatalf("nothing is pending: %+v", s.ConfigSyncStatus())
