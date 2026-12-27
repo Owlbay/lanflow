@@ -462,7 +462,9 @@
 | 12 | notifications/T08 |
 | 13 | permission-on-use/T11 |
 | 14 | notifications/T09；permission-on-use/T13（证书备好后随时可做） |
-| 15 | 文档依次：permission-on-use/T14 → notifications/T13 → dialogs/T10 |
+| 15 | permission-on-use/T15（同步的老问题，可与文档并行） |
+| 16 | permission-on-use/T16（同步文件不见又回来，接 T15） |
+| 17 | 文档依次：permission-on-use/T14 → notifications/T13 → dialogs/T10 |
 
 permission-on-use/T03a 要等代理认证的安全修复合入主分支；没合入时先跳过 T03 和 T04，其余照常做。
 
