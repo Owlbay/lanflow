@@ -97,6 +97,14 @@ func (s *Shell) phoneScroll(p env.Page) *ui.ScrollState {
 	return st
 }
 
+// phoneCanBack reports whether phoneBack can go back inside the app.
+func (s *Shell) phoneCanBack() bool {
+	if _, ok := s.phoneSub(); ok {
+		return true
+	}
+	return s.phonePushed() || s.page != env.Overview
+}
+
 // phoneBack goes back one step: out of what the page pushed, from a pushed
 // page to 更多, from there and the other tabs to 概览. It reports false on
 // 概览, where the system's back leaves the app.
@@ -196,12 +204,12 @@ func (s *Shell) phoneView(c *ui.Context) {
 		})
 		s.phoneBottomBar(c)
 	})
-	// Android's back: only taken while there is somewhere to go back to, so
-	// that on 概览 it leaves the app.
-	if s.page != env.Overview && c.Shortcut(0, ui.KeyBack) {
+	s.dialogs(c, st)
+	// Android's back: only taken while there is somewhere to go back to and
+	// no dialog or sheet is open, so that on 概览 it leaves the app.
+	if env.BackShortcut(c, s.phoneCanBack()) {
 		s.phoneBack()
 	}
-	s.dialogs(c, st)
 	s.toastView(c)
 }
 

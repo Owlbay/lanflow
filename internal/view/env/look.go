@@ -137,6 +137,7 @@ func LookOf(c *ui.Context) Look {
 // and the system's appearance are: the frame being built has it, the next
 // ones what they are given. An unknown accent is the current one.
 func ApplyThemeAs(c *ui.Context, form Form, l Look) {
+	beginModalPass(c)
 	if f := ui.Local(c.Root(), formKey{}, func() Form { return form }); f != nil {
 		*f = form
 	}
