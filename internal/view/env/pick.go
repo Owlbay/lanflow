@@ -542,21 +542,27 @@ func meant(row ui.Element, moved bool) bool {
 // match are the items whose names or regions hold every word of query, in
 // their order.
 func (o *PickOptions) match(query string) []int {
-	words := strings.Fields(strings.ToLower(query))
+	finds := Finds(query)
 	shown := make([]int, 0, len(o.Items))
-next:
 	for i := range o.Items {
-		if len(words) > 0 {
-			name := strings.ToLower(o.Items[i].Label + "\n" + o.Items[i].Code)
-			for _, w := range words {
-				if !strings.Contains(name, w) {
-					continue next
-				}
-			}
+		if finds(o.Items[i].Label + "\n" + o.Items[i].Code) {
+			shown = append(shown, i)
 		}
-		shown = append(shown, i)
 	}
 	return shown
+}
+
+// Finds is how a list to choose from is searched: it reports whether name holds
+// every word of query.
+func Finds(query string) func(name string) bool {
+	words := strings.Fields(strings.ToLower(query))
+	return func(name string) bool {
+		if len(words) == 0 {
+			return true
+		}
+		name = strings.ToLower(name)
+		return !slices.ContainsFunc(words, func(w string) bool { return !strings.Contains(name, w) })
+	}
 }
 
 // choose chooses v, or of several takes it back, and reports whether that is

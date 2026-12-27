@@ -19,8 +19,9 @@ type MenuOptions struct {
 	Height *float32
 }
 
-// menuMost is how many choices a menu is for; a Select of more is a Pick.
-const menuMost = 8
+// MenuMost is how many choices a menu is for: of more, a Select and a RowChoice
+// are a Pick, and a phone's pushed list has a search.
+const MenuMost = 8
 
 // How wide a menu is (specs/dialogs §3.2).
 const menuMaxWidth = 280
@@ -107,11 +108,11 @@ func DeleteItem(m *ui.Menu, label string) *ui.MenuItem {
 }
 
 // Select is a button showing *value that opens a menu of options, the chosen
-// one ticked, or a Pick where there are more than menuMost: a list that is open
+// one ticked, or a Pick where there are more than MenuMost: a list that is open
 // stays one however many are left. Changed reports a new choice.
 func Select(c *ui.Context, label string, value *string, options []string) ui.Element {
 	b := Button(c, Btn{Kind: Secondary, OnCard: true, Chevron: true, Label: *value}).Label(label).Value(*value)
-	if len(options) > menuMost || pickingOf(c).with(b.ID()) {
+	if len(options) > MenuMost || pickingOf(c).with(b.ID()) {
 		items := make([]PickItem, len(options))
 		for i, o := range options {
 			items[i].Label = o

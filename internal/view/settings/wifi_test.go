@@ -1,6 +1,7 @@
 package settings
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -470,6 +471,57 @@ func TestWiFiPurpose(t *testing.T) {
 		}
 		if (got != "") != (tc.where != "") || !strings.Contains(got, tc.where) {
 			t.Errorf("%s: %q", tc.name, got)
+		}
+	}
+}
+
+// manySubs is the service with n subscriptions, 机场 01 on.
+type manySubs struct {
+	*envtest.Perms
+	n int
+}
+
+func (m manySubs) Subscriptions() (subs []model.Subscription) {
+	for i := range m.n {
+		id := fmt.Sprintf("%02d", i+1)
+		subs = append(subs, model.Subscription{ID: "m" + id, Name: "机场 " + id})
+	}
+	return subs
+}
+
+// With many subscriptions 切换到 of the form is searched, in every layout; with
+// eight it is a menu.
+func TestWiFiRuleManySubs(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		for _, n := range []int{8, 20} {
+			v := newWiFiView(t, form, func(v *wifiView) {
+				v.api.SetPermission(perm.Location, perm.Allowed, false)
+				v.e.API = manySubs{v.api, n}
+				v.e.Mobile, v.e.Mac, v.e.Phone = form != env.FormDesktop, form == env.FormDesktop, form == env.FormPhone
+			})
+			v.add()
+			want := "m07"
+			if n == 8 {
+				chooseOption(t, v.Tester, "切换到", "机场 07")
+			} else {
+				want = "m17"
+				v.press(ui.RolePopUpButton, "切换到")
+				if len(v.Menu()) > 0 {
+					t.Errorf("form %d: a menu of %q", form, v.Menu())
+				}
+				v.press(ui.RoleTextField, "搜索")
+				v.Type("17")
+				v.settle()
+				if _, ok := v.AccessByRole(ui.RoleRadio, "机场 16"); ok {
+					t.Errorf("form %d: “17” finds 机场 16", form)
+				}
+				v.press(ui.RoleRadio, "机场 17")
+			}
+			v.settle()
+			v.submit()
+			v.rules(fmt.Sprintf("form %d, %d", form, n), model.SSIDRule{SSID: "Home-5G", SubscriptionID: want})
 		}
 	}
 }

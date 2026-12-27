@@ -35,7 +35,7 @@ type Btn struct {
 	// lines up with the button's end; Menu, the function, has more options.
 	Menu func(c *ui.Context, m *ui.Menu)
 	// Pick, when set, is the list to search that a click opens, in place of
-	// Menu, which a header folded into its ⋯ still shows.
+	// Menu. Folded into a header's ⋯, it opens out of that.
 	Pick *PickOptions
 	Cut  bool // the label stays on one line even with enlarged text
 }

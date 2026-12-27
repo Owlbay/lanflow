@@ -146,7 +146,8 @@ func TestPhoneTouchTargetsProbe(t *testing.T) {
 			seen := map[key]ui.Rect{}
 			look := func() {
 				for _, a := range tt.AccessAll() {
-					if a.Role != ui.RoleButton && a.Role != ui.RoleRadio && a.Role != ui.RoleLink && a.Role != ui.RoleTab && a.Role != ui.RoleTextField && a.Role != ui.RoleSwitch && !a.Focusable {
+					if a.Role != ui.RoleButton && a.Role != ui.RoleRadio && a.Role != ui.RoleLink && a.Role != ui.RoleTab && a.Role != ui.RoleTextField && a.Role != ui.RoleSwitch && !a.Focusable ||
+						a.Search { // read without its frame, which takes the tap too
 						continue
 					}
 					k := key{a.Role, a.Name}

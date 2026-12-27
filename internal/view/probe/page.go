@@ -55,6 +55,8 @@ type Page struct {
 	// because Hidden clears it from other goroutines.
 	choosing atomic.Bool
 	exitList ui.ListState // the place in the list of exits
+	exitFind bool         // it has a search: more were there than a menu is for
+	query    string       // what is searched for
 	// The choice of the header's list of exits, and the exit it was built with.
 	picked, shownExit string
 }
@@ -397,15 +399,7 @@ func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
 	for i, o := range exits {
 		items[i] = env.PickItem{Value: o, Label: targetLabel(o)}
 	}
-	b := env.Btn{Label: short, Chevron: true, Pick: &env.PickOptions{Title: i18n.T("出口"), Items: items, Value: &p.picked},
-		Menu: func(_ *ui.Context, m *ui.Menu) { // folded into ⋯
-			for _, o := range exits {
-				if env.Item(m, targetLabel(o)).ID(o).Radio(o == target).Chosen() && o != target {
-					p.choose(o)
-					p.picked, p.shownExit = o, o
-				}
-			}
-		}}
+	b := env.Btn{Label: short, Chevron: true, Pick: &env.PickOptions{Title: i18n.T("出口"), Items: items, Value: &p.picked}}
 	if short != label {
 		b.Tip = name
 	}

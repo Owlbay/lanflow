@@ -2,6 +2,7 @@ package env_test
 
 import (
 	"fmt"
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -612,6 +613,173 @@ func TestRowChoicePick(t *testing.T) {
 				t.Errorf("chose %q, %d changes; it reads as %+v; the list is open %v, the reason shows %v, the field holds %q", node, changes, a, p.shows(), d.HasText(why), host)
 			}
 		})
+	}
+}
+
+// TestRowChoiceMany: a choice of more than eight is searched, of eight a menu.
+// Either tells the page which one it was, of two with one name too, and is
+// nothing chosen where the value is none of them.
+func TestRowChoiceMany(t *testing.T) {
+	const why = "请选择一个订阅。"
+	for _, at := range pickPlaces {
+		for _, n := range []int{8, 9} {
+			t.Run(fmt.Sprintf("%s/%d", at.name, n), func(t *testing.T) {
+				var options []string
+				for i := range n {
+					options = append(options, fmt.Sprintf("机场 %d", i+1))
+				}
+				options[6] = options[5]
+				value, bad, off, open, picks := "已删除", why, true, true, []int{}
+				rows := func(c *ui.Context) {
+					env.RowGroup(c, func() {
+						env.RowChoice(c, env.RowChoiceOptions{Label: "切换到", Value: value, Empty: "请选择", Err: bad, Disabled: off, Options: options,
+							OnPick: func(i int) { value, bad, picks = options[i], "", append(picks, i) }})
+					})
+				}
+				w, h := windowOf(at.form)
+				p := &pickTest{Tester: ui.NewTesterWith(envtest.Themed(at.form, func(c *ui.Context) {
+					if !at.inside {
+						ui.Column(c).Fill().Padding(100, 20).Children(func() { rows(c) })
+						return
+					}
+					ui.Box(c).Fill()
+					env.Dialog(c, &open, env.DialogOptions{Title: "添加规则", OK: &env.Btn{Label: "添加"}}, func() { rows(c) }, nil)
+				}), w, h, ui.TesterOptions{})}
+				p.settle()
+				row := func() ui.AccessInfo {
+					t.Helper()
+					for _, a := range p.AccessAll() {
+						if a.Name == "切换到" && (a.Role == ui.RolePopUpButton || a.Role == ui.RoleMenuButton) {
+							return a
+						}
+					}
+					t.Fatalf("no row: %q", p.Texts())
+					return ui.AccessInfo{}
+				}
+				press := func() {
+					t.Helper()
+					b := row().Bounds
+					p.ClickAt(b.X+b.W-20, b.Y+b.H/2)
+					p.settle()
+				}
+				if a := row(); a.Value != "已删除" || !a.Disabled {
+					t.Errorf("turned off it reads as %+v", a)
+				}
+				if press(); p.shows() || p.Menu() != nil {
+					t.Error("turned off it opens")
+				}
+				off = false
+				p.settle()
+				if a := row(); !a.Invalid || !p.HasText(why) {
+					t.Errorf("%q does not show, or it reads as %+v", why, a)
+				}
+				press()
+				if n == 8 {
+					if p.shows() || len(p.Menu()) != 8 {
+						t.Fatalf("of 8 it shows %q, a search %v", p.Menu(), p.shows())
+					}
+					if err := p.ChooseMenuItem("机场 4"); err != nil {
+						t.Fatal(err)
+					}
+				} else {
+					if !p.shows() || p.Menu() != nil {
+						t.Fatalf("of 9 it shows %q, a search %v", p.Menu(), p.shows())
+					}
+					for _, a := range p.AccessAll() {
+						if a.Role == ui.RoleRadio && a.Checked {
+							t.Errorf("%q is ticked", a.Name)
+						}
+					}
+					p.search(t, "4")
+					if got := p.found(); !slices.Equal(got, []string{"机场 4"}) {
+						t.Errorf("“4” finds %q", got)
+					}
+					p.choose(t, "机场 4")
+				}
+				p.settle()
+				if a := row(); value != "机场 4" || !slices.Equal(picks, []int{3}) || a.Value != value || a.Invalid || n == 9 && !a.Focused || p.HasText(why) || p.shows() {
+					t.Errorf("chose %q, %v; it reads as %+v", value, picks, a)
+				}
+				if n == 8 {
+					return
+				}
+				// The same one again is no choice, and the second of a name the second.
+				press()
+				if !p.item(t, "机场 4").Checked {
+					t.Error("the choice is not ticked")
+				}
+				p.choose(t, "机场 4")
+				if len(picks) != 1 {
+					t.Errorf("the same one again is told: %v", picks)
+				}
+				press()
+				p.search(t, "机场 6")
+				var same []ui.AccessInfo
+				for _, a := range p.AccessAll() {
+					if a.Role == ui.RoleRadio && a.Name == "机场 6" {
+						same = append(same, a)
+					}
+				}
+				if len(same) != 2 {
+					t.Fatalf("%d of one name", len(same))
+				}
+				p.ClickAt(same[1].Bounds.X+20, same[1].Bounds.Y+same[1].Bounds.H/2)
+				p.settle()
+				if !slices.Equal(picks, []int{3, 6}) {
+					t.Errorf("the second of a name: %v", picks)
+				}
+				// A list that is open stays one as they get fewer, and the choice
+				// goes by the name.
+				press()
+				options = options[2:6]
+				p.settle()
+				p.settle()
+				if !p.shows() {
+					t.Fatal("the list is gone")
+				}
+				p.choose(t, "机场 5")
+				if value != "机场 5" || !slices.Equal(picks, []int{3, 6, 2}) || !row().Focused {
+					t.Errorf("4 left: %q, %v", value, picks)
+				}
+				if press(); p.shows() || len(p.Menu()) != 4 {
+					t.Errorf("of 4 it opens %q", p.Menu())
+				}
+			})
+		}
+	}
+}
+
+// TestRowChoiceManyKeys: Enter opens the list, what is typed searches it, and
+// Enter again takes what it finds.
+func TestRowChoiceManyKeys(t *testing.T) {
+	var options []string
+	for i := range 20 {
+		options = append(options, fmt.Sprintf("机场 %d", i+1))
+	}
+	at := 0
+	d := rowDialog(env.FormDesktop, 1, env.Btn{}, func(c *ui.Context) {
+		env.RowGroup(c, func() {
+			env.RowChoice(c, env.RowChoiceOptions{Label: "切换到", Value: options[at], Options: options, OnPick: func(i int) { at = i }})
+		})
+	})
+	p := &pickTest{Tester: d.Tester}
+	for range 10 {
+		if a, _ := d.AccessByRole(ui.RolePopUpButton, "切换到"); a.Focused {
+			break
+		}
+		d.Key(0, ui.KeyTab)
+	}
+	d.Key(0, ui.KeyEnter)
+	d.settle()
+	if !p.shows() {
+		t.Fatal("Enter opens no list")
+	}
+	d.Type("17")
+	d.settle()
+	d.Key(0, ui.KeyEnter)
+	d.settle()
+	if a, _ := d.AccessByRole(ui.RolePopUpButton, "切换到"); at != 16 || p.shows() || !a.Focused || !d.open {
+		t.Errorf("chose %d; the list is open %v; the row reads as %+v; the dialog is open %v", at, p.shows(), a, d.open)
 	}
 }
 

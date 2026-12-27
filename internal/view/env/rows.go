@@ -33,6 +33,7 @@ package env
 // the rows of another.
 
 import (
+	"slices"
 	"strconv"
 	"sync"
 
@@ -579,14 +580,14 @@ type RowChoiceOptions struct {
 	Err      string
 	Disabled bool
 
-	// Options are what there is to choose from, up to 8 and never more: the row
-	// opens them in a menu and gives OnPick the index of another one chosen.
+	// Options are what there is to choose from: the row opens them in a menu, or
+	// a Pick, as a Select does, and gives OnPick the index of another one chosen.
 	Options []string
 	OnPick  func(i int)
 
 	// Pick, in place of Options, is the list to search that the row opens: for
-	// more than 8, or who knows how many. It opens, closes and gives the focus
-	// back by itself. Changed on the row tells of a new choice.
+	// who knows how many, or what is more than a name. It opens, closes and gives
+	// the focus back by itself. Changed on the row tells of a new choice.
 	Pick *PickOptions
 
 	// Open, in place of both, is whether what the page itself builds shows, where
@@ -607,6 +608,11 @@ type RowChoiceOptions struct {
 func RowChoice(c *ui.Context, o RowChoiceOptions) ui.Element {
 	k, stack := Tokens(c), stacks(c) || longChoice(c, &o)
 	row, first := pressRow(c, o.Label)
+	var picked string
+	many := o.Pick == nil && o.Open == nil && (len(o.Options) > MenuMost || pickingOf(c).with(row.ID()))
+	if many {
+		o.Pick = pickOptions(&o, &picked)
+	}
 	wrong := showError(c, row, o.Value, o.Err, false, func() { row.Focus() })
 	rowEdge(c, row, first, wrong, ui.Element{})
 	if wrong {
@@ -655,7 +661,10 @@ func RowChoice(c *ui.Context, o RowChoiceOptions) ui.Element {
 	})
 	switch {
 	case o.Pick != nil:
-		pick(c, row, pressed, *o.Pick)
+		if pick(c, row, pressed, *o.Pick); many && row.Changed() && o.OnPick != nil {
+			o.OnPick(slices.IndexFunc(o.Pick.Items, func(it PickItem) bool { return it.Value == picked }))
+			c.Invalidate() // the row is drawn already
+		}
 	case o.Open == nil:
 		Menu(c, row, func(m *ui.Menu) {
 			for i, name := range o.Options {
@@ -668,6 +677,21 @@ func RowChoice(c *ui.Context, o RowChoiceOptions) ui.Element {
 		}, MenuOptions{End: true})
 	}
 	return row
+}
+
+// pickOptions are o.Options for a Pick that keeps the choice in *picked. Its
+// items are known by their names, whatever comes and goes while the list is
+// open, and those of one name by which of them they are.
+func pickOptions(o *RowChoiceOptions, picked *string) *PickOptions {
+	items, seen := make([]PickItem, len(o.Options)), map[string]int{}
+	for i, name := range o.Options {
+		items[i] = PickItem{Value: strconv.Itoa(seen[name]) + ":" + name, Label: name}
+		seen[name]++
+	}
+	if seen[o.Value] > 0 {
+		*picked = "0:" + o.Value
+	}
+	return &PickOptions{Title: o.Label, Items: items, Value: picked}
 }
 
 // longChoice reports whether a menu's choice goes under the label on a phone: it

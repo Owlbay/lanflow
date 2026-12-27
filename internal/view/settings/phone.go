@@ -117,8 +117,11 @@ type phoneSub struct {
 	multiline, mono, numeric, address, readOnly bool
 	save                                        func(text string) error
 	err                                         string
-	// The choices: picking one calls choose and pops the page.
+	// The choices: picking one calls choose and pops the page. More than a menu
+	// is for have a search over them.
 	options []string
+	query   string
+	scroll  ui.ScrollState
 	value   string
 	choose  func(v string)
 	// body draws a page of its own (a list of rules, its editor).
@@ -192,14 +195,26 @@ func (p *Page) pushPage(title string, body func(c *ui.Context)) {
 func (p *Page) phoneSubView(c *ui.Context) {
 	sub, z := p.sub, env.Sizes(c)
 	room := env.BarRoom(c)
-	ui.Scroll(c.Key("sub:" + sub.title)).Fill().Children(func() {
+	shown := sub.options
+	if len(shown) > env.MenuMost {
+		ui.Row(c.Key("sub-search")).Padding(0, z.PagePad, 12, z.PagePad).Shrink(0).Children(func() {
+			if env.SearchBox(c, &sub.query, i18n.T("搜索")).Grow(1).Changed() {
+				sub.scroll.Y = 0
+			}
+		})
+		finds := env.Finds(sub.query)
+		shown = slices.DeleteFunc(slices.Clone(shown), func(o string) bool { return !finds(o) })
+	}
+	ui.Scroll(c.Key("sub:" + sub.title)).Grow(1).Basis(0).MinHeight(0).FillWidth().TrackScroll(&sub.scroll).Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Padding(0, z.PagePad, 12+room, z.PagePad).Gap(z.CardGap).Children(func() {
 			switch {
 			case sub.body != nil:
 				sub.body(c)
+			case sub.options != nil && len(shown) == 0:
+				env.Text(c, env.TextBody, i18n.T("没有找到匹配的结果")).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).Padding(24, 0).Role(ui.RoleStatus)
 			case sub.options != nil:
 				phoneGroup(c, func() {
-					for _, o := range sub.options {
+					for _, o := range shown {
 						if phoneCheckRow(c, p.e.Kit, o, o == sub.value) {
 							choose := sub.choose
 							p.sub = nil
@@ -380,12 +395,10 @@ func (p *Page) phoneWiFiRule(c *ui.Context, ssid string) {
 		return
 	}
 	cur := byID[p.wifiRules(s)[i].SubscriptionID]
-	phoneBlock(c, i18n.T("切换到"), "", func() {
-		for _, name := range append([]string{i18n.T(wifiNoSwitch)}, names...) {
-			if phoneCheckRow(c, p.e.Kit, name, name == cur || (cur == "" && name == i18n.T(wifiNoSwitch))) && name != cur {
-				p.setWiFiRule(s, ssid, byName[name])
-			}
-		}
+	options := append([]string{i18n.T(wifiNoSwitch)}, names...)
+	env.RowGroup(c, func() {
+		env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("切换到"), Value: valueOr(cur, options[0]), Options: options, Disabled: p.saving,
+			OnPick: func(i int) { p.setWiFiRule(s, ssid, byName[options[i]]) }})
 	})
 	phoneGroup(c, func() {
 		if actionRow(c, i18n.T("删除规则"), true, p.saving).Clicked() {
@@ -400,7 +413,8 @@ func (p *Page) phoneWiFiRule(c *ui.Context, ssid string) {
 func phoneCheckRow(c *ui.Context, kit env.Kit, label string, on bool) bool {
 	k, z := env.Tokens(c), env.Sizes(c)
 	row := ui.ButtonBase(c.Key("check:"+label)).Row().FillWidth().MinWidth(0).MinHeight(z.SettingRow).Padding(8, 16, 8, 20).Gap(12).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label).Role(ui.RoleRadio).Checked(on).Cursor(ui.CursorPointer)
+		AlignItems(ui.Center).Justify(ui.Start).Label(label).Role(ui.RoleRadio).Checked(on).Cursor(ui.CursorPointer).
+		KeepFocus() // the keyboard of the search going would move the row from under the finger
 	hoverGround(c, row, 0)
 	row.Children(func() {
 		env.Text(c, env.TextBodyStrong, label).Grow(1).Shrink(1).MinWidth(0)
