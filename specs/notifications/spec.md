@@ -461,7 +461,7 @@
 | 11 | notifications/T07、T10、T11、T12 |
 | 12 | notifications/T08 |
 | 13 | permission-on-use/T11 |
-| 14 | notifications/T09；permission-on-use/T13（证书备好后随时可做） |
+| 14 | notifications/T09 |
 | 15 | permission-on-use/T15（同步的老问题，可与文档并行） |
 | 16 | permission-on-use/T16（同步文件不见又回来，接 T15） |
 | 17 | 文档依次：permission-on-use/T14 → notifications/T13 → dialogs/T10 |

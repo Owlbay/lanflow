@@ -1,4 +1,5 @@
 # T13 Developer ID 签名与公证
+状态：取消（用户 2026-12-27：暂不考虑证书，见 spec 决策 1）
 指派：opus　　依赖：用户先买 Apple Developer Program 并创建证书
 背景：固定签名后，升级不再问钥匙串。
 范围：
