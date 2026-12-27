@@ -425,11 +425,10 @@ func opens(list []snapshot) []snapshot {
 	})
 }
 
-// longDialogs are the shell's dialogs that hold an env.LongText.
+// longDialogs are the shell's dialogs that hold an env.LongText and are not
+// among phoneSnapshots.
 func longDialogs() []snapshot {
-	return slices.DeleteFunc(slices.Clone(shellSnapshots), func(sh snapshot) bool {
-		return !slices.Contains([]string{"dialog-error-detail-long", "dialog-invalid-long", "dialog-crash", "dialog-consent-long"}, sh.name)
-	})
+	return slices.DeleteFunc(slices.Clone(shellSnapshots), func(sh snapshot) bool { return sh.name != "dialog-consent-long" })
 }
 
 // report fails for each problem once, though it is on many pages.
@@ -470,12 +469,10 @@ func eachSnapshot(t *testing.T, list []snapshot, open func(t *testing.T) (*fake.
 // and rows show whole, in both languages.
 func TestLargeText(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	enlarged := func(tt *ui.Tester) []string {
-		page := layoutOf(tt)
-		return append(overflows(page), notEnlarged(page)...)
-	}
+	enlarged := func(page []*laidOut) []string { return append(overflows(page), notEnlarged(page)...) }
 	open := func(t *testing.T, h int) (*fake.Fake, *Shell, *ui.Tester) {
 		api, s, tt := newPhoneSketch(t)
+		speak(t, api, i18n.Lang()) // which a save of the settings brings back
 		tt.SetPreferences(ui.Preferences{TextScale: 2})
 		tt.SetSize(390, h)
 		return api, s, tt
@@ -487,7 +484,7 @@ func TestLargeText(t *testing.T) {
 				seen := map[string]bool{}
 				for _, h := range []int{844, tall} {
 					_, s, tt := open(t, h)
-					check := func(where string) { report(t, seen, where, enlarged(tt)) }
+					check := func(where string) { report(t, seen, where, enlarged(layoutOf(tt))) }
 					onEveryPage(t, s, tt, check)
 					s.phoneShowHub()
 					settlePhone(tt)
@@ -496,14 +493,22 @@ func TestLargeText(t *testing.T) {
 				// The states of the pages: in one look, as the other has only
 				// bars of its own, and in the wider language but for two that
 				// click what is scrolled out, or named twice, in it.
-				if look := strings.Split(t.Name(), "/")[1]; look != "ios" {
-					return
-				}
+				// The new version's is Android's alone: the store updates an iPhone's.
+				ios := strings.Split(t.Name(), "/")[1] == "ios"
 				list := slices.DeleteFunc(slices.Concat(phoneSnapshots, moreSnapshots, longDialogs()), func(sh snapshot) bool {
+					if update := sh.name == "dialog-update"; update || !ios {
+						return update == ios
+					}
 					return (lang == i18n.EN) == (sh.name == "stats-proxy" || sh.name == "net-dns")
 				})
 				eachSnapshot(t, list, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return open(t, tall) },
-					func(where string, tt *ui.Tester) { report(t, seen, where, enlarged(tt)) })
+					func(where string, tt *ui.Tester) {
+						page := layoutOf(tt)
+						if !ios { // the dialog alone: NEW in the bar behind it is wider than its tab
+							_, page = panelOf(tt)
+						}
+						report(t, seen, where, enlarged(page))
+					})
 			})
 		}
 	})

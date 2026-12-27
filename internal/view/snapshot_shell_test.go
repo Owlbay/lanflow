@@ -96,7 +96,12 @@ var shellSnapshots = []snapshot{
 	{name: "dialog-feedback-preview", page: env.Overview, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.OpenFeedback("开启 TUN 后部分网站打不开")
 		tt.Frame()
-		click(t, tt, i18n.T("预览将要发送的内容"))
+		settlePhone(tt)
+		next := i18n.T("预览将要发送的内容")
+		if s.env.Phone {
+			next = i18n.T("预览")
+		}
+		click(t, tt, next)
 	}},
 	{name: "toast-ok", page: env.Overview, desktop: true, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.ToggleSystemProxy()

@@ -249,6 +249,31 @@ func TestAppNoteByPlatform(t *testing.T) {
 	}
 }
 
+// The first-run explanation speaks of the system proxy where there is one.
+func TestIntroByPlatform(t *testing.T) {
+	const quic = "系统代理模式下 HTTP/3（QUIC）不经过代理，看不到。"
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		arg := ""
+		api := fake.NewInstant()
+		set := api.CaptureStatus().Settings
+		set.Acknowledged = false
+		if err := api.SaveCaptureSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := testEnv(api, &arg)
+		e.SetForm(form)
+		p := New(e)
+		p.edit(set)
+		texts := strings.Join(newTester(p.View, 390, 2000).Texts(), "\n")
+		if !strings.Contains(texts, "证书固定的应用") {
+			t.Fatalf("%v: no explanation: %q", form, texts)
+		}
+		if got := strings.Contains(texts, "• "+quic); got != (form == env.FormDesktop) || !got && strings.Contains(texts, "系统代理") {
+			t.Errorf("%v: %q", form, texts)
+		}
+	}
+}
+
 func TestStatusText(t *testing.T) {
 	st := model.CaptureStatus{Enabled: true, Domains: 2, Apps: 1, Until: time.Now().Add(90 * time.Second)}
 	if got := StatusText(st); !strings.HasPrefix(got, "解密中 · 2 个主机 · 1 个程序 · 剩余 01:") {

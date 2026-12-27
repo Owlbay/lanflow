@@ -177,6 +177,39 @@ func TestPasteErrorBesideButton(t *testing.T) {
 	}
 }
 
+// TestImportPlaceholdersWhole: on the narrowest phone, with text at 1.6 times
+// its size, the fields of 从链接导入 say whole what they take, in each language.
+func TestImportPlaceholdersWhole(t *testing.T) {
+	const scale = 1.6
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	mobileLooks(t, func(t *testing.T) {
+		for _, lang := range i18n.Languages {
+			i18n.SetLang(lang)
+			api, s, tt := newPhoneSketch(t)
+			speak(t, api, lang)
+			tt.SetPreferences(ui.Preferences{TextScale: scale})
+			tt.SetSize(360, 780)
+			s.navigate(env.Subs, "import-url")
+			settlePhone(tt)
+			click(t, tt, i18n.T("高级"))
+			settlePhone(tt)
+			seen := 0
+			for _, a := range tt.AccessAll() {
+				if a.Role != ui.RoleTextField || a.Placeholder == "" {
+					continue
+				}
+				seen++
+				if w := lineWidth(t, a.Placeholder, 17*scale, 400); w > a.Bounds.W {
+					t.Errorf("%s: %q is %.0f wide in %.0f", lang, a.Placeholder, w, a.Bounds.W)
+				}
+			}
+			if seen != 3 {
+				t.Errorf("%s: %d fields: %q", lang, seen, tt.Texts())
+			}
+		}
+	})
+}
+
 // TestSubsDialogsOpen: each of them comes up, on every form.
 func TestSubsDialogsOpen(t *testing.T) {
 	for _, form := range dialogForms {

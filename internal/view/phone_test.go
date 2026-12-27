@@ -407,6 +407,11 @@ func TestPhoneNoDesktopSwitches(t *testing.T) {
 				}
 			}
 		}
+		if s.Page() != env.Logs { // the core's own lines
+			for _, txt := range saidWith(tt, i18n.T("系统代理")) {
+				t.Errorf("%s speaks of the system proxy: %q", where, txt)
+			}
+		}
 	}
 	for _, running := range []bool{true, false} {
 		if !running {
@@ -414,15 +419,17 @@ func TestPhoneNoDesktopSwitches(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		for _, p := range phonePages {
+		for _, p := range append(slices.Clone(phonePages), env.Capture) {
 			s.phoneHub = false
 			s.navigate(p, "")
 			check(fmt.Sprintf("%s (running %v)", p, running))
 		}
 		s.phoneShowHub()
 		check(fmt.Sprintf("更多 (running %v)", running))
-		s.navigate(env.Settings, "")
-		check(fmt.Sprintf("设置 (running %v)", running))
+		for _, tab := range phoneSettingsTabs {
+			s.navigate(env.Settings, tab)
+			check(fmt.Sprintf("设置 %s (running %v)", tab, running))
+		}
 	}
 }
 

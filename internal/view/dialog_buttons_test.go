@@ -117,6 +117,7 @@ func init() {
 		s.updOpen = true
 	}}
 	snapshots = append(snapshots, update)
+	phoneSnapshots = append(phoneSnapshots, update)
 }
 
 func askConsent(req AgentConsent) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {

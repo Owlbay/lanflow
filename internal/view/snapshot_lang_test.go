@@ -178,7 +178,7 @@ func TestStrayHan(t *testing.T) {
 		stray bool
 	}{
 		{"a text", func(c *ui.Context) { ui.Text(c, "端口") }, true},
-		{"a placeholder", func(c *ui.Context) { ui.TextInput(c, new(string)).Placeholder("留空则使用订阅提供的名称") }, true},
+		{"a placeholder", func(c *ui.Context) { ui.TextInput(c, new(string)).Placeholder("留空则用订阅的名称") }, true},
 		{"a name", func(c *ui.Context) { ui.ButtonBase(c).Size(9, 9).Label("服务") }, true},
 		{"a description", func(c *ui.Context) { ui.ButtonBase(c).Size(9, 9).Label("x").Description("更新失败") }, true},
 		{"a value", func(c *ui.Context) { ui.TextInput(c, new("内核意外退出")).Label("x") }, true},

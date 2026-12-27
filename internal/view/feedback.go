@@ -204,7 +204,7 @@ func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 		env.RowInput(c, &f.desc, env.RowInputOptions{Label: i18n.T("问题描述"), Lines: 4,
 			Placeholder: i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")})
 		env.RowInput(c, &f.contact, env.RowInputOptions{Label: i18n.T("联系方式"),
-			Placeholder: i18n.T("邮箱或其他联系方式（可选）")})
+			Placeholder: i18n.T("邮箱等（可选）")})
 	})
 	// What goes along, all said under the block, in line with its rows.
 	note := i18n.T("节点地址、密码、订阅链接和令牌会被去除，公网 IP 会被遮盖；不包含连接明细和访问过的域名。")

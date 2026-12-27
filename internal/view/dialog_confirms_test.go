@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
@@ -59,6 +60,37 @@ func TestErrorDetailTitle(t *testing.T) {
 		click(t, tt, "复制")
 		if got := tt.Clipboard(); got != x.text {
 			t.Errorf("copied %q, want %q", got, x.text)
+		}
+	}
+}
+
+// The narrowest phone has the title of a failed update whole, in two lines, in
+// each language.
+func TestErrorDetailTitleOnPhone(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic); i18n.SetLang(i18n.ZH) })
+	mobile.SetLook(mobile.Material)
+	for _, lang := range i18n.Languages {
+		i18n.SetLang(lang)
+		api, s, tt := newPhoneSketch(t)
+		speak(t, api, lang)
+		tt.SetSize(360, 780)
+		for _, text := range []string{
+			i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")),
+			i18n.Tf("以下订阅更新失败：%s。详情见订阅列表。", "a, b, c"),
+			i18n.Tf("下载订阅失败：%v", "Get https://a.example/sub: context deadline exceeded"),
+		} {
+			s.showDetail(text)
+			settlePhone(tt)
+			panel, in := panelOf(tt)
+			if want := beforeColon(text); panel == nil || want == "" || panel.label != want {
+				t.Errorf("%s: called %v, want %q", lang, panel, want)
+				continue
+			}
+			for _, e := range in {
+				if e.text == panel.label && (e.cut || e.box.H > 2*linesHeight(t, "x", 17, 100)+1) {
+					t.Errorf("%s: %v does not show in two lines", lang, e)
+				}
+			}
 		}
 	}
 }

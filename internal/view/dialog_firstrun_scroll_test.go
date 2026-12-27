@@ -250,11 +250,11 @@ func TestFeedbackPlaceholderFits(t *testing.T) {
 				room = e.box.W // the contact field is the last
 			}
 		}
-		words := i18n.T("邮箱或其他联系方式（可选）")
+		words := i18n.T("邮箱等（可选）")
 		var wide float32
 		ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) {
 			size, _ := env.TextStyle(c, env.TextBody)
-			wide, _ = c.MeasureText(0, ui.Span{Text: words, Size: size})
+			wide, _ = c.MeasureText(0, ui.Span{Text: words, Size: size * 1.6}) // enlarged
 		}), 360, 780)
 		if fields != 2 || wide == 0 || wide > room {
 			t.Errorf("%v: %q is %v wide, its field %v (%d fields)", lang, words, wide, room, fields)

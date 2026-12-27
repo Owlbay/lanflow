@@ -271,7 +271,7 @@ func (p *Page) importView(c *ui.Context) {
 				d.settle()
 				c.Invalidate() // drawn with the error already
 			}
-			env.RowInput(c, &d.name, env.RowInputOptions{Label: i18n.T("名称"), Placeholder: i18n.T("留空则使用订阅提供的名称")})
+			env.RowInput(c, &d.name, env.RowInputOptions{Label: i18n.T("名称"), Placeholder: i18n.T("留空则用订阅的名称")})
 		})
 		if !d.first {
 			env.RowGroup(c.Key("use"), func() { env.RowSwitch(c, i18n.T("导入后立即使用"), "", &d.use) })
