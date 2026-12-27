@@ -7,6 +7,7 @@
 - 要改：spec §3、§4，四种语言；离屏快照
 - 要改：`internal/view/env/tokens.go`、`DESIGN.md`：提示条改用 `Float`，去掉 `Toast`、`OnToast`，MyGo 主题的 `Inverse`（悬停说明）另定取值
 - 要改：`internal/view/env/banner.go`：横幅支持「标题 + 说明」（spec §2 各横幅行），只有一句时不变
+- 要改：`internal/app/api.go`、`retrynotice.go`：接口 `RetryNotice`，供没有别的操作可重试的事件（系统 DNS、共存层、数据包同步）点「重试」
 - 不许碰：调用处的文案（T09）
 - 参照：`internal/view/undo_test.go`、`notify_test.go`
 完成标准：
