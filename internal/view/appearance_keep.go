@@ -6,7 +6,7 @@ import (
 	"runtime"
 	"sync"
 
-	"github.com/egoist/mygo"
+	"lanflow/internal/platform/plugin"
 )
 
 // keepAppearance has the iOS app's native code keep the appearance setting,
@@ -19,12 +19,7 @@ func keepAppearance(appearance string) {
 }
 
 var iosAppearance = appearanceKeeper{write: func(appearance string) error {
-	// Before App.Run, MyGo takes every goroutine for the main one, on which
-	// a plugin call then panics.
-	ready := make(chan struct{})
-	mygo.App.WhenReady(func() { close(ready) })
-	<-ready
-	return mygo.Native("lanflowtunnel").Call(context.Background(), "appearance", map[string]string{"value": appearance}, nil)
+	return plugin.Call(context.Background(), "lanflowtunnel", "appearance", map[string]string{"value": appearance}, nil)
 }}
 
 // appearanceKeeper writes the values it is given one at a time, on a

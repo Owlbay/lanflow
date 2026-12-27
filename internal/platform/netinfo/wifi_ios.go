@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"net"
 
-	"github.com/egoist/mygo"
+	"lanflow/internal/platform/plugin"
 )
 
 // Both go through the plugin of the system VPN
@@ -19,7 +19,7 @@ func wifiNeedsVPN(ctx context.Context) bool {
 	var r struct {
 		Status string `json:"status"`
 	}
-	err := mygo.Native("lanflowtunnel").Call(ctx, "status", nil, &r)
+	err := plugin.Call(ctx, "lanflowtunnel", "status", nil, &r)
 	return err == nil && r.Status == "invalid"
 }
 
@@ -28,7 +28,7 @@ func wifiName(ctx context.Context) (string, error) {
 		VPN  bool   `json:"vpn"`
 		SSID string `json:"ssid"`
 	}
-	if err := mygo.Native("lanflowtunnel").Call(ctx, "wifi", nil, &r); err != nil {
+	if err := plugin.Call(ctx, "lanflowtunnel", "wifi", nil, &r); err != nil {
 		return "", fmt.Errorf("%w: %w", errWiFiName, err)
 	}
 	if !r.VPN {

@@ -4,6 +4,8 @@ import (
 	"context"
 
 	"github.com/egoist/mygo/plugins/permissionflow"
+
+	"lanflow/internal/platform/plugin"
 )
 
 func addNotifications(m Items) { m[Notifications] = notifications{} }
@@ -24,6 +26,9 @@ func iosState(st permissionflow.Status) State {
 }
 
 func (notifications) Query(ctx context.Context) State {
+	if plugin.Ready(ctx) != nil {
+		return Unknown
+	}
 	out := make(chan State, 1)
 	go func() { // it takes no ctx
 		st, err := permissionflow.Check(permissionflow.Notifications)
@@ -42,10 +47,16 @@ func (notifications) Query(ctx context.Context) State {
 
 // Request goes on after ctx: iOS does not take its prompt back.
 func (notifications) Request(ctx context.Context) (State, error) {
+	if err := plugin.Ready(ctx); err != nil {
+		return Unknown, err
+	}
 	st, err := permissionflow.Request(context.WithoutCancel(ctx), permissionflow.Notifications)
 	return iosState(st), err
 }
 
-func (notifications) OpenSettings(context.Context) error {
+func (notifications) OpenSettings(ctx context.Context) error {
+	if err := plugin.Ready(ctx); err != nil {
+		return err
+	}
 	return permissionflow.OpenSettings(permissionflow.Notifications)
 }
