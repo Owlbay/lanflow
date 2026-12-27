@@ -1517,6 +1517,8 @@ func overOldFile(t *testing.T, state string) (a, b *harness, ks *flakySecrets, d
 	due := strings.HasPrefix(state, "due")
 	if state == "due, none" {
 		enter(b, "")
+		markDirty(b) // else both have changed when that of A arrives, and nothing is due
+		step(b)
 	}
 	if due {
 		ks.sets[webdavSecretKey] = 1 << 30
@@ -1809,7 +1811,9 @@ func (f *firstGet) Get(key string) ([]byte, error) {
 
 // TestPasswordEnteredAfterCompared: this machine has no password when it is
 // compared with the file, so they look the same; the user enters one before
-// that of the file is dealt with. It stays, and is written.
+// that of the file is dealt with. It stays, and is written. Synced by hand, the
+// passwords are looked at before anything is compared. Where it is there by then, both
+// sides have changed, and the user is asked.
 func TestPasswordEnteredAfterCompared(t *testing.T) {
 	t.Parallel()
 	const entered = "dav-entered"
@@ -1822,9 +1826,17 @@ func TestPasswordEnteredAfterCompared(t *testing.T) {
 				time.Sleep(200 * time.Millisecond) // it is under way
 			}}
 			if name == "both" {
+				file := syncBytes(t, dir)
 				res, err := b.s.SyncConfigNow(model.SyncDirBoth)
-				if err != nil || res.Action != "unchanged" {
-					t.Fatalf("%+v, %v", res, err)
+				asked := errors.Is(err, ErrConfigSyncChoice) // else it was entered just after they were compared
+				if !asked && (err != nil || res.Action != "unchanged") || syncBytes(t, dir) != file {
+					t.Fatalf("written %v, %+v, %v", syncBytes(t, dir) != file, res, err)
+				}
+				if asked {
+					if pw := ks.fakeSecrets.get(webdavSecretKey); pw != entered {
+						t.Errorf("the keychain has %q", pw)
+					}
+					must(t, second(b.s.SyncConfigNow(model.SyncDirPush)))
 				}
 			} else {
 				b.s.cs.runMu.Lock()
@@ -1958,6 +1970,12 @@ func TestPasswordByCase(t *testing.T) {
 						got += " " + asked
 					case err != nil:
 						t.Fatal(err)
+					}
+					if state == "being saved" && (way == "poll" && want != cells[2] || way == "both") && b.s.askedAbout(syncPath(dir)) {
+						// The password was entered before the two were compared, which a busy
+						// machine decides: both sides have changed then. It stays all the same.
+						got = strings.TrimSuffix(got, " "+asked)
+						must(t, second(b.s.SyncConfigNow(model.SyncDirPush)))
 					}
 					if got != want {
 						t.Errorf("%s, want %s", got, want)

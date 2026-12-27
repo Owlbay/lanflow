@@ -149,21 +149,24 @@ type configSyncState struct {
 	stateMu sync.Mutex // changeSyncState; before mu
 
 	mu          sync.Mutex
-	loaded      bool              // persisted hashes read
-	dirty       bool              // a local change waits to be written (set at start: compare once)
-	edits       uint64            // counts markSyncDirty, for pendingLocal
-	pendingSeen pendingSeen       // what pendingLocal found last
-	hashes      map[string]string // path → hash of the content last written or processed there
-	seqs        map[string]int    // folder → highest write sequence number accepted there (verified or signed here)
-	webdavDue   string            // syncPersist.WebDAVDue
-	agreed      map[string]string // syncPersist.Agreed
-	asking      map[string]bool   // syncPersist.Asking
-	stopped     map[string]bool   // syncPersist.Stopped
-	missing     map[string]string // syncPersist.Missing
-	missingAll  bool              // syncPersist.MissingAll
-	filling     map[string]bool   // syncPersist.Filling
-	sealed      map[string]bool   // syncPersist.Sealed
-	unsaved     bool              // syncPersist is not written as it is here
+	loaded      bool                // persisted hashes read
+	dirty       bool                // a local change waits to be written (set at start: compare once)
+	edits       uint64              // counts markSyncDirty, for pendingLocal
+	pendingSeen pendingSeen         // what pendingLocal found last
+	hashes      map[string]string   // path → hash of the content last written or processed there
+	seqs        map[string]int      // folder → highest write sequence number accepted there (verified or signed here)
+	webdavDue   string              // syncPersist.WebDAVDue
+	agreed      map[string]string   // syncPersist.Agreed
+	asking      map[string]bool     // syncPersist.Asking
+	stopped     map[string]bool     // syncPersist.Stopped
+	missing     map[string]string   // syncPersist.Missing
+	missingAll  bool                // syncPersist.MissingAll
+	filling     map[string]bool     // syncPersist.Filling
+	sealed      map[string]bool     // syncPersist.Sealed
+	gone        map[string]goneFile // syncPersist.Gone
+	salts       map[string]string   // syncPersist.Salts
+	writing     map[string]string   // syncPersist.Writing
+	unsaved     bool                // syncPersist is not written as it is here
 	// followed is syncPathKey of the sync file that the background has been
 	// looking after in this run: what changed here is in it by now, or is of
 	// the last second. "" at the start, and in manual mode (missedHere).
@@ -173,6 +176,7 @@ type configSyncState struct {
 	// next write replaces it even when it holds the same configuration
 	// (one unsigned, or signed wrongly), until a write succeeds.
 	over      string
+	low       string            // hash of the content whose write sequence number is too low (numberIsLow); "" = none
 	snap      syncfile.Snapshot // the folder as last seen
 	snapDir   string
 	changedAt time.Time // when snap last changed
@@ -369,6 +373,39 @@ type syncPersist struct {
 	// whatever version, until the user loads one without or turns it off
 	// here. Not there: not known (unsealedSince).
 	Sealed map[string]bool `json:"sealed,omitempty"`
+	// Gone are the paths whose file was not there and was written anew from
+	// here: the one before may come back, or what another device made of it
+	// (fileReturned).
+	Gone map[string]goneFile `json:"gone,omitempty"`
+	// Salts is, by path, the salt of the passphrase of the content in Hashes
+	// ("": none).
+	Salts map[string]string `json:"salts,omitempty"`
+	// Writing is, by path, the hash of the content that this machine is about to write,
+	// or loadingFile, until it is known what the two have (noteAgreed). Lanflow ended in
+	// between where there is one after a restart: a file with it is this machine's, and
+	// Agreed says nothing of what another device has made of it.
+	Writing map[string]string `json:"writing,omitempty"`
+}
+
+// goneFile is what was known of a sync file that is gone.
+type goneFile struct {
+	// When it was gone the first time: Agreed ("", or of another encoding, never
+	// matches: noteAgreed), the salt of its passphrase ("": none), and its write
+	// sequence number.
+	Agreed string `json:"agreed"`
+	Salt   string `json:"salt,omitempty"`
+	Seq    int    `json:"seq,omitempty"`
+	// Hash is of the content when it was gone the last time.
+	Hash string `json:"hash,omitempty"`
+	// Changed: this machine was changed since the first time, back again or not.
+	Changed bool `json:"changed,omitempty"`
+	// Seal is the encryption block that the file was last written with since, or is to be
+	// written with once that is possible (SetSyncPassphrase).
+	Seal *syncfile.Encryption `json:"seal,omitempty"`
+	// First is the write sequence number of the first content written since that had a
+	// change of this machine (Changed, or another passphrase): 0 for none, unnumbered
+	// where it has no number. What another device makes of that has a higher one.
+	First int `json:"first,omitempty"`
 }
 
 func (s *Service) syncStatePath() string { return filepath.Join(s.opt.DataDir, syncStateFile) }
@@ -395,6 +432,9 @@ func (s *Service) loadSyncHashesLocked() {
 	s.cs.missing = map[string]string{}
 	s.cs.filling = map[string]bool{}
 	s.cs.sealed = map[string]bool{}
+	s.cs.gone = map[string]goneFile{}
+	s.cs.salts = map[string]string{}
+	s.cs.writing = map[string]string{}
 	data, err := os.ReadFile(s.syncStatePath())
 	if err != nil {
 		return
@@ -432,6 +472,15 @@ func (s *Service) loadSyncHashesLocked() {
 		for k, v := range p.Sealed {
 			s.cs.sealed[syncPathKey(k)] = v
 		}
+		for k, v := range p.Gone {
+			s.cs.gone[syncPathKey(k)] = v
+		}
+		for k, v := range p.Salts {
+			s.cs.salts[syncPathKey(k)] = v
+		}
+		for k, v := range p.Writing {
+			s.cs.writing[syncPathKey(k)] = v
+		}
 	}
 }
 
@@ -445,7 +494,7 @@ func (s *Service) changeSyncState(fn func() bool) error {
 	changed := fn()
 	data, _ := json.Marshal(syncPersist{Hashes: s.cs.hashes, Seqs: s.cs.seqs, WebDAVDue: s.cs.webdavDue,
 		Agreed: s.cs.agreed, Asking: s.cs.asking, Stopped: s.cs.stopped, Missing: s.cs.missing, MissingAll: s.cs.missingAll,
-		Filling: s.cs.filling, Sealed: s.cs.sealed})
+		Filling: s.cs.filling, Sealed: s.cs.sealed, Gone: s.cs.gone, Salts: s.cs.salts, Writing: s.cs.writing})
 	s.cs.mu.Unlock()
 	if !changed {
 		return nil
@@ -500,8 +549,26 @@ func (s *Service) settleFile(path, hash string, doc syncfile.Doc, key []byte, ho
 		taken, _ = s.takePassword(passwordOffer{from: from, path: path, hash: hash, doc: doc, key: key, saves: saves})
 	}
 	if taken != notTaken {
+		low := ""
 		s.noteSealed(path, doc.Encryption != nil, how == fileLoaded)
+		if how == fileWritten {
+			s.noteGoneSeal(path, doc)
+		} else if hash != s.knownHash(path) {
+			low = s.numberIsLow(path, hash, doc, key, how)
+			s.forgetGone(path)
+		} else if how == fileLoaded { // else nothing came from it
+			s.changeSyncState(func() bool { // noteAgreed saves it
+				s.fillGone(syncPathKey(path), s.cs.agreed[syncPathKey(path)], agreed)
+				return false
+			})
+		}
+		if hash != s.knownHash(path) {
+			s.cs.mu.Lock()
+			s.cs.low = low
+			s.cs.mu.Unlock()
+		}
 		s.rememberHash(path, hash)
+		s.rememberSalt(path, saltOf(doc))
 		if how != fileLoaded { // that is read for it (primeSeal)
 			s.sealIsOf(hash)
 		}
@@ -547,10 +614,15 @@ func (s *Service) noteAgreed(path, digest string, saves uint64) {
 		if s.cs.davSaves.Load() != saves {
 			digest = "" // enterPassword forgets it too, before or after this
 		}
-		changed := s.cs.agreed[key] != digest || s.cs.asking[key] || s.cs.stopped[key]
+		changed := s.cs.agreed[key] != digest || s.cs.asking[key] || s.cs.stopped[key] || s.cs.writing[key] != ""
 		s.cs.agreed[key] = digest
+		if was, gone := s.cs.gone[key]; gone && !was.Changed && was.Agreed != digest {
+			was.Changed, changed = true, true
+			s.cs.gone[key] = was
+		}
 		delete(s.cs.asking, key)
 		delete(s.cs.stopped, key)
+		delete(s.cs.writing, key)
 		return changed
 	})
 }
@@ -564,8 +636,21 @@ func (s *Service) forgetAgreed() {
 			changed = changed || digest != ""
 			s.cs.agreed[key] = ""
 		}
-		return changed
+		return s.goneChanged() || changed
 	})
+}
+
+// noteGoneChanged: this machine has changed since the files that are gone were.
+func (s *Service) noteGoneChanged() { s.changeSyncState(s.goneChanged) }
+
+// goneChanged is noteGoneChanged, for changeSyncState.
+func (s *Service) goneChanged() (changed bool) {
+	for key, was := range s.cs.gone {
+		changed = changed || !was.Changed
+		was.Changed = true
+		s.cs.gone[key] = was
+	}
+	return changed
 }
 
 func (s *Service) agreedDigest(path string) string {
@@ -599,16 +684,23 @@ func (s *Service) askAbout(path string, data []byte, saves uint64) bool {
 // that would have to be verified and is not, nor one whose WebDAV password is
 // another. runMu held.
 func (s *Service) settleSame(path, hash string, doc, plain syncfile.Doc, key docKey, saves uint64) bool {
-	dir := filepath.Dir(path)
-	switch s.verifySyncDoc(dir, doc, key.key) {
-	case "":
+	if s.goneUnderAnother(path, doc) {
+		return false
+	}
+	switch s.verifySyncDoc(filepath.Dir(path), doc, key.key) {
+	case "", model.SyncUnverifiedUnsigned: // settleFile tells whether it had a passphrase
+		return s.settleEqual(path, hash, doc, plain, key, saves)
+	}
+	return false
+}
+
+// settleEqual is settleSame for a doc that need not be verified.
+func (s *Service) settleEqual(path, hash string, doc, plain syncfile.Doc, key docKey, saves uint64) bool {
+	if doc.Encryption != nil {
 		_, pw := unsealDocWithKey(doc, key.key)
-		if own, err := s.loadPassword(); err != nil || own != pw {
+		if own, err := s.loadPassword(); key.key == nil || err != nil || own != pw {
 			return false
 		}
-	case model.SyncUnverifiedUnsigned: // settleFile tells whether it had a passphrase
-	default:
-		return false
 	}
 	p, err := s.planDoc(plain)
 	if err != nil {
@@ -740,6 +832,397 @@ func (s *Service) sealedOnce(path string) bool {
 	return s.cs.sealed[syncPathKey(path)]
 }
 
+// ---- a file that is gone, and comes back ----
+
+// noteWriting records that doc, the content hash, is about to be written to the sync
+// file at path; digest is of what this machine has in it. Where the file is not there
+// (missing), it records what that was (syncPersist.Gone): whether the user has deleted
+// it, or its folder is another one for a while, as when a drive is missing, nobody can
+// tell. Not one that this machine never had. undo is for when it is not written after
+// all; what else happened by then stays.
+func (s *Service) noteWriting(path, hash string, doc syncfile.Doc, digest string, missing bool) (undo func()) {
+	key, salt := syncPathKey(path), s.saltHere(path, goneFile{})
+	var was goneFile
+	var already bool
+	writing := ""
+	s.changeSyncState(func() bool {
+		writing, s.cs.writing[key] = s.cs.writing[key], hash
+		agreed, known := s.cs.agreed[key]
+		before := s.cs.hashes[key]
+		if was, already = s.cs.gone[key]; !already && (!missing || !known && before == "") {
+			return true
+		}
+		now := was
+		if !already {
+			if own, known := s.cs.salts[key]; known {
+				salt = own // since then it may be another here
+			}
+			now = goneFile{Agreed: agreed, Salt: salt, Seq: s.cs.seqs[syncPathKey(filepath.Dir(path))]}
+		}
+		if missing {
+			now.Hash = before
+		}
+		if now.First == 0 && (now.Changed || now.Agreed != digest || now.Salt != saltOf(doc)) {
+			if now.First = unnumbered; doc.Encryption != nil && doc.Encryption.Seq > 0 {
+				now.First = doc.Encryption.Seq
+			}
+		}
+		s.cs.gone[key] = now
+		return true
+	})
+	return func() {
+		s.changeSyncState(func() bool {
+			s.setWriting(key, writing)
+			now, gone := s.cs.gone[key]
+			if now.Hash, now.First = was.Hash, was.First; already && gone {
+				s.cs.gone[key] = now
+			} else {
+				delete(s.cs.gone, key)
+			}
+			return true
+		})
+	}
+}
+
+// goneSealed reports whether the file at path was gone, and was last written anew with
+// a passphrase.
+func (s *Service) goneSealed(path string) bool {
+	was, gone := s.goneAt(path)
+	return gone && was.Seal != nil
+}
+
+func (s *Service) goneAt(path string) (was goneFile, gone bool) {
+	s.cs.mu.Lock()
+	defer s.cs.mu.Unlock()
+	s.loadSyncHashesLocked()
+	was, gone = s.cs.gone[syncPathKey(path)]
+	return was, gone
+}
+
+// forgetGone: the two sides are one again.
+func (s *Service) forgetGone(path string) {
+	key := syncPathKey(path)
+	s.changeSyncState(func() bool {
+		_, gone := s.cs.gone[key]
+		delete(s.cs.gone, key)
+		return gone
+	})
+}
+
+// numberIsLow returns hash where doc, the sync file at path with that content, which
+// was gone and is what this machine has now (how), has a write sequence number below
+// those that this machine gave itself meanwhile. What another device makes of it
+// would look old then, so it is to be written once more (renumber). "" where not.
+func (s *Service) numberIsLow(path, hash string, doc syncfile.Doc, key []byte, how fileOrigin) string {
+	dir := filepath.Dir(path)
+	if _, gone := s.goneAt(path); !gone || !s.lowNumber(dir, doc, key) ||
+		how == fileLoaded && s.verifySyncDoc(dir, doc, key) != "" { // the user let an old one in
+		return ""
+	}
+	return hash
+}
+
+// lowNumber reports whether doc is signed under key, with a number below the highest
+// accepted in the folder dir.
+func (s *Service) lowNumber(dir string, doc syncfile.Doc, key []byte) bool {
+	return doc.Encryption != nil && key != nil && doc.Encryption.Seq < s.acceptedSeq(dir) && syncfile.VerifyDoc(doc, key) == nil
+}
+
+// isLow reports whether the sync file at path, as this machine knows it, is to be
+// written once more for its number (numberIsLow).
+func (s *Service) isLow(path string) bool {
+	known := s.knownHash(path)
+	s.cs.mu.Lock()
+	defer s.cs.mu.Unlock()
+	return s.cs.low != "" && s.cs.low == known
+}
+
+// renumber writes the sync file in the folder dir once more where that is due
+// (isLow), under a number above all that this machine has used: at most once for
+// each time that the file was gone, so two devices do not go on doing it to each
+// other. Only the very same configuration: nobody has asked for a change to be
+// written. By hand, it is for the user to have done something. runMu held.
+func (s *Service) renumber(dir string) {
+	path := filepath.Join(dir, syncfile.FileName)
+	if dir == "" || !s.isLow(path) {
+		return
+	}
+	if agreed := s.agreedDigest(path); agreed != "" && agreed == s.localDigest() {
+		_ = s.writeSyncFile(dir) // notWritten says it
+	}
+}
+
+// noteGoneSeal: doc was written, with this passphrase, in place of one that was
+// gone, or is to be (SetSyncPassphrase). It may be another than that had (fileReturned).
+func (s *Service) noteGoneSeal(path string, doc syncfile.Doc) {
+	key, once := syncPathKey(path), s.sealedOnce(path)
+	s.changeSyncState(func() bool {
+		was, gone := s.cs.gone[key]
+		if !gone || doc.Encryption == nil && once {
+			return false // nobody has turned it off: this run began without the file
+		}
+		now := was
+		if now.Seal = nil; doc.Encryption != nil {
+			e := *doc.Encryption
+			e.Seq, e.MAC = 0, ""
+			now.Seal = &e
+		}
+		s.cs.gone[key] = now
+		return saltOf(syncfile.Doc{Encryption: was.Seal}) != saltOf(doc)
+	})
+}
+
+// forgetGoneSeal: the sync file in the folder dir is no longer synced. Turned on again
+// without a file, sync begins without a passphrase, also after a restart. All else stays:
+// the file may still come back.
+func (s *Service) forgetGoneSeal(dir string) {
+	if dir == "" {
+		return
+	}
+	key := syncPathKey(filepath.Join(dir, syncfile.FileName))
+	s.changeSyncState(func() bool {
+		was, gone := s.cs.gone[key]
+		if !gone || was.Seal == nil {
+			return false
+		}
+		was.Seal = nil
+		s.cs.gone[key] = was
+		return true
+	})
+}
+
+// saltOf is the salt of doc's passphrase, "" without one.
+func saltOf(doc syncfile.Doc) string {
+	if doc.Encryption == nil {
+		return ""
+	}
+	return doc.Encryption.Salt
+}
+
+// saltHere is the salt of the passphrase that this machine writes the file at path
+// with, "" for none. was is what is recorded of one that was gone: it tells before
+// any file was read in this run.
+func (s *Service) saltHere(path string, was goneFile) string {
+	known, once := s.knownHash(path), s.sealedOnce(path)
+	ss := &s.cs.seal
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	switch {
+	case ss.header != nil && (ss.of == "" || ss.of == known): // not one only seen, nor one just opened (UnlockSync)
+		return ss.header.Salt
+	case ss.header == nil && !once:
+		return ""
+	case was.Seal != nil:
+		return was.Seal.Salt
+	}
+	return was.Salt
+}
+
+// goneUnderAnother reports whether the sync file at path was gone and written anew,
+// and doc, what is there now, is under another passphrase than this machine has.
+func (s *Service) goneUnderAnother(path string, doc syncfile.Doc) bool {
+	was, gone := s.goneAt(path)
+	return gone && saltOf(doc) != s.saltHere(path, was)
+}
+
+// fillGone: this machine took from the file what it lacked, so its digest is after
+// and no longer before. That is no change by the user. cs.mu held.
+func (s *Service) fillGone(key, before, after string) {
+	if was, gone := s.cs.gone[key]; gone && before != "" && was.Agreed == before {
+		was.Agreed = after
+		s.cs.gone[key] = was
+	}
+}
+
+// takeGoneSeal has this machine go on, after a restart, with the passphrase that
+// it has written the file with since that was gone, and not with that of data, the
+// file which is there now (nil: none). Under the same, what is sealed in that one
+// counts: it may not all be here. Without its key only the file has what is sealed,
+// so then not, unless there is none.
+func (s *Service) takeGoneSeal(path string, data []byte) error {
+	was, gone := s.goneAt(path)
+	if !gone || was.Seal == nil || s.sealPrimed() {
+		return nil
+	}
+	key, err := s.keyFor(syncfile.Doc{Encryption: was.Seal})
+	if err != nil || key.key == nil && data != nil {
+		return err
+	}
+	if data != nil {
+		if doc, err := syncfile.Decode(data, defaultSettings()); err == nil && saltOf(doc) == was.Seal.Salt {
+			hash := syncfile.Hash(data)
+			s.primeSeal(hash, doc, key, s.fileAccepted(path, hash, doc, key.key))
+			return nil
+		}
+	}
+	s.useSeal(was.Seal, key, data == nil)
+	return nil
+}
+
+// notYetUnder reports whether the user has set or changed the passphrase of the sync
+// file at path, which was gone, and what is recorded as this machine's is not written
+// with that yet.
+func (s *Service) notYetUnder(path string) bool {
+	was, gone := s.goneAt(path)
+	s.cs.mu.Lock()
+	defer s.cs.mu.Unlock()
+	return gone && was.Seal != nil && was.Seal.Salt != s.cs.salts[syncPathKey(path)]
+}
+
+// oldestSeq is the lowest number that a version of the sync file in the folder dir
+// may have: the highest accepted here, but not one that this machine gave itself
+// when it wrote the file anew, as long as nothing was changed since that was gone.
+func (s *Service) oldestSeq(dir string) int {
+	seq := s.acceptedSeq(dir)
+	if was, gone := s.goneAt(filepath.Join(dir, syncfile.FileName)); gone && !was.Changed {
+		seq = min(seq, was.Seq)
+	}
+	return seq
+}
+
+// fileReturned looks at data, the content hash of the sync file at path, before
+// anything else does, where the file was gone and was written anew (noteWriting). It is
+// not what this machine wrote, so it may lack what was changed here since. In this
+// order:
+//
+//  1. It has what this machine has, under the same passphrase: they go on as one.
+//  2. It is the one that was gone last, signed under the passphrase of now: every
+//     write gives it another number, so nobody has touched it, and what this machine
+//     has is written. So it is where another device has only written it once more
+//     since it was gone the first time (onlyRewritten), and not changed back what
+//     this one had written by then (First).
+//  3. This machine was changed since the file was gone the first time, or that is not
+//     known: the user is asked (ask).
+//  4. Else it is a version as any (oldestSeq).
+//
+// The record goes once one of the two is on both sides (settleFile, writeChosen).
+// After an error, of the keychain, none of this is known: the file is neither loaded
+// nor written over (keyFor). runMu held.
+func (s *Service) fileReturned(path, hash string, data []byte, saves uint64) (ask bool, err error) {
+	was, gone := s.goneAt(path)
+	if !gone || hash == s.knownHash(path) {
+		return false, nil
+	}
+	if s.askedAbout(path) {
+		return true, nil
+	}
+	doc, err := syncfile.Decode(data, defaultSettings())
+	if err != nil {
+		return false, nil // loading reports it
+	}
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return false, err
+	}
+	if hash == s.writingAt(path) { // written, and Lanflow ended before it had recorded that
+		s.noteGoneSeal(path, doc)
+		s.rememberHash(path, hash)
+		s.rememberSalt(path, saltOf(doc))
+		s.noteVerifiedSeq(filepath.Dir(path), doc, key.key)
+		return false, nil
+	}
+	if err := s.takeGoneSeal(path, data); err != nil {
+		return false, err
+	}
+	salt := s.saltHere(path, was)
+	if saltOf(doc) == salt {
+		plain, _ := unsealDocWithKey(doc, key.key)
+		if s.settleEqual(path, hash, doc, plain, key, saves) {
+			return false, nil
+		}
+	}
+	at := syncPathKey(path)
+	last := hash == was.Hash && saltOf(doc) == salt && key.key != nil && syncfile.VerifyDoc(doc, key.key) == nil ||
+		s.writingAt(path) != loadingFile && (was.First == 0 || doc.Encryption != nil && doc.Encryption.Seq <= was.First) &&
+			s.waitsForNothing(path, was.Agreed) && s.onlyRewritten(path, doc, key, salt, was.Agreed, was.Seq)
+	digest, agreed := s.localDigest(), s.agreedDigest(path)
+	if !last && !was.Changed && salt == was.Salt && digest != "" && digest == agreed { // and agreed is was.Agreed (noteAgreed)
+		return false, nil
+	}
+	s.changeSyncState(func() bool {
+		s.cs.agreed[at] = "" // this side has changed
+		if last {
+			s.cs.hashes[at] = hash
+			delete(s.cs.gone, at)
+			delete(s.cs.writing, at)
+		} else {
+			was.Changed = true
+			s.cs.gone[at] = was
+		}
+		s.cs.followed, s.cs.canon, s.cs.dirty = "", nil, true
+		return true
+	})
+	return !last, nil
+}
+
+// waitsForNothing reports whether this machine has all that it had in common with the
+// sync file at path (agreed, its digest), and neither the user nor the background is
+// still to make them one.
+func (s *Service) waitsForNothing(path, agreed string) bool {
+	if agreed == "" || s.askedAbout(path) || s.stoppedAt(path) || s.filling(path) {
+		return false
+	}
+	for _, ref := range s.missingNodeRefs() {
+		if ref != "" { // else the user has emptied it
+			return false
+		}
+	}
+	return true
+}
+
+// onlyRewritten reports whether doc, the sync file at path that key opens, is no
+// change by the other side: signed under the passphrase that this machine has (salt),
+// with a number not below seq, and with the configuration that the two had (agreed, its
+// digest) and this machine's WebDAV password, which no digest has. What this machine
+// has can go over it then. Not where that is not known.
+func (s *Service) onlyRewritten(path string, doc syncfile.Doc, key docKey, salt, agreed string, seq int) bool {
+	if key.key == nil || saltOf(doc) != salt || doc.Encryption.Seq < seq || syncfile.VerifyDoc(doc, key.key) != nil {
+		return false
+	}
+	plain, pw := unsealDocWithKey(doc, key.key)
+	own, err := s.loadPassword()
+	if due, _ := s.webdavDue(); due || err != nil || own != pw || pw == "" && doc.WebDAVPassword != "" {
+		return false
+	}
+	p, err := s.planDoc(plain)
+	return err == nil && len(p.unresolvedRefs) == 0 && s.digestOf(p.inFile(plain)) == agreed
+}
+
+// takeRewritten has data, the content hash of the sync file at path, be this machine's
+// file where the other side has only written it once more (onlyRewritten), and reports
+// whether it is. It is not loaded: what was changed here is written over it. Not where
+// the file was gone: that is for fileReturned. Nor where Lanflow ended while writing or
+// loading: the other side may have changed that back. err is fileReturned's. runMu held.
+func (s *Service) takeRewritten(path, hash string, data []byte) (taken bool, err error) {
+	agreed := s.agreedDigest(path)
+	if _, gone := s.goneAt(path); gone || hash == s.knownHash(path) || s.writingAt(path) != "" || !s.waitsForNothing(path, agreed) {
+		return false, nil
+	}
+	doc, err := syncfile.Decode(data, defaultSettings())
+	if err != nil {
+		return false, nil
+	}
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return false, err
+	}
+	s.cs.mu.Lock()
+	was := goneFile{Salt: s.cs.salts[syncPathKey(path)]}
+	s.cs.mu.Unlock()
+	if !s.onlyRewritten(path, doc, key, s.saltHere(path, was), agreed, s.acceptedSeq(filepath.Dir(path))) {
+		return false, nil
+	}
+	s.rememberHash(path, hash)
+	s.noteVerifiedSeq(filepath.Dir(path), doc, key.key)
+	s.primeSeal(hash, doc, key, true)
+	s.cs.mu.Lock()
+	s.cs.canon = syncfile.Unstamped(doc)
+	s.cs.dirty = true
+	s.cs.mu.Unlock()
+	s.alog.Infof("config sync: %s was only written once more (%s)", path, hash[:12])
+	return true, nil
+}
+
 // sayAsked has the status say that path is asked about while there is no file
 // to show: gone, it may come back, and is not written meanwhile either.
 func (s *Service) sayAsked() {
@@ -768,6 +1251,46 @@ func (s *Service) rememberHash(path, hash string) {
 	})
 }
 
+// rememberSalt records the salt of that content's passphrase.
+func (s *Service) rememberSalt(path, salt string) {
+	key := syncPathKey(path)
+	s.changeSyncState(func() bool {
+		was, known := s.cs.salts[key]
+		s.cs.salts[key] = salt
+		return !known || was != salt
+	})
+}
+
+const (
+	loadingFile = "loading"
+	unnumbered  = -1 // written without a passphrase, or without its key (goneFile.First)
+)
+
+// loadFile is loadDoc of plain, the sync file at path (syncPersist.Writing).
+func (s *Service) loadFile(path string, plain syncfile.Doc, itself bool) (model.ConfigApplyResult, string, error) {
+	key, was := syncPathKey(path), ""
+	s.changeSyncState(func() bool { was, s.cs.writing[key] = s.cs.writing[key], loadingFile; return true })
+	res, agreed, err := s.loadDoc(plain, itself)
+	if err != nil {
+		s.changeSyncState(func() bool { s.setWriting(key, was); return true })
+	}
+	return res, agreed, err
+}
+
+// setWriting: "" for none. cs.mu held.
+func (s *Service) setWriting(key, hash string) {
+	if s.cs.writing[key] = hash; hash == "" {
+		delete(s.cs.writing, key)
+	}
+}
+
+func (s *Service) writingAt(path string) string {
+	s.cs.mu.Lock()
+	defer s.cs.mu.Unlock()
+	s.loadSyncHashesLocked()
+	return s.cs.writing[syncPathKey(path)]
+}
+
 // acceptedSeq is the highest write sequence number of the sync file
 // accepted in the folder dir (0 = none).
 func (s *Service) acceptedSeq(dir string) int {
@@ -794,7 +1317,7 @@ func (s *Service) rememberSeq(dir string, seq int) {
 // folder dir that this machine neither wrote nor loaded, may be loaded
 // without asking (specs/sync-integrity §2): "" when it is verified —
 // sealed with key, this machine's for doc, its MAC right and its sequence
-// number not below the highest accepted here —, else the
+// number not below the highest accepted here (oldestSeq) —, else the
 // model.SyncUnverified* reason.
 func (s *Service) verifySyncDoc(dir string, doc syncfile.Doc, key []byte) string {
 	if doc.Encryption == nil {
@@ -809,7 +1332,7 @@ func (s *Service) verifySyncDoc(dir string, doc syncfile.Doc, key []byte) string
 	case err != nil:
 		return model.SyncUnverifiedBadMAC
 	}
-	if doc.Encryption.Seq < s.acceptedSeq(dir) {
+	if doc.Encryption.Seq < s.oldestSeq(dir) {
 		return model.SyncUnverifiedRollback
 	}
 	return ""
@@ -1055,18 +1578,22 @@ func (s *Service) syncStep() {
 	case !asked && s.writeWaits(path, snap, now):
 		return // notWritten
 	case snap.Exists:
-		if !s.checkSyncFile(dir, path, snap, now) {
+		own := s.checkSyncFile(dir, path, snap, now)
+		if !set.Manual {
+			s.renumber(dir)
+		}
+		if !own {
 			return // loaded, refused, or held: nothing to write now
 		}
+		s.cs.mu.Lock()
+		dirty = dirty || s.cs.dirty // it is back: written over at once
+		s.cs.mu.Unlock()
 	case asked:
 		s.sayAsked()
 		return
 	default:
 		dirty = true // no file (deleted, or never written): write this machine's
 		s.releaseHeld()
-		if !s.sealPrimed() {
-			s.markSealedPrimed()
-		}
 	}
 	if dirty {
 		_ = s.writeSyncFile(dir) // notWritten says it
@@ -1114,6 +1641,17 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 	}
 	s.cs.mu.Unlock()
 	h := syncfile.Hash(data)
+	if !sameHeld || held.hash != h || !waiting || held.retryAt.IsZero() {
+		_, err := s.fileReturned(path, h, data, saves)
+		if err == nil {
+			_, err = s.takeRewritten(path, h, data)
+		}
+		if err != nil {
+			s.noteStopped(dir) // it waits for the keychain
+			s.refuseExternal(path, data, h, &retryError{err: err})
+			return false
+		}
+	}
 	followed := s.followFile(path)
 	switch {
 	case !asked && !stopped && h == s.knownHash(path) && (s.sealPrimed() && !filling || !sameHeld || held.hash != h || !waiting):
@@ -1145,6 +1683,11 @@ func (s *Service) checkSyncFile(dir, path string, snap syncfile.Snapshot, now ti
 		return false
 	case filling && !asked:
 		s.fillAgain(dir, path, data, saves, true)
+		if h != s.knownHash(path) && !s.filling(path) {
+			s.cs.mu.Lock()
+			s.cs.readAt = time.Time{} // the rest of it is still to be loaded
+			s.cs.mu.Unlock()
+		}
 		return false
 	case !asked && h != s.knownHash(path) && s.missedHere(path, followed, sameHeld && held.hash != h):
 		s.askAbout(path, data, saves)
@@ -1181,15 +1724,15 @@ func (s *Service) unfollowFile() {
 // unasked: they waited behind an older version (held), which nobody loaded, or
 // the background was not there to write them (not followed), as before a
 // restart, or while the file was away. What was changed in the last second is
-// not one: there the file wins.
+// not one: there the file wins. But a WebDAV password that was entered is (enterPassword).
 func (s *Service) missedHere(path string, followed, held bool) bool {
-	if followed && !held {
-		return false
-	}
 	s.cs.mu.Lock()
 	s.loadSyncHashesLocked()
 	agreed, known := s.cs.agreed[syncPathKey(path)]
 	s.cs.mu.Unlock()
+	if followed && !held && !(known && agreed == "") {
+		return false
+	}
 	if !known && !held {
 		return false // the state of an older version: as that did
 	}
@@ -1322,7 +1865,7 @@ func (s *Service) loadExternal(path string, data []byte, hash string, saves uint
 			return
 		}
 	}
-	res, agreed, err := s.loadDoc(plain, itself)
+	res, agreed, err := s.loadFile(path, plain, itself)
 	if err != nil {
 		s.refuseExternal(path, data, hash, err)
 		return
@@ -1753,24 +2296,34 @@ func (s *Service) writeSyncFile(dir string) error {
 // machine has. The question is over once it is written, not before: a write
 // that fails leaves both sides as they are. runMu held.
 func (s *Service) writeChosen(dir string) error {
+	defer s.dropAssumed() // it was not written
 	if err := s.syncPaused(dir); err != nil {
 		return err
 	}
 	path := filepath.Join(dir, syncfile.FileName)
 	if !s.sealPrimed() || s.sealOfAnother(path) {
-		if old, err := readSyncFile(path); err == nil {
-			if err := s.ensureSealPrimed(path, old); err != nil {
-				return s.notWritten(path, err)
+		old, err := readSyncFile(path)
+		switch {
+		case err == nil:
+			err = s.ensureSealPrimed(path, old)
+		case errors.Is(err, fs.ErrNotExist):
+			if err = s.takeGoneSeal(path, nil); err == nil && !s.sealAssumed() && !s.sealPrimed() {
+				s.useSeal(nil, docKey{}, true)
 			}
+		default:
+			err = nil // reading it again reports that
+		}
+		if err != nil {
+			return s.notWritten(path, err)
 		}
 	}
-	saves := s.cs.davSaves.Load()
+	saves, low := s.cs.davSaves.Load(), s.isLow(path)
 	s.takeDirty()
 	doc, agreed := s.localSyncDoc()
 	data := syncfile.Unstamped(doc)
 	s.cs.mu.Lock()
 	over := s.cs.over
-	same := over == "" && bytes.Equal(data, s.cs.canon) && s.cs.snap.Exists
+	same := !low && over == "" && bytes.Equal(data, s.cs.canon) && s.cs.snap.Exists
 	failed := s.cs.st.Error != "" || s.cs.unwritten.path != ""
 	s.cs.mu.Unlock()
 	if same {
@@ -1786,10 +2339,16 @@ func (s *Service) writeChosen(dir string) error {
 	}
 	var oldDoc *syncfile.Doc
 	old, err := readSyncFile(path)
+	if err == nil && s.sealAssumed() { // it has come just now
+		s.dropAssumed()
+		s.markDirty()
+		return s.writeChosen(dir)
+	}
 	if err == nil {
 		holds, od := s.fileHolds(path, old, data)
+		low = low && holds && s.lowNumber(dir, *od, s.sealKey())
 		taken := notTaken
-		if holds {
+		if holds && !low {
 			taken = s.settleFile(path, syncfile.Hash(old), *od, s.sealKey(), fileFound, saves, agreed)
 		}
 		if taken != notTaken {
@@ -1802,7 +2361,15 @@ func (s *Service) writeChosen(dir string) error {
 			return nil
 		}
 		oldDoc = od
-		ours := s.replaceable(old, od)
+		ours := low || s.replaceable(old, od)
+		if !ours {
+			switch taken, err := s.takeRewritten(path, syncfile.Hash(old), old); {
+			case err != nil:
+				return s.notWritten(path, err)
+			case taken:
+				return s.writeChosen(dir)
+			}
+		}
 		if !ours && syncfile.Hash(old) != s.knownHash(path) {
 			// A version this machine neither wrote nor loaded: one it
 			// refused, or one that arrived since the last look. It is
@@ -1826,13 +2393,27 @@ func (s *Service) writeChosen(dir string) error {
 			}
 		}
 	}
+	low = low && err == nil
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return s.notWritten(path, fmt.Errorf(i18n.T("无法创建同步文件夹：%v"), err))
 	}
 	seq := s.stampLocalDoc(dir, &doc, oldDoc)
 	out := syncfile.Encode(doc)
+	undo := s.noteWriting(path, syncfile.Hash(out), doc, agreed, errors.Is(err, fs.ErrNotExist))
+	replaced := err == nil && syncfile.Hash(old) != s.knownHash(path)
 	if err := writeFileAtomic(path, out, 0o600); err != nil {
+		undo()
+		if low { // only its number would have been another
+			s.cs.mu.Lock()
+			s.cs.low = ""
+			s.cs.mu.Unlock()
+			s.alog.Warnf("config sync: %s not written once more: %v", path, err)
+			return s.writeChosen(dir)
+		}
 		return s.notWritten(path, writeError(path, err))
+	}
+	if replaced {
+		s.forgetGone(path) // the user has chosen this machine's
 	}
 	s.settleFile(path, syncfile.Hash(out), doc, s.sealKey(), fileWritten, saves, agreed)
 	s.invalidateICloudCache()
@@ -1841,6 +2422,7 @@ func (s *Service) writeChosen(dir string) error {
 	s.cs.mu.Lock()
 	s.cs.canon, s.cs.over = data, ""
 	s.cs.snap, s.cs.snapDir, s.cs.changedAt = snap, dir, time.Time{}
+	s.cs.readAt = time.Time{} // what was read before is another file, and may come back as it was
 	s.cs.mu.Unlock()
 	s.setSyncStatus(func(st *model.ConfigSyncStatus) { st.LastWrittenAt = now })
 	s.written()
@@ -2019,6 +2601,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		saveSyncDirBookmark(s.opt.DataDir, "")
 		err := s.updateSettings(func(set *model.Settings) { set.Sync = model.ConfigSyncSettings{} })
 		s.resetSeal()
+		s.forgetGoneSeal(s.syncDir(prevSync))
 		s.releaseHeld()
 		s.forgetAsking()
 		s.cs.mu.Lock()
@@ -2055,6 +2638,11 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	}
 	s.cs.runMu.Lock()
 	defer s.cs.runMu.Unlock()
+	defer func() {
+		if err == nil {
+			s.renumber(target)
+		}
+	}()
 	nowSync := s.syncSettings()
 	again := nowSync.Mode == mode && syncPathKey(s.syncDir(nowSync)) == syncPathKey(target) // the folder synced with now
 	path := filepath.Join(target, syncfile.FileName)
@@ -2087,6 +2675,16 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	// Picked again, with nothing to choose between: as sync itself compares, for
 	// which a password this machine has yet to get is no difference.
 	if again && choice == "" {
+		// First where it comes from: comparing takes its passphrase for this machine's.
+		if data, err := readSyncFile(path); err == nil {
+			ask, err := s.fileReturned(path, syncfile.Hash(data), data, saves)
+			if err != nil {
+				return s.authNeeded(err)
+			}
+			if ask && s.askAbout(path, data, saves) {
+				return ErrConfigSyncChoice
+			}
+		}
 		ours, err := s.fileIsOurs(path)
 		if err != nil {
 			return err
@@ -2109,6 +2707,7 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	fileOK := false    // the file is there and decodes
 	found := false     // and is what this machine has
 	unsealed := false  // and has lost its passphrase
+	another := false   // and is under another than this machine has written it with since it was gone
 	if snap.Exists {
 		fileData, err = readSyncFile(path)
 		if err != nil {
@@ -2119,8 +2718,13 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		if fileOK = derr == nil; fileOK {
 			s.sawSeal(path, syncfile.Hash(fileData), fileDoc)
 			unsealed = s.unsealedSince(path, syncfile.Hash(fileData), fileDoc)
+			if another = again && s.goneUnderAnother(path, fileDoc); another {
+				if err := s.takeGoneSeal(path, fileData); err != nil {
+					return s.authNeeded(err)
+				}
+			}
 		}
-		same := fileOK && !unsealed && bytes.Equal(syncfile.Encode(stripPassword(refsOnly(fileDoc))), syncfile.Encode(localDoc))
+		same := fileOK && !unsealed && !another && bytes.Equal(syncfile.Encode(stripPassword(refsOnly(fileDoc))), syncfile.Encode(localDoc))
 		if fileOK && (same || choice == model.SyncUseFile || choice == model.SyncUseLocal) {
 			if fileKey, err = s.keyFor(fileDoc); err != nil {
 				return s.authNeeded(err)
@@ -2180,18 +2784,25 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 	} else {
 		saveSyncDirBookmark(s.opt.DataDir, "")
 	}
+	if !again {
+		s.forgetGoneSeal(s.syncDir(nowSync))
+	}
 	s.releaseHeld() // the user decided which version wins
 	if choice != model.SyncUseFile {
 		_, _ = s.takePassword(passwordOffer{from: passwordOverruled, path: path, hash: syncfile.Hash(fileData), doc: fileDoc, key: fileKey.key})
 	} else if snap.Exists {
 		if found { // it says so of the credentials too: emptied there meanwhile, one is not missing here
 			s.setMissingNodes(s.lackedOf(fileDoc))
+			s.noteAgreed(path, agreed, saves) // what differs from before did not come from it
 		}
 		s.settleFile(path, syncfile.Hash(fileData), fileDoc, fileKey.key, fileLoaded, saves, agreed)
 	}
 	switch {
 	case snap.Exists && choice == model.SyncUseFile:
 		s.primeSeal(syncfile.Hash(fileData), fileDoc, fileKey, true) // the file's encryption (and this machine's key for it)
+	case another && s.sealKey() != nil, unsealed && again && s.sealOn():
+		// Written with the passphrase that this machine has: nor does the
+		// choice turn it off where the file has lost it, as for an upload.
 	case fileOK && fileDoc.Encryption != nil:
 		// This machine's configuration wins, but the file stays sealed:
 		// the choice is about the configuration, not about turning the
@@ -2199,8 +2810,11 @@ func (s *Service) SetConfigSync(mode, dir, choice string) (err error) {
 		// Without the key this machine writes its links as keychain
 		// references and passes the sealed values it cannot open through.
 		s.primeSeal(syncfile.Hash(fileData), fileDoc, fileKey, s.fileAccepted(path, syncfile.Hash(fileData), fileDoc, fileKey.key))
-	case unsealed && again && s.sealOn():
-		// nor does it for one that has lost it, as for an upload
+	case again && !snap.Exists && (s.sealPrimed() || s.goneSealed(path)):
+		// It is gone, and this machine goes on with the passphrase that it has, or else
+		// with the one that it was last written with (writeChosen).
+	case !snap.Exists:
+		s.useSeal(nil, docKey{}, true)
 	default:
 		if fileOK {
 			s.findMissingNodes(fileDoc)
@@ -2312,12 +2926,16 @@ func (s *Service) SyncConfigNow(direction string) (res model.ConfigSyncResult, e
 
 	switch direction {
 	case model.SyncDirPush:
-		return s.manualPushLocked(dir, path, snap, saves, "")
+		res, err = s.manualPushLocked(dir, path, snap, saves, "")
 	case model.SyncDirPull:
-		return s.manualPullLocked(dir, path, snap, saves)
+		res, err = s.manualPullLocked(dir, path, snap, saves)
+	default:
+		res, err = s.syncBothLocked(dir, path, snap, saves, true, false)
 	}
-
-	return s.syncBothLocked(dir, path, snap, saves, true, false)
+	if err == nil {
+		s.renumber(dir)
+	}
+	return res, err
 }
 
 // syncBothLocked makes the file and this machine one, in the direction of the
@@ -2333,6 +2951,16 @@ func (s *Service) syncBothLocked(dir, path string, snap syncfile.Snapshot, saves
 	fileData, err := readSyncFile(path)
 	if err != nil {
 		return res, fmt.Errorf(i18n.T("读取同步文件失败：%v"), err)
+	}
+	ask, err := s.fileReturned(path, syncfile.Hash(fileData), fileData, saves)
+	if err != nil {
+		return res, s.authNeeded(err)
+	}
+	if ask && s.askAbout(path, fileData, saves) {
+		return res, ErrConfigSyncChoice
+	}
+	if _, err := s.takeRewritten(path, syncfile.Hash(fileData), fileData); err != nil {
+		return res, s.authNeeded(err)
 	}
 	if err := s.ensureSealPrimed(path, fileData); err != nil {
 		return res, s.authNeeded(err)
@@ -2433,7 +3061,7 @@ func (s *Service) ConfirmSyncFile(hash string) (res model.ConfigApplyResult, err
 		return res, s.authNeeded(err)
 	}
 	plain, _ := unsealDocWithKey(doc, key.key)
-	res, agreed, err := s.loadDoc(plain, false)
+	res, agreed, err := s.loadFile(path, plain, false)
 	if err != nil {
 		var de *docError
 		if errors.As(err, &de) {
@@ -2525,9 +3153,6 @@ func (s *Service) pushOnce(dir, path string, snap syncfile.Snapshot, saves uint6
 		}
 		return model.ConfigSyncResult{Action: "pushed", Summary: i18n.T("已将本机配置上传到同步文件")}, nil
 	}
-	if !s.sealPrimed() {
-		s.markSealedPrimed()
-	}
 	s.cs.mu.Lock()
 	s.cs.canon = nil
 	s.cs.dirty = true
@@ -2560,7 +3185,7 @@ func (s *Service) manualPullLocked(dir, path string, snap syncfile.Snapshot, sav
 	}
 	plain, _ := unsealDocWithKey(doc, key.key)
 	was := s.takeDirty()
-	res, agreed, err := s.loadDoc(plain, false)
+	res, agreed, err := s.loadFile(path, plain, false)
 	if err != nil {
 		if was {
 			s.markDirty()

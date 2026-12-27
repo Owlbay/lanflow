@@ -43,6 +43,10 @@ const syncKeySecret = "sync-key" // keychain key of the derived key
 // cannot open the file's secrets.
 var ErrSyncLocked = i18n.Error("请先输入当前的同步口令解锁，再修改口令。")
 
+// ErrSyncFileNotRead is what setting, changing or turning off the passphrase says where
+// the sync file had one, and is not there to tell what this machine lacks of it.
+var ErrSyncFileNotRead = i18n.Error("现在读不到同步文件，不能设置或修改同步口令。请等同步文件夹可用，或立即同步一次后再试。")
+
 // ErrSyncPassphraseRequired is returned by ImportConfigFile when the file
 // contains secrets sealed with a sync passphrase that this device lacks.
 var ErrSyncPassphraseRequired = i18n.Error("配置文件中的订阅链接或密码已用同步口令加密，请输入同步口令以导入。")
@@ -52,6 +56,7 @@ var ErrSyncPassphraseRequired = i18n.Error("配置文件中的订阅链接或密
 type sealState struct {
 	mu      sync.Mutex
 	primed  bool                  // header read from the file of this run's folder
+	assumed bool                  // there was no file to read it from, and none is written with it so far (sealPrimed)
 	header  *syncfile.Encryption  // the file's encryption block, nil = off
 	of      string                // hash of the content that header and values were read from (sealOfAnother); "" = none, to go into any
 	key     []byte                // the derived key, when it opens header
@@ -218,7 +223,7 @@ func (s *Service) primeSeal(hash string, doc syncfile.Doc, dk docKey, accepted b
 		}
 		values[syncfile.WebDAVPasswordPath] = last
 	}
-	ss.primed, ss.header, ss.of, ss.key, ss.stale, ss.values = true, header, hash, key, stale, values
+	ss.primed, ss.assumed, ss.header, ss.of, ss.key, ss.stale, ss.values = true, false, header, hash, key, stale, values
 	if pw := values[syncfile.WebDAVPasswordPath].plain; due && accepted && pw != "" && !profile.IsSealed(pw) {
 		ss.webdavDue = pw // not the one it had before a restart, or while sync was off
 	}
@@ -229,8 +234,56 @@ func (s *Service) primeSeal(hash string, doc syncfile.Doc, dk docKey, accepted b
 func (s *Service) resetSeal() {
 	ss := &s.cs.seal
 	ss.mu.Lock()
-	ss.primed, ss.header, ss.of, ss.key, ss.stale, ss.values = false, nil, "", nil, false, nil
+	ss.primed, ss.assumed, ss.header, ss.of, ss.key, ss.stale, ss.values = false, false, nil, "", nil, false, nil
 	ss.mu.Unlock()
+}
+
+// useSeal has this machine write the sync file with this encryption block (nil: none),
+// whatever it has. assumed: there is no file. Then this is not the file's before it is
+// written: a drive that is not mounted comes back with one that has sealed values which
+// this machine knows nothing of (dropAssumed).
+func (s *Service) useSeal(header *syncfile.Encryption, dk docKey, assumed bool) {
+	ss := &s.cs.seal
+	ss.mu.Lock()
+	ss.primed, ss.assumed, ss.header, ss.of, ss.key, ss.stale, ss.values = true, assumed, header, "", dk.key, dk.stale, map[string]sealedItem{}
+	ss.mu.Unlock()
+}
+
+// dropAssumed forgets that where it was not written. What the user set meanwhile
+// (SetSyncPassphrase) is not assumed, and stays.
+func (s *Service) dropAssumed() {
+	if s.sealAssumed() {
+		s.resetSeal()
+	}
+}
+
+func (s *Service) sealAssumed() bool {
+	ss := &s.cs.seal
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	return ss.assumed
+}
+
+// addSealed takes from doc, a content of the sync file under the passphrase of now, the
+// sealed values that are not known here: this machine may have written its file anew
+// without them. runMu held.
+func (s *Service) addSealed(doc syncfile.Doc) {
+	ss := &s.cs.seal
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.values == nil {
+		ss.values = map[string]sealedItem{}
+	}
+	for at, v := range syncfile.SealedValues(doc) {
+		if ss.values[at].sealed != "" {
+			continue
+		}
+		it := sealedItem{sealed: v}
+		if ss.key != nil {
+			it.plain, _ = syncfile.Open(ss.key, at, v)
+		}
+		ss.values[at] = it
+	}
 }
 
 // sealIsOf notes that the sync file with hash has the encryption state of this
@@ -239,7 +292,7 @@ func (s *Service) resetSeal() {
 func (s *Service) sealIsOf(hash string) {
 	ss := &s.cs.seal
 	ss.mu.Lock()
-	ss.of = hash
+	ss.of, ss.assumed = hash, false
 	ss.mu.Unlock()
 }
 
@@ -299,7 +352,7 @@ func (s *Service) sealPrimed() bool {
 	ss := &s.cs.seal
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
-	return ss.primed
+	return ss.primed && !ss.assumed
 }
 
 // unsealDocWithKey returns doc with the sealed values key opens replaced by
@@ -433,7 +486,7 @@ func (s *Service) takePassword(o passwordOffer) (passwordTaken, error) {
 	defer s.cs.davMu.Unlock()
 	due, duePW := s.webdavDue()
 	if o.from == passwordDue {
-		if due && duePW == "" && !s.sealsPassword() {
+		if due && duePW == "" && !s.sealsPassword() && !s.dueIsGone() {
 			s.setWebDAVDue("", "") // the file no longer has one to wait for
 		} else if due {
 			s.adoptWebDAVPassword(duePW)
@@ -521,6 +574,16 @@ func (s *Service) sealsPassword() bool {
 	ss.mu.Lock()
 	defer ss.mu.Unlock()
 	return ss.values[syncfile.WebDAVPasswordPath].sealed != ""
+}
+
+// dueIsGone reports whether the sync file with the password that is due was gone and
+// written anew: that this one has none says nothing of it.
+func (s *Service) dueIsGone() bool {
+	s.cs.mu.Lock()
+	defer s.cs.mu.Unlock()
+	s.loadSyncHashesLocked()
+	_, gone := s.cs.gone[syncPathKey(filepath.Join(s.cs.webdavDue, syncfile.FileName))]
+	return gone
 }
 
 // setWebDAVDue notes that pw, of the sync file in the folder dir, is still to
@@ -696,15 +759,21 @@ func (s *Service) sealStatus(st *model.ConfigSyncStatus) {
 // write, so it was not loaded), goes on without one and the file has it, or has
 // that of another version while the file is this machine's own (sealOfAnother),
 // or one under another passphrase that this machine has no key for: it may have
-// one for the file. Under the same, what is sealed here stays: the file may lack
-// some of it, and nothing here can tell what.
+// one for the file. Under the same, what is sealed here stays, as the file may lack
+// some of it, and what is not known here is added (addSealed).
 // One that has lost it says nothing (unsealedSince). After an error the file must
 // not be written (keyFor). runMu held.
 func (s *Service) ensureSealPrimed(path string, data []byte) error {
 	hash := syncfile.Hash(data)
-	primed, own := s.sealPrimed(), hash == s.knownHash(path)
+	own := hash == s.knownHash(path)
+	if !own || s.notYetUnder(path) {
+		if err := s.takeGoneSeal(path, data); err != nil {
+			return err
+		}
+	}
+	primed := s.sealPrimed()
 	again := own && s.sealOfAnother(path)
-	if primed && s.sealOn() && !again && !s.lockedByAnother(hash) {
+	if primed && s.sealOn() && own && !again {
 		return nil
 	}
 	if primed && !s.sealOn() && own && !s.sealedOnce(path) {
@@ -715,9 +784,17 @@ func (s *Service) ensureSealPrimed(path string, data []byte) error {
 		return nil // loading reports it
 	}
 	if primed && !again && s.sealedWith(doc.Encryption) {
+		s.addSealed(doc)
+		return nil
+	}
+	if primed && s.sealOn() && !again && !s.lockedByAnother(hash) {
 		return nil
 	}
 	s.sawSeal(path, hash, doc)
+	if own && !primed && doc.Encryption != nil && !s.sealedOnce(path) {
+		s.markSealedPrimed() // turned off before a restart, and still to be written
+		return nil
+	}
 	if doc.Encryption == nil && (primed || s.unsealedSince(path, hash, doc)) {
 		return nil
 	}
@@ -810,6 +887,15 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 			return s.authNeeded(err)
 		}
 	}
+	defer s.dropAssumed() // where nothing comes of it
+	if data == nil && !s.sealPrimed() {
+		if err := s.takeGoneSeal(path, nil); err != nil {
+			return s.authNeeded(err)
+		}
+		if !s.sealAssumed() && s.sealedOnce(path) {
+			return ErrSyncFileNotRead // a drive that is not mounted comes back with it
+		}
+	}
 	// A device that cannot open the file's secrets may neither change the
 	// passphrase nor turn sealing off: it does not have the links it would
 	// have to write back, and the file would lose every other device's
@@ -843,6 +929,7 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 		}
 		s.resetSeal()
 		s.noteSealed(path, false, true)
+		s.noteGoneSeal(path, syncfile.Doc{}) // whether or not it can be written now
 		s.deleteStoredKey()
 		s.markSealedPrimed()
 	} else {
@@ -862,10 +949,9 @@ func (s *Service) SetSyncPassphrase(passphrase string) (err error) {
 			}
 			return s.authNeeded(err)
 		}
-		ss.mu.Lock()
-		ss.primed, ss.header, ss.of, ss.key, ss.stale, ss.values = true, &enc, "", key, false, map[string]sealedItem{}
-		ss.mu.Unlock()
+		s.useSeal(&enc, docKey{key: key}, false)
 		s.noteSealed(path, true, true)
+		s.noteGoneSeal(path, syncfile.Doc{Encryption: &enc})
 	}
 	s.markDirty()
 	err = s.writeSyncFile(dir)
@@ -958,7 +1044,9 @@ func (s *Service) UnlockSync(passphrase string) (err error) {
 		return s.authNeeded(err)
 	}
 	s.primeSeal(syncfile.Hash(data), doc, docKey{key: key}, s.fileAccepted(path, syncfile.Hash(data), doc, key))
-	return s.takeSecrets(dir, path, doc, data, key, saves, false)
+	err = s.takeSecrets(dir, path, doc, data, key, saves, false)
+	s.renumber(dir)
+	return err
 }
 
 // takeSecrets is UnlockSync once key opens doc, the sync file at path (data).
@@ -966,6 +1054,9 @@ func (s *Service) UnlockSync(passphrase string) (err error) {
 // is asked about it. itself: prepared.itself. runMu held.
 func (s *Service) takeSecrets(dir, path string, doc syncfile.Doc, data, key []byte, saves uint64, itself bool) (err error) {
 	hash, manual := syncfile.Hash(data), s.syncSettings().Manual
+	if _, err := s.fileReturned(path, hash, data, saves); err != nil {
+		return s.authNeeded(err)
+	}
 	newer := hash != s.knownHash(path)
 	agreed := s.agreedDigest(path) // "" = not known: taken for changed
 	mine := agreed == "" || s.localDigest() != agreed
@@ -1147,6 +1238,7 @@ func (s *Service) fillSecrets(path string, doc syncfile.Doc, key []byte, itself 
 				return false
 			}
 			s.cs.agreed[at] = after
+			s.fillGone(at, before, after)
 			return true
 		})
 		if res.Applied {

@@ -789,95 +789,9 @@ func TestUnlockByHandUploadsNothing(t *testing.T) {
 	}
 }
 
-// ---- the file is gone, and comes back ----
-
-// withoutFile has b without the file while do runs: a folder in its place, or the
-// file alone. What b wrote there meanwhile goes.
-func withoutFile(t *testing.T, dir, what string, do func()) {
-	t.Helper()
-	real := dir
-	if what == "file" {
-		real = syncPath(dir)
-	}
-	must(t, os.Rename(real, dir+"-real"))
-	if what == "folder" {
-		must(t, os.Mkdir(dir, 0o700))
-	}
-	do()
-	must(t, os.RemoveAll(real))
-	must(t, os.Rename(dir+"-real", real))
-}
-
-// The file is written anew, and the one before comes back, with or without changes
-// by the other device. It is treated as any version that comes: "sync now" loads it
-// over what was changed here meanwhile, unasked, and the background does when its
-// number is no lower. That is how it has always been, and not how it should be
-// (specs/permission-on-use/tasks/T16-sync-file-returns.md).
-func TestFileGoneAndBack(t *testing.T) {
-	for _, sealed := range []bool{true, false} {
-		for _, what := range []string{"folder", "file"} {
-			for _, how := range []string{"", "sync now", "by hand"} {
-				for _, restart := range []bool{false, true} {
-					for _, changed := range []bool{false, true} {
-						for _, edits := range []int{0, 1, 3} {
-							t.Run(fmt.Sprintf("passphrase %v, %s, %s, restarted %v, changed %v, %d there", sealed, what, how, restart, changed, edits), func(t *testing.T) {
-								t.Parallel()
-								a, b, dir := devices(t, sealed)
-								must(t, b.s.SetConfigSyncAuto(how != "by hand"))
-								writes := 0 // here, each with a number
-								write := func() {
-									if how == "by hand" {
-										must(t, second(b.s.SyncConfigNow(model.SyncDirBoth)))
-									}
-									stepsOf(t, b, 2)
-									writes++
-								}
-								withoutFile(t, dir, what, func() {
-									if write(); changed {
-										changesHere(t, b)
-										write()
-									}
-								})
-								for i := range edits {
-									changesTo(t, a, dir, []string{"warning", "error", "silent"}[i])
-								}
-								here, file, there := b.s.Settings().LogLevel, syncBytes(t, dir), fileLevel(t, dir)
-								if restart {
-									reopenAs(t, b)
-								}
-								if how != "" {
-									must(t, second(b.s.SyncConfigNow(model.SyncDirBoth)))
-								}
-								stepsOf(t, b, 3)
-								reason := ""
-								switch {
-								case how != "":
-								case sealed && edits < writes:
-									reason = model.SyncUnverifiedRollback
-								case !sealed && (changed || edits > 0):
-									reason = model.SyncUnverifiedUnsigned
-								}
-								got, want := "", there
-								if p := b.s.ConfigSyncStatus().Pending; p != nil {
-									got = p.Reason
-								}
-								if reason != "" {
-									want = here
-								}
-								if level := b.s.Settings().LogLevel; got != reason || level != want || syncBytes(t, dir) != file {
-									t.Errorf("%q asked, want %q; level %q, want %q; written %v", got, reason, level, want, syncBytes(t, dir) != file)
-								}
-							})
-						}
-					}
-				}
-			}
-		}
-	}
-}
-
-// Deleted by the user it is written anew, and what comes after that is from
-// there: nobody is asked.
+// Deleted by the user it is written anew, and what comes after that is from there.
+// Nothing tells that from a file that may come back: where it was written anew and
+// changed, the next change of the other device's is asked about, that once.
 func TestFileDeletedByTheUser(t *testing.T) {
 	a, b, dir := bothDevices(t)
 	must(t, os.Remove(syncPath(dir)))
@@ -891,6 +805,12 @@ func TestFileDeletedByTheUser(t *testing.T) {
 		h.s.markSyncDirty()
 		stepsOf(t, h, 2)
 		stepsOf(t, other, 2)
+		if other.s.askedAbout(syncPath(dir)) != (i == 1) {
+			t.Fatalf("%s: %+v", level, other.s.ConfigSyncStatus().Pending)
+		}
+		if i == 1 {
+			decides(t, b, dir, false)
+		}
 		for _, d := range []*harness{a, b} {
 			if st := d.s.ConfigSyncStatus(); st.Pending != nil || st.State != model.SyncStateOK || d.s.Settings().LogLevel != level {
 				t.Fatalf("%s: level %q, %+v", level, d.s.Settings().LogLevel, st)

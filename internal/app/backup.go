@@ -201,6 +201,8 @@ func (s *Service) enterPassword(pw string) error {
 	s.cs.davSaves.Add(1)
 	if s.sealOn() || !s.sealPrimed() {
 		s.forgetAgreed() // the sync file has it, or may: this side changed
+	} else {
+		s.noteGoneChanged() // one that is gone may come back with a passphrase, and another
 	}
 	s.setWebDAVDue("", "")
 	return nil
