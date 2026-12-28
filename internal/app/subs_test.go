@@ -7,8 +7,11 @@ import (
 	"net"
 	"net/http"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
+	"time"
 
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -83,6 +86,47 @@ func TestImportWithoutSwitchingValidates(t *testing.T) {
 	h.prof.fetched = profile.Fetched{Data: []byte("<html>")}
 	if _, err := h.s.ImportSubscriptionURL("https://example.com/c", "", "", false, false); err == nil || len(h.store.List()) != 2 {
 		t.Fatalf("err = %v, %d subscriptions", err, len(h.store.List()))
+	}
+}
+
+// heldStore holds the first reader up with what it has read of the nodes.
+type heldStore struct {
+	profileStore
+	held       atomic.Bool // no sync.Once: the next readers would wait too
+	read, free chan struct{}
+}
+
+func (s *heldStore) ManualNodes() []model.ManualNode {
+	nodes := s.profileStore.ManualNodes()
+	if !s.held.Swap(true) {
+		close(s.read)
+		<-s.free
+	}
+	return nodes
+}
+
+// A refresh that read the store before a change does not write what it read
+// over the refresh that follows the change.
+func TestRefreshStoreKeepsNewest(t *testing.T) {
+	h := newHarness(t, nil)
+	store := &heldStore{profileStore: h.store, read: make(chan struct{}), free: make(chan struct{})}
+	h.s.d.store = store
+	var wg sync.WaitGroup
+	wg.Go(func() { h.s.refreshStore(TopicProxies) })
+	<-store.read
+	if _, err := h.store.SetManualNodes([]model.ManualNode{{ID: "n1", Name: "new"}}); err != nil {
+		t.Fatal(err)
+	}
+	later := make(chan struct{})
+	wg.Go(func() { h.s.refreshStore(TopicProxies); close(later) })
+	select {
+	case <-later: // it did not wait for the earlier one
+	case <-time.After(100 * time.Millisecond):
+	}
+	close(store.free)
+	wg.Wait()
+	if n := h.s.ManualNodes(); len(n) != 1 || n[0].Name != "new" {
+		t.Errorf("nodes = %+v, want the new one", n)
 	}
 }
 

@@ -74,6 +74,11 @@ type Service struct {
 	// write (persistSettings); taken before mu, never while mu is held.
 	settingsMu sync.Mutex
 
+	// refreshMu makes reading the store and caching what was read one step
+	// (refreshStore). mu and the store's lock are taken with it held; it is
+	// never taken with either.
+	refreshMu sync.Mutex
+
 	ruleMaps ruleMaps // rule positions of runtime.yaml and its backup (rulemap.go); guarded by opMu, nil until read
 
 	mu    sync.RWMutex
@@ -1089,14 +1094,18 @@ func (s *Service) applyStoreLocked(v storeView) {
 
 // refreshStore reloads the store caches and emits. The store and the
 // effective dns / sniffer sections (effective.go, cached by content) are
-// read first, outside mu; only the assignment happens under it.
+// read first, outside mu; only the assignment happens under it. Calls take
+// turns, so that one that read the store earlier does not write its old lists
+// over a later one's. Call without mu.
 func (s *Service) refreshStore(topics ...Topic) {
+	s.refreshMu.Lock()
 	v := s.readStore()
 	dns, snf := s.subscriptionSections(v)
 	s.mu.Lock()
 	s.applyStoreLocked(v)
 	s.state.effDNS, s.state.effSnf = dns, snf
 	s.mu.Unlock()
+	s.refreshMu.Unlock() // what follows may refresh again
 	s.em.emit(append(topics, TopicStatus)...)
 	s.lookHeldAgain()
 	s.keyEntered()
