@@ -7,12 +7,26 @@ import (
 	"net"
 	"net/http"
 	"net/url"
+	"slices"
 	"syscall"
 )
 
 // ErrUnreachable marks an error whose wording no longer says what Unreachable
 // could tell of the one it is made of.
 var ErrUnreachable = errors.New("unreachable")
+
+// What Windows calls these: its own syscall.ECONN… are other numbers, which no
+// connection there fails with. Elsewhere there are no such numbers.
+const (
+	wsaConnAborted = syscall.Errno(10053)
+	wsaConnReset   = syscall.Errno(10054)
+	wsaConnRefused = syscall.Errno(10061)
+)
+
+// isAny reports whether err is one of errs.
+func isAny(err error, errs ...error) bool {
+	return slices.ContainsFunc(errs, func(e error) bool { return errors.Is(err, e) })
+}
 
 // Unreachable reports whether err is of a connection that nothing answered:
 // the name could not be looked up, or the address not be dialed. A refusal or
@@ -21,8 +35,8 @@ func Unreachable(err error) bool {
 	switch {
 	case errors.Is(err, ErrUnreachable):
 		return true
-	case err == nil, errors.Is(err, context.Canceled),
-		errors.Is(err, syscall.ECONNREFUSED), errors.Is(err, syscall.ECONNRESET):
+	case err == nil, isAny(err, context.Canceled,
+		syscall.ECONNREFUSED, syscall.ECONNRESET, wsaConnRefused, wsaConnReset):
 		return false
 	}
 	var dns *net.DNSError
@@ -47,8 +61,8 @@ func ProxyFailed(err error) bool {
 		return true
 	case err == nil, errors.Is(err, context.Canceled):
 		return false
-	case errors.Is(err, io.EOF), errors.Is(err, io.ErrUnexpectedEOF),
-		errors.Is(err, syscall.ECONNRESET), errors.Is(err, syscall.EPIPE):
+	case isAny(err, io.EOF, io.ErrUnexpectedEOF,
+		syscall.ECONNRESET, syscall.EPIPE, wsaConnReset, wsaConnAborted):
 		return true
 	}
 	var ue *url.Error // net/http has the status line of a CONNECT as text

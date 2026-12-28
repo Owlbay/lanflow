@@ -20,19 +20,21 @@ func TestUnreachable(t *testing.T) {
 		err  error
 		want bool
 	}{
-		"no route":     {dial(syscall.EHOSTUNREACH), true},
-		"not allowed":  {dial(syscall.EPERM), true},
-		"timed out":    {dial(syscall.ETIMEDOUT), true},
-		"no such name": {&net.DNSError{Err: "no such host", Name: "nas.local"}, true},
-		"marked":       {fmt.Errorf("x: %w", ErrUnreachable), true},
-		"refused":      {dial(syscall.ECONNREFUSED), false},
-		"reset":        {dial(syscall.ECONNRESET), false},
-		"canceled":     {&net.OpError{Op: "dial", Err: context.Canceled}, false},
-		"read":         {&net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, false},
-		"the proxy's":  {&net.OpError{Op: "proxyconnect", Err: &net.OpError{Op: "dial", Err: syscall.EHOSTUNREACH}}, false},
-		"blocked":      {ErrBlockedTarget, false},
-		"other":        {errors.New("HTTP 500"), false},
-		"none":         {nil, false},
+		"no route":                    {dial(syscall.EHOSTUNREACH), true},
+		"not allowed":                 {dial(syscall.EPERM), true},
+		"timed out":                   {dial(syscall.ETIMEDOUT), true},
+		"no such name":                {&net.DNSError{Err: "no such host", Name: "nas.local"}, true},
+		"marked":                      {fmt.Errorf("x: %w", ErrUnreachable), true},
+		"refused":                     {dial(syscall.ECONNREFUSED), false},
+		"reset":                       {dial(syscall.ECONNRESET), false},
+		"refused, as Windows says it": {dial(syscall.Errno(10061)), false},
+		"reset, as Windows says it":   {dial(syscall.Errno(10054)), false},
+		"canceled":                    {&net.OpError{Op: "dial", Err: context.Canceled}, false},
+		"read":                        {&net.OpError{Op: "read", Err: os.ErrDeadlineExceeded}, false},
+		"the proxy's":                 {&net.OpError{Op: "proxyconnect", Err: &net.OpError{Op: "dial", Err: syscall.EHOSTUNREACH}}, false},
+		"blocked":                     {ErrBlockedTarget, false},
+		"other":                       {errors.New("HTTP 500"), false},
+		"none":                        {nil, false},
 	} {
 		if got := Unreachable(c.err); got != c.want {
 			t.Errorf("%s: %v", name, got)
@@ -44,19 +46,24 @@ func TestProxyFailed(t *testing.T) {
 	connect := func(status string) error {
 		return &url.Error{Op: "Get", URL: "https://192.168.1.20/", Err: errors.New(status)}
 	}
+	read := func(err error) error {
+		return &url.Error{Op: "Get", URL: "https://192.168.1.20/", Err: &net.OpError{Op: "read", Err: os.NewSyscallError("wsarecv", err)}}
+	}
 	for name, c := range map[string]struct {
 		err  error
 		want bool
 	}{
-		"CONNECT 502": {connect("Bad Gateway"), true},
-		"CONNECT 504": {connect("Gateway Timeout"), true},
-		"CONNECT 407": {connect("Proxy Authentication Required"), false},
-		"closed":      {io.EOF, true},
-		"reset":       {syscall.ECONNRESET, true},
-		"marked":      {Fail(errors.New("HTTP 502"), ErrProxyFailed, nil), true},
-		"canceled":    {context.Canceled, false},
-		"other":       {errors.New("x"), false},
-		"none":        {nil, false},
+		"CONNECT 502":                {connect("Bad Gateway"), true},
+		"CONNECT 504":                {connect("Gateway Timeout"), true},
+		"CONNECT 407":                {connect("Proxy Authentication Required"), false},
+		"closed":                     {io.EOF, true},
+		"reset":                      {syscall.ECONNRESET, true},
+		"reset, as Windows says it":  {read(syscall.Errno(10054)), true},
+		"closed, as Windows says it": {read(syscall.Errno(10053)), true},
+		"marked":                     {Fail(errors.New("HTTP 502"), ErrProxyFailed, nil), true},
+		"canceled":                   {context.Canceled, false},
+		"other":                      {errors.New("x"), false},
+		"none":                       {nil, false},
 	} {
 		if got := ProxyFailed(c.err); got != c.want {
 			t.Errorf("%s: %v", name, got)
