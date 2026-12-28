@@ -17,6 +17,7 @@ import (
 	"lanflow/internal/view/hotkey"
 	"lanflow/internal/view/logs"
 	"lanflow/internal/view/settings"
+	"lanflow/internal/view/subs"
 )
 
 // The global search (⌘K / Ctrl+K, docs/design.md §9): one field that
@@ -144,7 +145,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 	} else {
 		job("play", "启动内核", "", "start core mihomo", func() error { return s.env.StartCore(nil) })
 	}
-	if st.HasSubscriptions {
+	if subs.Updatable(api.Subscriptions()) {
 		job("refresh", "更新全部订阅", i18n.T("订阅已更新"), "update subscriptions", api.UpdateAllSubscriptions)
 	}
 	add(palActions, "plus", i18n.T("导入订阅链接"), "", i18n.Both("导入订阅链接")+" import subscription url", func() { s.navigate(env.Subs, "import-url") })

@@ -67,3 +67,38 @@ func TestNoSubscription(t *testing.T) {
 		})
 	}
 }
+
+// TestUpdateAllNeedsOne: 全部更新 is there to press only with a subscription
+// that can be updated: neither a node of the user's own nor a file is one.
+func TestUpdateAllNeedsOne(t *testing.T) {
+	for name, open := range map[string]func(*testing.T) (*fake.Fake, *Shell, *ui.Tester){"desktop": newTest, "phone": newPhoneTest} {
+		t.Run(name, func(t *testing.T) {
+			api, s, tt := open(t)
+			check := func(when string, want bool) {
+				t.Helper()
+				s.navigate(env.Subs, "")
+				settlePhone(tt)
+				if b, ok := tt.AccessByRole(ui.RoleButton, i18n.T("全部更新")); !ok || b.Disabled == want {
+					t.Errorf("%s: 全部更新 %+v (%v)", when, b, ok)
+				}
+				found := false
+				for _, it := range s.palItems(ui.Services{}) {
+					found = found || it.title == i18n.T("更新全部订阅")
+				}
+				if found != want {
+					t.Errorf("%s: the search has 更新全部订阅: %v", when, found)
+				}
+			}
+			check("links", true)
+			api.ClearSubscriptions()
+			if _, err := api.SaveManualNode(model.ManualNode{Name: "东京 VPS", Type: model.ProxyTypeSOCKS5, Server: "1.2.3.4", Port: 1080}); err != nil {
+				t.Fatal(err)
+			}
+			check("a node of one's own", false)
+			if _, err := api.ImportSubscriptionFile("/tmp/a.yaml", true); err != nil {
+				t.Fatal(err)
+			}
+			check("a file", false)
+		})
+	}
+}

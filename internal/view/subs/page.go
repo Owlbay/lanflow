@@ -180,7 +180,7 @@ func (p *Page) View(c *ui.Context) {
 		return
 	}
 
-	if len(subs) > 0 && c.Shortcut(ui.Cmd, ui.KeyR) {
+	if Updatable(subs) && c.Shortcut(ui.Cmd, ui.KeyR) {
 		p.updateAll()
 	}
 	if env.PhoneUI && p.e.Phone {
@@ -242,13 +242,19 @@ func (p *Page) setSwitching(id string) {
 	p.mu.Unlock()
 }
 
+// Updatable reports whether 全部更新 has any of subs to update: not one from a
+// file, which has nowhere to come from again.
+func Updatable(subs []model.Subscription) bool {
+	return slices.ContainsFunc(subs, func(s model.Subscription) bool { return s.Source == "url" || s.Source == model.SourceAggregate })
+}
+
 // updateButton is 全部更新, which counts while it runs.
 func (p *Page) updateButton() env.Btn {
 	st := p.e.API.Status()
 	p.mu.Lock()
 	busy := p.updating || st.SubsUpdatingTotal > 0
 	p.mu.Unlock()
-	b := env.Btn{Icon: "refresh", Label: i18n.T("全部更新"), Busy: busy, Disabled: busy || !st.HasSubscriptions, OnClick: p.updateAll}
+	b := env.Btn{Icon: "refresh", Label: i18n.T("全部更新"), Busy: busy, Disabled: busy || !Updatable(p.kept(p.e.API.Subscriptions())), OnClick: p.updateAll}
 	if !b.Disabled {
 		b.Tip = p.e.KeyTip("R")
 	}
