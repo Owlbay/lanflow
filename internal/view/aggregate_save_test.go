@@ -78,7 +78,7 @@ func TestAggregateSaveOutcome(t *testing.T) {
 		{name: "phone, failed, on 更多", phone: true, do: hub, err: errors.New("写入配置失败"), want: failed},
 		{name: "phone, failed, under a menu", phone: true, do: menu, err: errors.New("写入配置失败")},
 		{name: "phone, failed, on a sheet", phone: true, do: sheet, err: errors.New("写入配置失败"), want: failed, back: "取消"},
-		{name: "phone, failed, on a list", phone: true, do: list, err: errors.New("写入配置失败"), want: failed, back: "我的机场"},
+		{name: "phone, failed, on a list", phone: true, do: list, err: errors.New("写入配置失败"), want: failed, back: "备用机场"}, // the one chosen: another changes the form
 		{name: "phone, saved, on a list", phone: true, do: list},
 	} {
 		t.Run(tc.name, func(t *testing.T) {

@@ -93,8 +93,8 @@ func (p *Page) phoneAggFooter(c *ui.Context) {
 	d := &p.agg
 	ui.Column(c.Key("agg-foot")).FillWidth().Shrink(0).Gap(10).Padding(10, pad).Background(k.Bg).
 		BorderWidth(0.5, 0, 0, 0).BorderColor(k.Line).Children(func() {
-		if d.err != "" {
-			ui.Scroll(c.Key("agg-err")).MaxHeight(140).Shrink(0).Children(func() { p.e.Kit.Banner(c, "error", d.err, nil) })
+		if err := d.wrong(); err != "" {
+			ui.Scroll(c.Key("agg-err")).MaxHeight(140).Shrink(0).Children(func() { p.e.Kit.Banner(c, "error", err, nil) })
 		}
 		const gap = 10
 		ui.Row(c).FillWidth().Gap(gap).Children(func() {

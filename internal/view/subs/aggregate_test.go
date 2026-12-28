@@ -1180,3 +1180,52 @@ func TestNewAggregateLang(t *testing.T) {
 		}
 	}
 }
+
+// What keeps the form from being built or saved goes once the form is changed:
+// a source chosen, or anything else, but not by the IDs a preview gives.
+func TestAggregateErrorGoes(t *testing.T) {
+	const none = "请至少填写一个来源：订阅链接、YAML 配置、节点链接或已有订阅。"
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		api := failingAPI{fake.NewInstant()}
+		e, _ := testEnv(api)
+		e.SetForm(form)
+		p := NewAggregates(e)
+		w, h := 1180, 780
+		if form == env.FormPhone {
+			w, h = 390, 844
+		}
+		tt := ui.NewTester(envtest.Themed(form, p.View), w, h)
+		p.openAggregate(nil)
+		d := &p.agg
+		frame := func() { tt.Frame(); tt.Frame() }
+		says := func(when, text string, want bool) {
+			t.Helper()
+			frame()
+			if tt.HasText(text) != want {
+				t.Errorf("form %d, %s: says %q: %v, want %v (%q)", form, when, text, !want, want, d.err)
+			}
+		}
+		for _, x := range []struct {
+			name string
+			try  func()
+		}{{"built", p.previewAggregate}, {"saved", p.saveAggregate}} {
+			x.try()
+			says(x.name+" with no source", none, true)
+			d.sources[0].kind = slices.Index(aggKinds, model.AggSourceSub) // its first subscription is chosen
+			says(x.name+", a source chosen", none, false)
+			d.sources[0].kind, d.sources[0].sub, d.sources[0].subAuto = slices.Index(aggKinds, model.AggSourceURL), "", false
+		}
+		d.sources[2].links = "trojan://pw@tw.example.com:443#台湾"
+		d.listenOn, d.listen = true, "80x"
+		p.saveAggregate()
+		wrong := d.err
+		says("a bad port", wrong, true)
+		d.listen = "90x" // no better, and another one
+		says("another port", wrong, false)
+		d.listenOn = false
+		p.saveAggregate()
+		says("not stored", "写入配置失败", true)
+		d.name = "别的名称"
+		says("renamed", "写入配置失败", false)
+	}
+}

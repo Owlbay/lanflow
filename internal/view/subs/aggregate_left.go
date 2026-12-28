@@ -108,7 +108,7 @@ func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
 // aggError says, over a column's buttons, what keeps the form from being built
 // or saved: outside the scrolling body, to be seen wherever that is.
 func (p *Page) aggError(c *ui.Context) {
-	if err := p.agg.err; err != "" {
+	if err := p.agg.wrong(); err != "" {
 		ui.Scroll(c.Key("agg-err")).FillWidth().MaxHeight(140).Shrink(0).Children(func() { p.e.Kit.Banner(c, "error", err, nil) })
 	}
 }

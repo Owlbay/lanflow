@@ -104,7 +104,8 @@ type aggEditor struct {
 	tplErr  string
 
 	saving     bool
-	err        string
+	err        string // why the form errOf was not built or saved (wrong)
+	errOf      string
 	previewing bool
 	preview    *model.AggregatePreview
 	previewOf  model.AggregateSpec // the spec the preview was built from
@@ -398,7 +399,12 @@ func (d *aggEditor) contents() string {
 			f.sub = ""
 		}
 	}
-	spec := form.fullSpec()
+	return form.filled()
+}
+
+// filled is contents with the sources nobody chose, which are saved too.
+func (d *aggEditor) filled() string {
+	spec := d.fullSpec()
 	for i := range spec.Sources {
 		spec.Sources[i].ID = ""
 	}
@@ -409,6 +415,17 @@ func (d *aggEditor) contents() string {
 	}
 	b, _ := json.Marshal([]any{d.record(), spec, d.timeout, listen})
 	return string(b)
+}
+
+// fail keeps why the form as it is now was not built or saved, and wrong is
+// that until the form is changed.
+func (d *aggEditor) fail(why string) { d.err, d.errOf = why, d.filled() }
+
+func (d *aggEditor) wrong() string {
+	if d.err == "" || d.filled() != d.errOf {
+		return ""
+	}
+	return d.err
 }
 
 // nameSources gives the cards without one an ID, so a preview's reports
@@ -890,7 +907,7 @@ func (p *Page) previewAggregate() {
 	d.nameSources()
 	spec := d.fullSpec()
 	if msg := d.check(spec); msg != "" {
-		d.err = msg
+		d.fail(msg)
 		return
 	}
 	d.err, d.previewing = "", true
@@ -924,7 +941,7 @@ func (p *Page) saveAggregate() {
 	d := &p.agg
 	spec := d.fullSpec()
 	if msg := d.check(spec); msg != "" {
-		d.err = msg
+		d.fail(msg)
 		return
 	}
 	p.e.FlushUndo()
@@ -951,7 +968,7 @@ func (p *Page) saveAggregate() {
 		same := d.session == session // else another is being edited by now
 		if same {
 			if err != nil {
-				d.err = err.Error()
+				d.fail(err.Error())
 			} else {
 				d.open = false
 			}
