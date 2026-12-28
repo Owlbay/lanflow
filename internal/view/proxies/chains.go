@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -33,7 +32,7 @@ type chainsDialog struct {
 	shown   string     // the list's error drawn last (env.DialogError)
 	orig    chainDraft // draft as the editor opened
 	saving  bool
-	codes   map[string]string // the regions of the nodes to choose from, by name
+	codes   map[string]string // the countries that the names of the nodes to choose from say
 }
 
 // chainDraft is the chain being edited.
@@ -484,15 +483,16 @@ func (d *chainsDialog) hopItems(names []string, px model.ProxySnapshot, groups m
 		if groups[n] {
 			it.Note = i18n.T("代理组|类型")
 		} else {
-			code, known := d.codes[n]
-			if !known {
-				if at, ok := geo.FromName(n); ok {
-					code = at.Country
+			code := px.Proxies[n].ExitCountry
+			if code == "" { // what its name says stays, a measured one may come
+				known := false
+				if code, known = d.codes[n]; !known {
+					code = nodeCountry(n, px)
+					if d.codes == nil {
+						d.codes = map[string]string{}
+					}
+					d.codes[n] = code
 				}
-				if d.codes == nil {
-					d.codes = map[string]string{}
-				}
-				d.codes[n] = code
 			}
 			if code != "" {
 				it.Code = code

@@ -1352,9 +1352,21 @@ func (s *Service) TrafficHistory() (up, down []int64) {
 }
 
 func (s *Service) Proxies() model.ProxySnapshot {
+	measured := s.d.loc.Countries() // outside mu: the first call reads a file
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := copySnapshot(s.state.proxies)
+	for n, info := range s.state.exits { // what the exit map shows goes first
+		if cc := measuredCountry(info); cc != "" {
+			measured[n] = cc
+		}
+	}
+	for n, cc := range measured {
+		if p, ok := out.Proxies[n]; ok {
+			p.ExitCountry = cc
+			out.Proxies[n] = p
+		}
+	}
 	for i := range out.Groups {
 		out.Groups[i].Icon = s.state.groupIcons[out.Groups[i].Name] // icons.go
 	}

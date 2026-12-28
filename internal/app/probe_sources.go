@@ -214,12 +214,15 @@ func (s *Service) recordProbedExit(r *probeRun, tr locate.TraceResult, at time.T
 		info = analyzed
 	}
 	s.mu.Lock()
-	live := s.state.probe.runs[r]
+	live, moved := s.state.probe.runs[r], false
 	if live {
-		s.state.exits[node] = info
+		moved = s.setExitLocked(info)
 		s.state.exitEntry[node] = entry
 	}
 	s.mu.Unlock()
+	if moved {
+		s.em.emit(TopicProxies)
+	}
 	if live {
 		s.rebuildRoutes()
 		s.updateIP(r, func(rep *model.IPReport) { rep.PathNote = analyzed.PathNote })

@@ -122,6 +122,9 @@ type Proxy struct {
 	DelayHistory []int `json:"delayHistory,omitempty"` // recent latency samples (ms, -1 = timeout), newest last
 	Testing      bool
 	Provider     string // proxy-provider name, "" for inline
+	// ExitCountry is the ISO code of the country its exit was measured in
+	// lately, "" when it was not. Its name may say another.
+	ExitCountry string `json:",omitempty"`
 }
 
 // GroupType is the normalized group kind.

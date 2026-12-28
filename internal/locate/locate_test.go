@@ -150,8 +150,14 @@ func TestProbeAndCache(t *testing.T) {
 	if g := l2.Guess("🇹🇼 台湾 01"); g.Source != model.LocateProbe || g.Colo != "NRT" {
 		t.Errorf("Guess (fresh locator) = %+v", g)
 	}
+	if got := l2.Countries(); len(got) != 1 || got["🇹🇼 台湾 01"] != "JP" {
+		t.Errorf("Countries = %v", got)
+	}
 	// ...until it expires, then the name guess is used.
 	*now = now.Add(24*time.Hour + time.Minute)
+	if got := l.Countries(); len(got) != 0 {
+		t.Errorf("Countries (expired) = %v", got)
+	}
 	g = l.Guess("🇹🇼 台湾 01")
 	if g.Source != model.LocateName || g.Place == nil || g.Place.Country != "TW" {
 		t.Errorf("Guess (expired) = %+v", g)

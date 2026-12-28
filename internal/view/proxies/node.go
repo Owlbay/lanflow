@@ -1,6 +1,7 @@
 package proxies
 
 import (
+	"cmp"
 	"slices"
 	"strconv"
 	"strings"
@@ -144,8 +145,18 @@ func (p *Page) nodeItem(v *groupView, n string, px model.ProxySnapshot) nodeItem
 	return it
 }
 
-// nodeTile is the square before a node's name: its region's code, or an icon
-// for a group.
+// nodeCountry is the ISO code of the country a node exits in, as the overview
+// has it: where that was measured, else what its name says; "" for neither.
+func nodeCountry(name string, px model.ProxySnapshot) string {
+	if cc := px.Proxies[name].ExitCountry; cc != "" {
+		return cc
+	}
+	at, _ := geo.FromName(name)
+	return at.Country
+}
+
+// nodeTile is what is before a node's name: the flag of the country it exits
+// in, that country's code where there is no flag, or an icon for a group.
 func nodeTile(c *ui.Context, it nodeItem, px model.ProxySnapshot) {
 	if it.isGroup {
 		icon := "bolt"
@@ -155,11 +166,11 @@ func nodeTile(c *ui.Context, it nodeItem, px model.ProxySnapshot) {
 		env.IconTile(c, icon)
 		return
 	}
-	code := "–"
-	if at, ok := geo.FromName(it.name); ok && !it.builtin {
-		code = at.Country
+	code := ""
+	if !it.builtin {
+		code = nodeCountry(it.name, px)
 	}
-	env.Tile(c, code)
+	env.FlagTile(c, cmp.Or(code, "–"))
 }
 
 // nodeName is a node's name, after a star when it is pinned.

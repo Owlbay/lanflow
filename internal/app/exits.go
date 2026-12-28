@@ -452,9 +452,29 @@ func (s *Service) pruneExits() {
 // storeExit records a probe result and refreshes the routes.
 func (s *Service) storeExit(info model.ExitInfo) {
 	s.mu.Lock()
-	s.state.exits[info.Node] = info
+	moved := s.setExitLocked(info)
 	s.mu.Unlock()
+	if moved {
+		s.em.emit(TopicProxies)
+	}
 	s.rebuildRoutes()
+}
+
+// setExitLocked records where a node exits and reports whether that is another
+// country than Proxies() told. Call with mu held.
+func (s *Service) setExitLocked(info model.ExitInfo) (moved bool) {
+	moved = measuredCountry(info) != measuredCountry(s.state.exits[info.Node])
+	s.state.exits[info.Node] = info
+	return moved
+}
+
+// measuredCountry is the ISO code of the country info was measured in, ""
+// when it only says what the node's name does.
+func measuredCountry(info model.ExitInfo) string {
+	if info.Source != model.LocateProbe || info.Place == nil {
+		return ""
+	}
+	return info.Place.Country
 }
 
 // errProbeGroupBusy is returned when the probe group stays in use by

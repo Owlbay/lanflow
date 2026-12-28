@@ -125,6 +125,8 @@ type helperAPI interface {
 // locator is the subset of *locate.Locator the service uses.
 type locator interface {
 	Guess(node string) model.ExitInfo
+	// Countries are where the nodes measured lately exit, by node.
+	Countries() map[string]string
 	Probe(ctx context.Context, sel locate.SelectFunc, probePort int, node string) (model.ExitInfo, error)
 	Direct(ctx context.Context) (model.EndpointInfo, error)
 	Analyze(info *model.ExitInfo, entryIP string, chainHops int)
