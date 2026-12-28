@@ -204,7 +204,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 			title := sourceTitle(f, i)
 			ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
 				sourceKind(c, f)
-				env.Text(c, env.TextBodyStrong, title).SingleLine().Shrink(1).MinWidth(0).Tooltip(title)
+				env.Text(c, env.TextBodyStrong, title).SingleLine().Shrink(1).MinWidth(0).Tooltip(env.Shown(title))
 				if r := d.sourceReport(f.id); r != nil {
 					if r.Error != "" {
 						env.Tag(c, "✕ "+i18n.T("失败"), "red").Tooltip(r.Error)
@@ -468,7 +468,7 @@ func (p *Page) aggNodes(c *ui.Context) {
 			}
 			item.Children(func() {
 				k.Tag(c, env.ProtoName(strings.ToUpper(n.Type)), "gray")
-				env.NodeName(c, env.Text(c, env.TextBody, n.Name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(n.Name)
+				env.NodeName(c, env.Text(c, env.TextBody, n.Name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(env.Shown(n.Name))
 				if n.Relay != "" {
 					k.Tag(c, "⇢ "+n.Relay, "accent")
 				}

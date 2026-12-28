@@ -124,7 +124,7 @@ func Button(c *ui.Context, b Btn) ui.Element {
 		}
 	}
 	if tip := b.tip(); tip != "" && FormOf(c) == FormDesktop {
-		el.Tooltip(tip)
+		el.Tooltip(Shown(tip))
 	}
 	el.Children(func() {
 		switch {
@@ -173,7 +173,7 @@ func buttonWidth(c *ui.Context, b Btn) float32 {
 		return s.Control
 	}
 	size, weight := TextStyle(c, TextControl)
-	w, _ := c.MeasureText(0, ui.Span{Text: b.Label, Size: size, Weight: weight})
+	w, _ := c.MeasureText(0, ui.Span{Text: Shown(b.Label), Size: size, Weight: weight})
 	w += 2 * s.ButtonPad
 	if b.Icon != "" || b.Busy {
 		w += s.IconInline + iconGap

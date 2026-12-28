@@ -484,7 +484,7 @@ func (s *Shell) messageRow(c *ui.Context, m app.Message, pending, first bool, lo
 			text.Children(func() {
 				large := env.TextScale(c) >= largeText
 				ui.Row(c).Gap(8).AlignItems(ui.Baseline).Children(func() {
-					spans := []ui.Span{{Text: m.Title}}
+					spans := []ui.Span{{Text: env.Shown(m.Title)}}
 					if m.Count > 1 {
 						_, plain := env.TextStyle(c, env.TextBody)
 						spans = append(spans, ui.Span{Text: " ×" + strconv.Itoa(m.Count), Weight: plain, Color: k.Muted})

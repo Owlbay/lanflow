@@ -418,7 +418,7 @@ func TitleForBar(st model.Status, node string, set model.Settings, stackedSpeed 
 		parts = append(parts, env.ModeName(st.Mode))
 	}
 	if set.TrayNode && node != "" {
-		parts = append(parts, env.CutMiddle(strings.TrimSpace(node), func(s string) bool { return utf8.RuneCountInString(s) <= 12 }))
+		parts = append(parts, env.CutMiddle(env.Shown(strings.TrimSpace(node)), func(s string) bool { return utf8.RuneCountInString(s) <= 12 }))
 	}
 	switch set.TraySpeed {
 	case model.TraySpeedOff:

@@ -282,6 +282,7 @@ func (b *Background) refreshTray() {
 // messageBox asks with a native dialog (no window of Lanflow's own).
 func messageBox(title, body string, buttons []string, cancel int) int {
 	mygo.App.Focus()
+	title, body = env.Shown(title), env.Shown(body)
 	res, err := mygo.Dialog.Message(mygo.MessageOptions{Type: mygo.MessageQuestion, Title: "Lanflow", Message: title, Detail: body,
 		Buttons: buttons, DefaultButton: cancel, CancelButton: cancel})
 	if err != nil {

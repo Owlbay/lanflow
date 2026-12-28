@@ -311,7 +311,7 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 				fit := func(text string, color ui.Color) ui.Element {
 					el := env.OneLine(c, env.Highlight(c, text, q, color))
 					if dims[p.dim] == model.StatsProxy && env.NodeName(c, el).Truncated() {
-						el.Tooltip(text)
+						el.Tooltip(env.Shown(text))
 					}
 					return el
 				}

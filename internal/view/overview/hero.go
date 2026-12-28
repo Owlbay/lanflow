@@ -380,7 +380,7 @@ func (p *Page) heroNode(c *ui.Context, st model.Status, rs []route) {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(1).Children(func() {
 			t := env.NodeName(c, env.Text(c, env.TextHero, name))
 			if name != node || t.Truncated() {
-				t.Tooltip(node)
+				t.Tooltip(env.Shown(node))
 			}
 			var tags []heroTag
 			if state, _ := p.conn(st); state == env.ConnOn { // as the exit's address

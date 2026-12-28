@@ -310,7 +310,7 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, px model.ProxySnapsh
 				cut = append(cut, path)
 			}
 			if len(cut) > 0 {
-				edit.Tooltip(strings.Join(cut, "\n"))
+				edit.Tooltip(env.Shown(strings.Join(cut, "\n")))
 			}
 		})
 		env.Switch(c.Key("on"), env.SwitchRow, env.SwitchOf(ch.Enabled), i18n.Tf("启用 %s", ch.Name), func() {
@@ -681,7 +681,11 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 		if fold {
 			body, weight := env.TextStyle(c, env.TextBody)
 			caption, _ := env.TextStyle(c, env.TextCaption)
-			names, _ := c.MeasureText(0, ui.Span{Text: strings.Join(ch.Hops, ""), Size: body, Weight: weight})
+			var all strings.Builder
+			for _, h := range ch.Hops {
+				all.WriteString(env.Shown(h))
+			}
+			names, _ := c.MeasureText(0, ui.Span{Text: all.String(), Size: body, Weight: weight})
 			arrow, _ := c.MeasureText(0, ui.Span{Text: "→", Size: caption})
 			n := float32(len(ch.Hops))
 			path.Wrap().GapY(4).Basis(names + n*2*hopPad + (n-1)*(arrow+2*hopGap) + 1)
@@ -699,7 +703,7 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 					role = i18n.T("落地")
 				}
 				ui.Box(c).Padding(2, hopPad).Radius(env.RadiusFull).Background(k.Track).Shrink(1).Children(func() {
-					env.NodeName(c, env.Text(c, env.TextBody, h)).Tooltip(role + " · " + h)
+					env.NodeName(c, env.Text(c, env.TextBody, h)).Tooltip(env.Shown(role + " · " + h))
 				})
 			}
 		})

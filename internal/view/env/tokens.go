@@ -452,7 +452,7 @@ var textStyles = [textLevels]textStyle{
 // Text draws s at a level, in the color around it.
 func Text(c *ui.Context, l TextLevel, s string) ui.Element {
 	size, weight := TextStyle(c, l)
-	return ui.Text(c, s).FontSize(size).FontWeight(weight)
+	return ui.Text(c, Shown(s)).FontSize(size).FontWeight(weight)
 }
 
 // SampleText is Text at scale instead of TextScale: how text would look.
@@ -514,6 +514,7 @@ func NodeName(c *ui.Context, el ui.Element) ui.Element {
 // a line for its size, or what its font takes if that is more: of level l,
 // however small a name on one line is, and of the size it has for one on two.
 func FitNodeName(c *ui.Context, l, least TextLevel, room, line float32, name string) ui.Element {
+	name = Shown(name)
 	size, weight := TextStyle(c, l)
 	low, _ := TextStyle(c, least)
 	high, fits := size*line, false

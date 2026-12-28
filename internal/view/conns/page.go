@@ -753,7 +753,7 @@ func (p *Page) exit(c *ui.Context, cn model.Connection, q string) {
 	k := env.Tokens(c)
 	node, via := exitParts(cn)
 	name := nodeName(node, cn)
-	ui.Row(c).Gap(exitGap).AlignItems(ui.Center).FillWidth().Tooltip(chain(cn)).Children(func() {
+	ui.Row(c).Gap(exitGap).AlignItems(ui.Center).FillWidth().Tooltip(env.Shown(chain(cn))).Children(func() {
 		room := p.exitRoom(c)
 		if node != "" {
 			p.dot(c, node)
@@ -828,7 +828,7 @@ func contains(s, q string) bool {
 // textWidth is the width of s at a text level.
 func textWidth(c *ui.Context, level env.TextLevel, s string) float32 {
 	size, weight := env.TextStyle(c, level)
-	return colwidth.Weighted(c, "", size, weight, 0, s)
+	return colwidth.Weighted(c, "", size, weight, 0, env.Shown(s))
 }
 
 // dot marks a node's route, in the color the overview and the statistics

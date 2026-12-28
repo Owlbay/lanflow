@@ -237,7 +237,7 @@ func (p *trayPanel) nodesHead(c *ui.Context, g model.ProxyGroup, several bool, f
 			env.Button(c.Key("group"), env.Btn{Kind: env.Plain, Label: name, Tip: name, Chevron: true, Cut: true, OnClick: func() { p.showGroups(true) }}).
 				Label(i18n.Tf("切换代理组，当前 %s", name)).Padding(4, trayRowPad).Shrink(1).MinWidth(0)
 		default:
-			env.NodeName(c, env.Text(c, env.TextControl, name).SingleLine()).Tooltip(name).Padding(0, trayRowPad).Shrink(1).MinWidth(0)
+			env.NodeName(c, env.Text(c, env.TextControl, name).SingleLine()).Tooltip(env.Shown(name)).Padding(0, trayRowPad).Shrink(1).MinWidth(0)
 		}
 		note()
 		ui.Spacer(c)
@@ -565,7 +565,7 @@ func (p *trayPanel) row(c *ui.Context, r *trayRow, choose func(r *trayRow)) ui.E
 			right = trayRowPad + 2 // as far in as the delays
 		}
 		main.Row().Grow(1).Shrink(1).Basis(0).MinWidth(0).FillHeight().Padding(0, right, 0, trayRowPad).Gap(trayRowPad).
-			Justify(ui.Start).AlignItems(ui.Center).Label(r.name).Value(r.says()).Tooltip(r.tip)
+			Justify(ui.Start).AlignItems(ui.Center).Label(r.name).Value(r.says()).Tooltip(env.Shown(r.tip))
 		main.Children(func() { p.rowText(c, r, el, choose != nil) })
 		if choose != nil && main.Clicked() {
 			p.keyed = false

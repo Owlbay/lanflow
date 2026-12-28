@@ -94,11 +94,11 @@ func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnaps
 		return // none is known yet
 	}
 	if !run {
-		p.heroName(c, name).TextColor(tk.Muted).Tooltip(name)
+		p.heroName(c, name).TextColor(tk.Muted).Tooltip(env.Shown(name))
 		return
 	}
 	el := ui.ButtonBase(c.Key("node")).AlignSelf(ui.Start).MaxWidthPercent(100).Radius(s.FieldRadius).Cursor(ui.CursorPointer).
-		Label(i18n.Tf("当前节点，%s", name)).Tooltip(name)
+		Label(i18n.Tf("当前节点，%s", name)).Tooltip(env.Shown(name))
 	switch d := px.Proxies[node].Delay; {
 	case st.Mode == model.ModeDirect || d == 0:
 	case d < 0:

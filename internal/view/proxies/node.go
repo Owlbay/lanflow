@@ -385,7 +385,7 @@ func (p *Page) nodeCard(c *ui.Context, v *groupView, n string, px model.ProxySna
 		ui.Row(c).Gap(gap).AlignItems(ui.Center).MinHeight(tileHigh).PaddingRight(room).IgnoreInput(true).Children(func() {
 			nodeTile(c, it, px)
 			if p.nodeName(c, it).Truncated() {
-				sel.Tooltip(n)
+				sel.Tooltip(env.Shown(n))
 			}
 		})
 		if v.CanFix() {
@@ -524,7 +524,7 @@ func (p *Page) nodeRow(c *ui.Context, v *groupView, i int, px model.ProxySnapsho
 			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(1).PassThrough().Children(func() {
 				name := p.nodeName(c, it).IgnoreInput(true)
 				if name.Truncated() {
-					sel.Tooltip(n)
+					sel.Tooltip(env.Shown(n))
 				}
 				if it.cur {
 					p.checkMark(c)

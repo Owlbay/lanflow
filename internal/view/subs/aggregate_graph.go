@@ -193,9 +193,9 @@ func (p *Page) aggFlowColumn(c *ui.Context, col aggColumn, wide bool) {
 			ui.Row(c.Key(i)).FillWidth().Gap(10).Padding(8, 12).Radius(s.FieldRadius).Background(k.Track).AlignItems(ui.Center).Children(func() {
 				ui.Box(c).Size(8, 8).Radius(env.RadiusFull).Background(col.dot).Shrink(0).AccessHidden(true)
 				ui.Column(c).Gap(2).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-					env.OneLine(c, env.Text(c, env.TextBodyStrong, b.title)).Tooltip(b.title)
+					env.OneLine(c, env.Text(c, env.TextBodyStrong, b.title)).Tooltip(env.Shown(b.title))
 					if b.sub != "" {
-						env.Text(c, env.TextCaption, b.sub).MaxLines(2).TextColor(k.Muted).Tooltip(b.sub)
+						env.Text(c, env.TextCaption, b.sub).MaxLines(2).TextColor(k.Muted).Tooltip(env.Shown(b.sub))
 					}
 				})
 			})

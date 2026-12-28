@@ -730,7 +730,7 @@ func longChoice(c *ui.Context, o *RowChoiceOptions) bool {
 		room -= 2 * pad
 	}
 	size, weight := TextStyle(c, TextBody)
-	w, _ := c.MeasureText(0, ui.Span{Text: o.Value, Size: size, Weight: weight})
+	w, _ := c.MeasureText(0, ui.Span{Text: Shown(o.Value), Size: size, Weight: weight})
 	return w+1+iconGap+rowArrows > (room-2*rowPad)*rowValueMost/100
 }
 

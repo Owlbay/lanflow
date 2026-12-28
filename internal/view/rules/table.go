@@ -332,7 +332,7 @@ func (p *Page) cell(c *ui.Context, r row, cols []ui.TableColumn, col int, line, 
 	box.Children(func() {
 		switch cols[col].ID {
 		case "payload":
-			highlight(c, env.TextBodyStrong, r.name(), q, ink).SingleLine().Shrink(1).MinWidth(0).Tooltip(r.tip())
+			highlight(c, env.TextBodyStrong, r.name(), q, ink).SingleLine().Shrink(1).MinWidth(0).Tooltip(env.Shown(r.tip()))
 			if r.rule.Disabled {
 				env.Tag(c, i18n.T("已临时停用"), "orange").Shrink(0)
 			}
@@ -376,7 +376,7 @@ func (p *Page) policy(c *ui.Context, r row, q string) {
 	if env.FormOf(c) == env.FormPhone {
 		level = env.TextSegment // the content is what stands out there
 	}
-	env.NodeName(c, highlight(c, level, r.policy, q, ruleInk(k, r)).SingleLine()).Shrink(1).MinWidth(0).Tooltip(r.policy)
+	env.NodeName(c, highlight(c, level, r.policy, q, ruleInk(k, r)).SingleLine()).Shrink(1).MinWidth(0).Tooltip(env.Shown(r.policy))
 }
 
 // moreButton is the ⋯ of a row.

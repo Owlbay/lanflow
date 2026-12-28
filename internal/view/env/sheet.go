@@ -473,7 +473,8 @@ func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 		whole := stacks(c) || lowOnSide(c)
 		title, body, parted := o.Title, o.Body, ""
 		if o.Name != "" {
-			name := o.Name
+			full := Shown(o.Name)
+			name := full
 			if !whole {
 				size, weight := TextStyle(c, TextDialog)
 				_, line := c.MeasureText(0, ui.Span{Text: fmt.Sprintf(o.Title, "A"), Size: size, Weight: weight})
@@ -490,8 +491,8 @@ func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 				}
 			}
 			title = fmt.Sprintf(o.Title, name)
-			if name != o.Name {
-				body = o.Name + "\n" + body
+			if name != full {
+				body = full + "\n" + body
 			}
 		}
 		p.Label(title)

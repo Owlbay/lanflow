@@ -202,7 +202,7 @@ func MenuText(m *ui.Menu, text string) {
 func Explain(it *ui.MenuItem, label, note string) *ui.MenuItem {
 	return it.Subtitle(note).Content(func(x ui.MenuItemContent) {
 		// They wrap: no menu is wide enough for all of them in every language.
-		ui.Text(x.Context, label)
+		ui.Text(x.Context, Shown(label))
 		if note != "" {
 			Text(x.Context, TextCaption, note).TextColor(x.Muted)
 		}

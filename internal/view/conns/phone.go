@@ -226,7 +226,7 @@ func phoneSubtitle(c *ui.Context, cn model.Connection, exit string, dot bool) (p
 	room := w - left - right - 2*s.PagePad - 2*4 - 12 - phoneRowEnd - tileSize - 12 - s.Control
 	size, weight := env.TextStyle(c, env.TextCaption)
 	width := func(text string) float32 {
-		w, _ := c.MeasureText(0, ui.Span{Text: text, Size: size, Weight: weight, Features: "tnum"})
+		w, _ := c.MeasureText(0, ui.Span{Text: env.Shown(text), Size: size, Weight: weight, Features: "tnum"})
 		return w
 	}
 	room -= width(exit) + 6

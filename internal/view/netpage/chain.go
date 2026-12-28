@@ -144,7 +144,7 @@ func (p *Page) chain(c *ui.Context, st model.Status, main *model.ExitRoute) {
 					if p.e.Phone { // it wraps: there is no pointer for a tip
 						name.MaxLines(2).TruncateMiddle()
 					} else {
-						env.NodeName(c, name).Tooltip(s.name)
+						env.NodeName(c, name).Tooltip(env.Shown(s.name))
 					}
 				})
 			}

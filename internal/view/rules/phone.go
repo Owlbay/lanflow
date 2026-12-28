@@ -305,7 +305,7 @@ func phoneLine(c *ui.Context, r row) string {
 	_, right, _, left := c.SafeArea()
 	room := w - left - right - 2*s.PagePad - s.CardPad - 4
 	size, weight := env.TextStyle(c, env.TextSegment)
-	policy, _ := c.MeasureText(0, ui.Span{Text: r.policy, Size: size, Weight: weight})
+	policy, _ := c.MeasureText(0, ui.Span{Text: env.Shown(r.policy), Size: size, Weight: weight})
 	room -= min(8+8+policy, room*0.4) + s.Control + 2*8
 	size, weight = env.TextStyle(c, env.TextCaption)
 	if need, _ := c.MeasureText(0, ui.Span{Text: long, Size: size, Weight: weight, Features: "tnum"}); need > room {

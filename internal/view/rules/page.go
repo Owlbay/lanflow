@@ -750,7 +750,7 @@ func sectionTitle(c *ui.Context, title, note string) {
 	head.Children(func() {
 		env.OneLine(c, env.Text(c, env.TextSection, title)).Shrink(0).MaxWidthPercent(100).Role(ui.RoleHeading).Level(2)
 		if note != "" {
-			env.OneLine(c, env.Text(c, env.TextCaption, note)).TextColor(env.Tokens(c).Muted).Shrink(1).MinWidth(0).Tooltip(note)
+			env.OneLine(c, env.Text(c, env.TextCaption, note)).TextColor(env.Tokens(c).Muted).Shrink(1).MinWidth(0).Tooltip(env.Shown(note))
 		}
 	})
 }
@@ -938,7 +938,7 @@ func (p *Page) providerRow(c *ui.Context, pr model.RuleProvider) {
 	q := strings.TrimSpace(p.query)
 	ui.Row(c.Key(pr.Name)).Gap(12).AlignItems(ui.Center).MinHeight(s.SettingRow).Padding(8, s.CardPad).Children(func() {
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-			env.OneLine(c, highlight(c, env.TextBodyStrong, pr.Name, q, k.Text)).MinWidth(0).Tooltip(pr.Name)
+			env.OneLine(c, highlight(c, env.TextBodyStrong, pr.Name, q, k.Text)).MinWidth(0).Tooltip(env.Shown(pr.Name))
 			desc := i18n.Tn(pr.Count, "%s · %s 条 · 更新于 %s", behaviorName(pr.Behavior), env.FmtInt(int64(pr.Count)), env.FmtAgo(pr.UpdatedAt))
 			env.Num(c, env.TextCaption, desc).TextColor(k.Muted)
 		})
