@@ -134,7 +134,7 @@ func init() {
 			"请填写「%s」。":             "Fill in “%s”.",
 			"选择节点…":                "Choose…",
 			"链路名称不能以 LANFLOW- 开头。": "A chain name cannot start with LANFLOW-.",
-			"第 %d 跳还没有选择。":         "Hop %d is not chosen yet.",
+			"还没有选择。":               "Not chosen yet.",
 			"「%s」在链路里出现了两次。":       "“%s” appears twice in the chain.",
 			"链路不能把自己作为一跳。":         "A chain cannot be a hop of itself.",
 			"链路需要 %d–%d 跳。":        "A chain needs %d–%d hops.",

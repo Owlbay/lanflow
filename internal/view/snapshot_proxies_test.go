@@ -88,7 +88,7 @@ func chainError(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 	tt.Type("中转")
 	click(t, tt, i18n.T("保存"))
 	pass(tt, time.Second)
-	if want := i18n.Tf("第 %d 跳还没有选择。", 1); !tt.HasText(want) {
+	if want := i18n.T("还没有选择。"); !tt.HasText(want) {
 		t.Fatalf("no %q: %q", want, tt.Texts())
 	}
 }

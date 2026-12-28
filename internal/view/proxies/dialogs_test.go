@@ -656,7 +656,7 @@ func TestChainHopMenu(t *testing.T) {
 			t.Fatalf("form %d: after 添加一跳: %q", form, got)
 		}
 		press(t, tt, ui.RoleButton, "保存")
-		if a, _ := tt.AccessByRole(ui.RolePopUpButton, "中间 1"); !a.Invalid || !tt.HasText("第 2 跳还没有选择。") {
+		if a, _ := tt.AccessByRole(ui.RolePopUpButton, "中间 1"); !a.Invalid || !tt.HasText("还没有选择。") || tt.HasText("第 2 跳") {
 			t.Fatalf("form %d: the empty hop: %+v, %q", form, a, tt.Texts())
 		}
 		choose("中间 1", "移除", "香港 01", "东京 03")

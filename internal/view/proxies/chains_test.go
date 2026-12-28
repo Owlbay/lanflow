@@ -128,7 +128,7 @@ func TestChainGroupAndDialog(t *testing.T) {
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}
-	if a, ok := access(tt, "入口"); !ok || !a.Invalid || !tt.HasText("第 1 跳还没有选择。") || p.chains.err != "" || len(api.ProxyChains()) != 2 {
+	if a, ok := access(tt, "入口"); !ok || !a.Invalid || !tt.HasText("还没有选择。") || tt.HasText("第 1 跳") || p.chains.err != "" || len(api.ProxyChains()) != 2 {
 		t.Fatalf("incomplete draft: %+v (%v), %+v, %q", a, ok, p.chains.bad, p.chains.err)
 	}
 }

@@ -643,7 +643,7 @@ func chainDraftError(ch model.ProxyChain) (hop int, msg string) {
 		h = strings.TrimSpace(h)
 		switch {
 		case h == "":
-			return i, i18n.Tf("第 %d 跳还没有选择。", i+1)
+			return i, i18n.T("还没有选择。")
 		case seen[h]:
 			return i, i18n.Tf("「%s」在链路里出现了两次。", h)
 		case h == ch.Name:
