@@ -41,7 +41,7 @@ func Text(c *ui.Context) ui.Element {
 	k := env.Tokens(c)
 	between, under := float32(18), float32(4)
 	if env.FormOf(c) == env.FormDesktop {
-		between, under = 14, 2
+		between, under = 12, 2 // the default window has it all, also with a font of high lines
 	}
 	// Further from the introduction above than the column it is in has its parts.
 	return ui.Column(c).Gap(between).Shrink(0).Margin(between-12, 0, 0, 0).Children(func() {
