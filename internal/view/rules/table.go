@@ -14,6 +14,7 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/rules/ruleform"
 )
 
 // The rows of the page, their menu, and the desktop's tables of them.
@@ -62,6 +63,17 @@ func typeName(t string) string {
 		return i18n.T("规则集|类型")
 	}
 	return cmp.Or(env.RuleTypeName(t), t)
+}
+
+// widestType is the widest name of a type (typeName) in the language shown.
+func widestType(c *ui.Context, size float32) (name string) {
+	var widest float32
+	for _, t := range append([]string{"RULE-SET"}, ruleform.Types...) {
+		if w := colwidth.Text(c, "", size, 0, typeName(t)); w > widest {
+			name, widest = typeName(t), w
+		}
+	}
+	return name
 }
 
 // rowMenu is a row's, from its ⋯ as from a secondary click or a long press.
@@ -232,6 +244,7 @@ func (p *Page) tableColumns(c *ui.Context, room float32) []ui.TableColumn {
 		col.Width *= size / 13
 	}
 	cols = colwidth.Figures(c, colwidth.Fit(c, cols), map[string]string{
+		"type": widestType(c, size),
 		"hits": env.FmtInt(888888), "at": env.FmtDate(time.Date(2028, 11, 28, 0, 0, 0, 0, time.Local))})
 	var need float32
 	for _, col := range cols {

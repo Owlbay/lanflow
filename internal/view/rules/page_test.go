@@ -1341,6 +1341,44 @@ func TestColumnsFitNarrowPage(t *testing.T) {
 	}
 }
 
+// TestTypesWhole: the column 类型 has room for every type a rule of the user's
+// can have, in each language and the font of any system.
+func TestTypesWhole(t *testing.T) {
+	defer i18n.SetLang(i18n.Lang())
+	for _, lang := range i18n.Languages {
+		i18n.SetLang(lang)
+		for _, tc := range []struct {
+			form env.Form
+			w    int
+		}{{env.FormDesktop, 1180}, {env.FormDesktop, 880}, {env.FormTablet, 1180}} {
+			form := tc.form
+			e, _ := testEnv(fake.NewInstant())
+			e.Mobile, e.Touch = form == env.FormTablet, form == env.FormTablet
+			p := New(e)
+			var room float32
+			wide := map[string]float32{}
+			ui.NewTester(envtest.Themed(form, func(c *ui.Context) {
+				p.View(c)
+				size, _ := env.TextStyle(c, env.TextBody)
+				for _, typ := range append([]string{"RULE-SET"}, ruleform.Types...) {
+					wide[typeName(typ)], _ = c.MeasureText(0, ui.Span{Text: typeName(typ), Size: size})
+				}
+				room = -2 * cellPad(headHeight(c))
+			}), tc.w, 820).Frame()
+			at := slices.IndexFunc(p.cols, func(col ui.TableColumn) bool { return col.ID == "type" })
+			if at < 0 {
+				t.Fatalf("%s, form %v, %d: no 类型 in %v", lang, form, tc.w, p.cols)
+			}
+			room += p.cols[at].Width
+			for name, w := range wide {
+				if w > room {
+					t.Errorf("%s, form %v, %d: %q is %v wide in %v", lang, form, tc.w, name, w, room)
+				}
+			}
+		}
+	}
+}
+
 // TestRouteColors: a policy's dot has the color of the node it leads to now,
 // and follows the contrast as it does the appearance.
 func TestRouteColors(t *testing.T) {
