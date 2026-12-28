@@ -64,11 +64,7 @@ func (p *Page) endSearch() { p.phone.searching, p.query = false, "" }
 func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot, manualNodes []model.ManualNode) {
 	switch {
 	case !st.HasSubscriptions:
-		if p.e.PhoneScroll != nil {
-			// Nothing scrolls: the large title shows.
-			p.e.PhoneScroll(env.Proxies).Y = 0
-		}
-		p.noSubscriptions(c)
+		p.phoneEmpty(c)
 	case st.Core != model.CoreRunning:
 		p.e.Scroll(c, env.Proxies).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).Padding(48, 0, env.PhoneGap, 0).Gap(32).Children(func() {
@@ -84,6 +80,30 @@ func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot,
 	if st.HasSubscriptions {
 		p.chainsDialogView(c, px)
 	}
+}
+
+// phoneEmpty is the page without a subscription: in the middle, and scrolling
+// where a low screen has no room for it.
+func (p *Page) phoneEmpty(c *ui.Context) {
+	if p.e.PhoneScroll != nil {
+		// The large title stays. Enlarged, it is higher than the small one, and
+		// the page, a little too long for the screen, would not scroll to its
+		// end: the room that the small one leaves brings the large one back.
+		p.e.PhoneScroll(env.Proxies).Y = 0
+	}
+	room := env.BarRoom(c)
+	sc := ui.Scroll(c.Key("empty")).Grow(1).Shrink(1).MinHeight(0).FillWidth().Padding(0, 0, room, 0)
+	high := sc.Bounds().H
+	if high == 0 { // the first frame
+		c.Invalidate()
+	}
+	sc.Children(func() {
+		page := ui.Column(c).MinHeight(max(0, high-room)).Shrink(0)
+		if high == 0 {
+			page.Opacity(0) // it would show at the top and jump
+		}
+		page.Children(func() { p.noSubscriptions(c) })
+	})
 }
 
 // phoneList is the page while there are groups: a list of the head (down to

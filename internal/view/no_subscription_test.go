@@ -68,6 +68,40 @@ func TestNoSubscription(t *testing.T) {
 	}
 }
 
+// TestNoSubscriptionLowPhone: on a phone on its side with the largest text both
+// buttons of 代理 can be scrolled to and tapped, clear of the bar of tabs.
+func TestNoSubscriptionLowPhone(t *testing.T) { mobileLooks(t, testNoSubscriptionLowPhone) }
+
+func testNoSubscriptionLowPhone(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range i18n.Languages {
+		t.Run(lang, func(t *testing.T) {
+			i18n.SetLang(lang)
+			api, s, tt := newPhoneTest(t)
+			api.ClearSubscriptions()
+			tt.SetPreferences(ui.Preferences{TextScale: 2})
+			tt.SetInsets(0, 0, 21, 0)
+			tt.SetSize(640, 360)
+			s.navigate(env.Proxies, "")
+			settlePhone(tt)
+			tt.Wheel(320, 160, 0, 2000)
+			settlePhone(tt)
+			b, ok := tt.Access(i18n.T("手动添加节点"))
+			if !ok {
+				t.Fatalf("no 手动添加节点: %q", tt.Texts())
+			}
+			if b.Bounds.H < 43.9 {
+				t.Errorf("only %+v of 手动添加节点 shows", b.Bounds)
+			}
+			tt.ClickAt(b.Bounds.X+b.Bounds.W/2, b.Bounds.Y+b.Bounds.H/2)
+			settlePhone(tt)
+			if !tt.HasText(i18n.T("手动填写…")) || s.Page() != env.Proxies {
+				t.Errorf("手动添加节点 at %+v opens no menu, on %s: %q", b.Bounds, s.Page(), tt.Texts())
+			}
+		})
+	}
+}
+
 // TestUpdateAllNeedsOne: 全部更新 is there to press only with a subscription
 // that can be updated: neither a node of the user's own nor a file is one.
 func TestUpdateAllNeedsOne(t *testing.T) {
