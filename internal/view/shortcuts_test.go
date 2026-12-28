@@ -75,6 +75,36 @@ func TestShortcutActionsRun(t *testing.T) {
 	}
 }
 
+// iOS and Android have no global shortcuts: none is registered, which would
+// fail at every launch, neither then nor as the settings change.
+func TestNoShortcutsOnPhone(t *testing.T) {
+	for _, mobile := range []bool{false, true} {
+		api := fake.NewInstant()
+		set := api.Settings().WithShortcut(model.ShortcutTUN, "CmdOrCtrl+Alt+T")
+		set.GlobalShortcut = "CmdOrCtrl+Shift+S"
+		if err := api.SaveSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		s := New(api, Options{Mobile: mobile, Sync: true})
+		t.Cleanup(s.Close)
+		t.Cleanup(func() { hotkey.SetRegistrar(nil) })
+		if err := s.RegisterGlobalShortcut(); err != nil {
+			t.Fatal(err)
+		}
+		if errs := s.RegisterShortcuts(); len(errs) != 0 {
+			t.Fatal(errs)
+		}
+		if err := api.SaveSettings(set.WithShortcut(model.ShortcutWindow, "CmdOrCtrl+Alt+L")); err != nil {
+			t.Fatal(err)
+		}
+		for _, action := range []string{model.ShortcutSystemProxy, model.ShortcutTUN, model.ShortcutWindow} {
+			if acc := s.keys.get(action); (acc == "") != mobile {
+				t.Errorf("mobile %v: %s is bound to %q", mobile, action, acc)
+			}
+		}
+	}
+}
+
 // fakeDesktop is the global shortcuts of a Wayland desktop.
 type fakeDesktop struct {
 	mu    sync.Mutex // 重试 registers off the test's goroutine
