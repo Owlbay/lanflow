@@ -74,6 +74,7 @@ func init() {
 			"可用 %d":            "Available %d",
 			"超时 %d":            "Timeout %d",
 			"未测 %d":            "Untested %d",
+			"节点，打开代理页":         "Nodes, open Proxies",
 			"%d 个节点，打开代理页":     "%d nodes, open Proxies",
 			"%d 个节点，打开代理页|one": "%d node, open Proxies",
 			"可改用 %d，或退出占用它的程序": "Use %d instead, or quit the program that holds it",

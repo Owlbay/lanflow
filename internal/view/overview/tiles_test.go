@@ -11,6 +11,7 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/platform/procmem"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestMemoryCard: the memory is Lanflow's and the core's together, and each of
@@ -85,3 +86,22 @@ func TestNodesCard(t *testing.T) {
 		t.Errorf("opened %q", r.nav)
 	}
 }
+
+// TestNodesUnknown: before the core has told of any node the card says so,
+// not that there are none.
+func TestNodesUnknown(t *testing.T) {
+	api := noNodes{fake.NewInstant()}
+	e, _ := testEnv(api.Fake)
+	e.API = api
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, New(e).View), 966, 780)
+	tt.Frame()
+	texts := tt.Texts()
+	if i := slices.Index(texts, "节点，打开代理页"); i < 0 || !slices.Equal(texts[i+1:i+3], []string{"节点", "—"}) {
+		t.Errorf("the card: %q", texts)
+	}
+}
+
+// noNodes is the fake before its core ran.
+type noNodes struct{ *fake.Fake }
+
+func (noNodes) Proxies() model.ProxySnapshot { return model.ProxySnapshot{} }

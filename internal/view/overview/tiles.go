@@ -636,14 +636,19 @@ func countNodes(px model.ProxySnapshot) (ok, timeout, untested int) {
 // All of it opens 代理.
 func (p *Page) nodesCard(c *ui.Context) {
 	k, z := env.Tokens(c), env.Sizes(c)
-	ok, timeout, untested := countNodes(p.e.API.Proxies())
+	px := p.e.API.Proxies()
+	ok, timeout, untested := countNodes(px)
 	n := ok + timeout + untested
-	cd := env.Clickable(tile(c, "nodes"), i18n.Tn(n, "%d 个节点，打开代理页", n)).MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween)
+	label, number, unit := i18n.Tn(n, "%d 个节点，打开代理页", n), env.FmtInt(int64(n)), i18n.T("个|节点")
+	if len(px.Groups) == 0 { // the core, which tells of them, has not run yet
+		label, number, unit = i18n.T("节点，打开代理页"), "—", ""
+	}
+	cd := env.Clickable(tile(c, "nodes"), label).MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween)
 	hoverCard(c, cd)
 	cd.Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
 			tileHead(c, i18n.T("节点|概览"), true, nil)
-			figure(c, env.TextNumber, env.FmtInt(int64(n)), i18n.T("个|节点"))
+			figure(c, env.TextNumber, number, unit)
 		})
 		if n == 0 {
 			return
