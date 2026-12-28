@@ -315,6 +315,8 @@ func TestWiFiRuleUnreadable(t *testing.T) {
 	v.add()
 	v.shows("readable again", map[string]bool{wifiUnread: false})
 
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
 	v = newWiFiView(t, env.FormTablet, func(v *wifiView) {
 		v.api = envtest.NewPerms()
 		v.e.API = v.api

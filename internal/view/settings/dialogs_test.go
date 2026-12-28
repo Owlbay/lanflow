@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
@@ -686,6 +687,8 @@ func TestPhoneOverrideName(t *testing.T) {
 // TestPhoneEditorsAreRows: the editors a phone has in place of the settings'
 // dialogs say 保存 as these do, or 更新 where 应用 comes after.
 func TestPhoneEditorsAreRows(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino) // Android has no 代理端口
 	for _, tc := range []struct {
 		tab       int
 		row, done string

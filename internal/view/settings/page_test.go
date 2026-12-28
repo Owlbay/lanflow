@@ -83,10 +83,21 @@ func testEnv(f *fake.Fake) (*env.Env, *rec) {
 }
 
 // clickRole clicks the center of the element assistive technology knows
-// by role and name, for controls whose label text is also shown as text.
+// by role and name, for controls whose label text is also shown as text. One
+// below the fold, which is elsewhere in every font, is scrolled to first.
 func clickRole(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
 	t.Helper()
 	info, ok := tt.AccessByRole(role, name)
+	for i := 0; i < 8 && ok && (info.Bounds.W <= 0 || info.Bounds.H <= 0); i++ { // Bounds is what shows of it
+		size := tt.Image().Bounds()
+		x, y, dy := float32(size.Dx())/2, float32(size.Dy())/2, float32(300)
+		if info.Bounds.Y < y {
+			dy = -dy
+		}
+		tt.Scroll(x, y, 0, dy)
+		tt.Frame()
+		info, ok = tt.AccessByRole(role, name)
+	}
 	if !ok {
 		t.Fatalf("no %v named %q", role, name)
 	}
