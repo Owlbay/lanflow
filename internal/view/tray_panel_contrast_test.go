@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/egoist/mygo/ui"
@@ -30,5 +31,55 @@ func TestTrayGroupIconGround(t *testing.T) {
 	// Inside the ground, outside the square the icon draws.
 	if px := tt.Image().RGBAAt(10, 17); px.R != text.R || px.G != text.G || px.B != text.B {
 		t.Errorf("no ground under the icon: %v", px)
+	}
+}
+
+// TestTrayPanelDesignAlignment verifies the hero card surface/outline, decorative
+// flags (hidden from accessibility), and OnCard secondary buttons on error.
+func TestTrayPanelDesignAlignment(t *testing.T) {
+	for _, dark := range []bool{false, true} {
+		for _, more := range []bool{false, true} {
+			k := env.TokensFor(dark, more)
+			sh := trayState("running")
+			sh.os = "windows"
+			sh.pref = ui.Preferences{HighContrast: more}
+			tt := sh.open(t, dark)
+			node, ok := tt.AccessByRole(ui.RoleButton, "当前节点，东京 03")
+			if !ok {
+				t.Fatalf("dark=%v more=%v: hero node button missing: %q", dark, more, tt.Texts())
+			}
+			// Hero sits inside a Card matching controls/nodes cards.
+			cardX, cardY := trayPanelPad, int(node.Bounds.Y+node.Bounds.H/2)
+			if more && !isColor(tt, cardX, cardY, k.Outline) {
+				t.Errorf("dark=%v more=%v: hero card missing high-contrast outline at (%d,%d), got %v", dark, more, cardX, cardY, tt.Image().RGBAAt(cardX, cardY))
+			}
+			if !more && !isColor(tt, cardX+2, cardY, k.Card) {
+				t.Errorf("dark=%v more=%v: hero card interior not Card color at (%d,%d), got %v want %v", dark, more, cardX+2, cardY, tt.Image().RGBAAt(cardX+2, cardY), k.Card)
+			}
+			// Flags are purely decorative and must not pollute accessibility tree labels.
+			if slices.ContainsFunc(tt.AccessAll(), func(a ui.AccessInfo) bool { return a.Role == ui.RoleImage && a.Name == "日本" }) {
+				t.Errorf("dark=%v more=%v: decorative flag leaked into accessibility tree", dark, more)
+			}
+		}
+	}
+
+	// Error buttons inside the hero card use Track (OnCard) rather than Card.
+	sh := trayState("error")
+	sh.os = "windows"
+	tt := sh.open(t, false)
+	k := env.TokensFor(false, false)
+	btn, ok := tt.AccessByRole(ui.RoleButton, "查看日志")
+	if !ok {
+		t.Fatalf("error button 查看日志 missing: %q", tt.Texts())
+	}
+	if px := tt.Image().RGBAAt(int(btn.Bounds.X)+6, int(btn.Bounds.Y+btn.Bounds.H/2)); px.R != k.Track.R || px.G != k.Track.G || px.B != k.Track.B {
+		t.Errorf("error button ground = %v, want Track %v", px, k.Track)
+	}
+	// Node row country flag check in pure Go via env.HasFlag.
+	if !env.HasFlag(trayCountry("东京 03", "东京 03", false)) {
+		t.Error("expected embedded flag for 东京 03")
+	}
+	if c := trayCountry("直连", "DIRECT", true); c != "" {
+		t.Errorf("direct should have no flag, got %q", c)
 	}
 }

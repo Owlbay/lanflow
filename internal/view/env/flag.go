@@ -37,6 +37,10 @@ func flagOf(code string) *ui.SVG {
 	return f
 }
 
+// HasFlag reports whether an embedded round flag exists for the ISO country
+// code.
+func HasFlag(code string) bool { return code != "" && flagOf(code) != nil }
+
 // Flag draws the round flag of an ISO country code, named for screen readers
 // and in its tooltip. It reports false, and draws nothing, where there is none.
 func Flag(c *ui.Context, code string, size float32) bool {
@@ -46,6 +50,18 @@ func Flag(c *ui.Context, code string, size float32) bool {
 	}
 	name := CountryText(code)
 	ui.Image(c, f).Size(size, size).Shrink(0).Label(name).Tooltip(name)
+	return true
+}
+
+// FlagIcon draws the round flag of an ISO country code as decoration beside a
+// node's name, hidden from screen readers and without a tooltip of its own. It
+// reports false, and draws nothing, where there is none.
+func FlagIcon(c *ui.Context, code string, size float32) bool {
+	f := flagOf(code)
+	if f == nil {
+		return false
+	}
+	ui.Image(c, f).Size(size, size).Shrink(0).AccessHidden(true)
 	return true
 }
 
