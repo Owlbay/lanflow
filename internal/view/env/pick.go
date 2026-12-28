@@ -278,8 +278,7 @@ func (st *picking) popover(c *ui.Context, trigger ui.Element) {
 	open := true
 	// A press beside it closes it and nothing else, as with a menu.
 	ui.Overlay(c, func() {
-		ui.Box(c.Key(pickKey{st.trigger, "back"})).Absolute().Left(0).Top(0).Right(0).Bottom(0).
-			AccessHidden(true).OnClick(func() {})
+		floatBack(c.Key(pickKey{st.trigger, "back"}))
 	})
 	w, h := c.Size()
 	top, _, bottom, _ := c.SafeArea()

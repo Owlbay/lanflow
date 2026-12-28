@@ -56,3 +56,27 @@ func TestDialogMenuWhileBusy(t *testing.T) {
 		}
 	}
 }
+
+// TestDialogMenuOutside: a press beside a menu that is open in a dialog, outside
+// the dialog as well, closes the menu alone.
+func TestDialogMenuOutside(t *testing.T) {
+	for _, form := range dialogForms {
+		w, h := windowOf(form)
+		d := newDialogTest(form, w, h, ui.TesterOptions{}, func(c *ui.Context, open *bool) {
+			env.Dialog(c, open, env.DialogOptions{Title: "表单", OK: &env.Btn{Label: "发送"},
+				Menu: func(_ *ui.Context, m *ui.Menu) { env.Item(m, "清空") },
+			}, func() { ui.Box(c).Height(40) }, nil)
+		})
+		a, _ := d.AccessByRole(ui.RoleMenuButton, "更多")
+		d.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+		d.settle()
+		if d.Menu() == nil {
+			t.Fatalf("form %v: no menu", form)
+		}
+		d.ClickAt(4, 4)
+		d.settle()
+		if _, ok := d.AccessByRole(ui.RoleMenuButton, "更多"); !ok || d.Menu() != nil {
+			t.Errorf("form %v: the dialog shows %v, menu %q", form, ok, d.Menu())
+		}
+	}
+}

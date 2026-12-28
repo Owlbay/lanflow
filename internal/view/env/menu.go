@@ -63,17 +63,78 @@ func Menu(c *ui.Context, button ui.Element, build func(m *ui.Menu), options ...M
 		}
 	}
 	defer menuTheme(c)()
-	return button.PopoverMenuButton(build, o)
+	shows, built := menuBack(c, button)
+	style := o.Panel
+	o.Panel = func(p ui.Element) {
+		shows()
+		style(p)
+	}
+	button.PopoverMenuButton(build, o)
+	built()
+	return button
 }
 
 // ContextMenu gives a row, or a card, the menu of its ⋯, on a secondary
 // click or a long press: give both the same build.
 func ContextMenu(c *ui.Context, row ui.Element, build func(m *ui.Menu)) ui.Element {
 	defer menuTheme(c)()
-	return row.PopoverMenu(build, ui.PopoverMenuOptions{
-		Panel: func(p ui.Element) { menuPanel(c, p) },
-		Item:  func(it ui.Element) { menuItem(c, it) },
+	shows, built := menuBack(c, row)
+	row.PopoverMenu(build, ui.PopoverMenuOptions{
+		Panel: func(p ui.Element) {
+			shows()
+			menuPanel(c, p)
+		},
+		Item: func(it ui.Element) { menuItem(c, it) },
 	})
+	built()
+	return row
+}
+
+// floatBack covers the window, unseen, under a menu or a list that is open: a
+// press beside that closes it, and does nothing to what is there.
+func floatBack(c *ui.Context) ui.Element {
+	return ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).AccessHidden(true).OnClick(func() {})
+}
+
+// menuOpen is the menu of the window that is open: one at a time.
+type menuOpen struct {
+	of        uint64 // what it is the menu of; 0 for none
+	secondary bool   // the press that goes on now is one of the secondary button
+}
+
+// menuBack is the floatBack of el's menu, to be built before it. MyGo tells of
+// the menu alone as it builds its panel, which is to call shows; built goes
+// after it all.
+func menuBack(c *ui.Context, el ui.Element) (shows, built func()) {
+	type key struct{}
+	st, id, open := ui.Local(c.Root(), key{}, func() menuOpen { return menuOpen{} }), el.ID(), false
+	if st.of == id {
+		ui.Overlay(c, func() {
+			type back struct{ of uint64 }
+			st.secondary = false
+			// The focus stays in the menu, and so goes back to what had it.
+			floatBack(c.Key(back{id})).KeepFocus().
+				// The secondary button goes on to open the menu of another row.
+				// It is seen here before MyGo asks what it is on.
+				ObserveInput(func(ev ui.InputEvent) {
+					if ev.Kind == ui.InputPointerDown {
+						st.secondary = ev.Button == 1
+					}
+				}).
+				HitTest(func(_, _ float32, _ ui.Rect) bool { return !st.secondary })
+		})
+	}
+	return func() { open = true }, func() {
+		switch {
+		case open == (st.of == id):
+			return
+		case open:
+			st.of = id
+		default:
+			st.of = 0
+		}
+		c.Invalidate()
+	}
 }
 
 // Item adds an item to a menu. Every menu's items are made by it, not by

@@ -1,6 +1,7 @@
 package env_test
 
 import (
+	"fmt"
 	"image"
 	"slices"
 	"strings"
@@ -351,6 +352,139 @@ func TestContextMenu(t *testing.T) {
 	}
 	if err := tt.RightClick("机场"); err != nil || len(tt.Menu()) != 1 {
 		t.Errorf("a secondary click: %v, menu %q", err, tt.Menu())
+	}
+}
+
+// menuPage is a page with a menu button over rows, each a button with a context
+// menu of its own.
+type menuPage struct {
+	tt      *ui.Tester
+	form    env.Form
+	clicked []string
+}
+
+func newMenuPage(form env.Form) *menuPage {
+	p := &menuPage{form: form}
+	p.tt = ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
+			env.Menu(c, env.Button(c, env.Btn{Kind: env.Secondary, Label: "更多"}).AlignSelf(ui.Start), func(m *ui.Menu) {
+				env.Item(m, "刷新")
+			})
+			ui.Scroll(c).Grow(1).Children(func() { // where a finger waits before it presses
+				ui.Column(c).Padding(200, 0, 0, 0).Children(func() {
+					for _, name := range []string{"东京", "香港"} {
+						row := ui.ButtonBase(c.Key(name)).Label(name).Height(60).FillWidth().OnClick(func() { p.clicked = append(p.clicked, name) })
+						row.Children(func() { ui.Text(c, name) })
+						env.ContextMenu(c, row, func(m *ui.Menu) { env.Item(m, "测速 "+name) })
+					}
+				})
+			})
+		})
+	}), 400, 600, ui.TesterOptions{})
+	return p
+}
+
+func (p *menuPage) settle() {
+	p.tt.Frame()
+	p.tt.Advance(time.Second)
+	p.tt.Frame()
+}
+
+// press presses the middle of what is called name, with a finger or the mouse.
+func (p *menuPage) press(t *testing.T, r ui.Role, name string) {
+	t.Helper()
+	a, ok := p.tt.AccessByRole(r, name)
+	if !ok {
+		t.Fatalf("form %v: no %v %q: %+v", p.form, r, name, p.tt.AccessAll())
+	}
+	x, y := a.Bounds.X+a.Bounds.W-10, a.Bounds.Y+a.Bounds.H/2
+	if p.form == env.FormDesktop {
+		p.tt.ClickAt(x, y)
+	} else {
+		p.tt.FingerDown(x, y)
+		p.tt.Advance(60 * time.Millisecond)
+		p.tt.FingerUp(x, y)
+	}
+	p.settle()
+}
+
+// TestMenuOutside: a press beside a menu closes it and does nothing to what is
+// there; one on its button closes it, too, and the next one there counts. A
+// screen reader hears of nothing but the menu.
+func TestMenuOutside(t *testing.T) {
+	for _, form := range dialogForms {
+		p := newMenuPage(form)
+		tt := p.tt
+		reads := func() (all []string) {
+			for _, a := range tt.AccessAll() {
+				if a.Role != ui.RoleMenu && a.Role != ui.RoleMenuItem {
+					all = append(all, fmt.Sprintln(a.Role, a.Name))
+				}
+			}
+			return all
+		}
+		p.settle()
+		before := reads()
+		for _, how := range []string{"button", "row"} {
+			open := func() {
+				t.Helper()
+				if how == "button" {
+					p.press(t, ui.RoleMenuButton, "更多")
+				} else if err := tt.RightClick("东京"); err != nil {
+					t.Fatal(err)
+				}
+				p.settle()
+				if tt.Menu() == nil {
+					t.Fatalf("form %v, %s: no menu", form, how)
+				}
+			}
+			open()
+			if now := reads(); !slices.Equal(now, before) {
+				t.Errorf("form %v, %s: beside the menu a screen reader finds %q, without it %q", form, how, now, before)
+			}
+			p.press(t, ui.RoleButton, "香港")
+			if tt.Menu() != nil || len(p.clicked) != 0 {
+				t.Errorf("form %v, %s: a press beside the menu: menu %q, clicked %q", form, how, tt.Menu(), p.clicked)
+			}
+			if a, _ := tt.AccessByRole(ui.RoleMenuButton, "更多"); how == "button" && !a.Focused {
+				t.Errorf("form %v: the focus does not go back to the button", form)
+			}
+			open()
+			p.press(t, ui.RoleMenuButton, "更多")
+			if tt.Menu() != nil {
+				t.Errorf("form %v, %s: a press on the button leaves %q", form, how, tt.Menu())
+			}
+			p.press(t, ui.RoleButton, "香港")
+			if !slices.Equal(p.clicked, []string{"香港"}) {
+				t.Errorf("form %v, %s: with the menu closed a press clicks %q", form, how, p.clicked)
+			}
+			p.clicked = nil
+		}
+	}
+}
+
+// TestMenuSecondary: the secondary button on another row, or on the same one,
+// has the menu of that take the place of the one that is open, whose way of
+// closing it then has.
+func TestMenuSecondary(t *testing.T) {
+	for _, form := range dialogForms {
+		p := newMenuPage(form)
+		p.press(t, ui.RoleMenuButton, "更多")
+		for _, name := range []string{"东京", "香港", "香港"} {
+			row, ok := p.tt.AccessByRole(ui.RoleButton, name)
+			if !ok {
+				t.Fatalf("form %v: no row %q", form, name)
+			}
+			p.tt.RightClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+			p.settle()
+			if got := p.tt.Menu(); !slices.Equal(got, []string{"测速 " + name}) {
+				t.Errorf("form %v: the secondary button on %s shows %q", form, name, got)
+			}
+		}
+		p.press(t, ui.RoleButton, "东京")
+		if p.tt.Menu() != nil || len(p.clicked) != 0 {
+			t.Errorf("form %v: a press beside it: menu %q, clicked %q", form, p.tt.Menu(), p.clicked)
+		}
 	}
 }
 

@@ -141,6 +141,29 @@ func TestTrayPanelOpensAtCurrentNode(t *testing.T) {
 	trayRowAt(t, tt, "Tokyo 070")
 }
 
+// TestTrayPanelMenuOutside: a click on a node beside an open menu closes that,
+// and leaves the node in use alone.
+func TestTrayPanelMenuOutside(t *testing.T) {
+	a, _, tt, _ := newTrayCalls(t, nil)
+	for _, menu := range []string{"更多", "切换订阅"} {
+		trayClick(t, tt, menu)
+		pass(tt, time.Second)
+		if tt.Menu() == nil {
+			t.Fatalf("%s opens no menu", menu)
+		}
+		b := trayRowAt(t, tt, "香港 02").Bounds
+		tt.ClickAt(b.X+8, b.Y+b.H/2) // the menus are at the other end, and below
+		pass(tt, time.Second)
+		if got := a.took(); got != "" || tt.Menu() != nil {
+			t.Errorf("%s: a click beside the menu: %q, menu %q", menu, got, tt.Menu())
+		}
+	}
+	trayPick(t, tt, "香港 02")
+	if got := a.took(); got != "select 节点选择 香港 02" {
+		t.Errorf("the click after that: %q", got)
+	}
+}
+
 // TestTrayPanelNodeOneClick: a click on a node goes through it, one on its
 // delay measures that alone. In a group that chooses by itself a click fixes it
 // to the node, and frees it again; one that spreads the traffic only shows.
