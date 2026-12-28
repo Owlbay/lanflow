@@ -543,7 +543,7 @@ func (p *trayPanel) consentStrip(c *ui.Context, extra []*mygo.MenuItem) {
 	}
 }
 
-// footer has what is rarely used: the subscription, a menu, the window.
+// footer has what is rarely used: the subscription, a menu, the window, and the way out.
 func (p *trayPanel) footer(c *ui.Context, st model.Status, set model.Settings, capSt model.CaptureStatus, subs []model.Subscription) ui.Element {
 	copied := false
 	if !p.copiedUntil.IsZero() {
@@ -557,7 +557,11 @@ func (p *trayPanel) footer(c *ui.Context, st model.Status, set model.Settings, c
 	// Buttons without a ground: their labels line up with the cards.
 	var subMenu, moreMenu float32
 	foot := ui.Row(c.Key("footer")).Margin(-2, trayPanelPad-2, -4, trayPanelPad-2).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Row(c.Key("sub")).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+		sub := ui.Row(c.Key("sub")).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+		if len(subs) > 0 && !copied && env.TextScale(c) >= trayLarge {
+			sub.MinWidth(84)
+		}
+		sub.Children(func() {
 			if len(subs) > 0 {
 				p.subscriptionButton(c, subs, &subMenu)
 			}
@@ -568,13 +572,20 @@ func (p *trayPanel) footer(c *ui.Context, st model.Status, set model.Settings, c
 		p.moreMenu(c, st, set, capSt, &moreMenu)
 		tk := env.Tokens(c)
 		open := env.Button(c.Key("open"), env.Btn{Kind: env.Secondary, Label: i18n.T("打开 Lanflow"), Tip: p.work.e.KeyTip("O"),
-			OnClick: func() { p.openWindow("") }}).Padding(4, 10).MarginEnd(2).Shrink(0)
+			OnClick: func() { p.openWindow("") }}).Padding(4, 10).MarginEnd(6)
+		if len(subs) > 0 && env.TextScale(c) > 1 {
+			open.Shrink(1).MinWidth(0)
+		} else {
+			open.Shrink(0)
+		}
 		if trayMaterial(c) {
 			open.Background(tk.Card.Alpha(env.FadeMaterial))
 		}
 		if tk.OutlineWidth > 0 {
 			open.Border(tk.OutlineWidth, tk.Outline)
 		}
+		env.Button(c.Key("quit"), env.Btn{Kind: env.Danger, Label: i18n.T("退出"), Tip: p.work.e.KeyTip("Q"),
+			OnClick: p.quit}).Padding(4, 10).MarginEnd(2).Shrink(0)
 	})
 	p.menuShown(c, max(subMenu, moreMenu))
 	return foot
@@ -603,10 +614,6 @@ func (p *trayPanel) moreMenu(c *ui.Context, st model.Status, set model.Settings,
 		}
 		if env.Item(m, i18n.T("反馈问题…")).Chosen() {
 			p.openWindow(OpenFeedback)
-		}
-		m.Separator()
-		if env.Item(m, i18n.T("退出 Lanflow")).Trailing(p.work.e.KeyTip("Q")).Chosen() {
-			p.quit()
 		}
 	}, env.MenuOptions{End: true, Open: &p.moreOpen, Height: height})
 }

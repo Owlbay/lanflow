@@ -60,6 +60,18 @@ func TestTrayPanelDesignAlignment(t *testing.T) {
 			if slices.ContainsFunc(tt.AccessAll(), func(a ui.AccessInfo) bool { return a.Role == ui.RoleImage && a.Name == "日本" }) {
 				t.Errorf("dark=%v more=%v: decorative flag leaked into accessibility tree", dark, more)
 			}
+			// Red quit button sits to the right of 打开 Lanflow in the footer.
+			openBtn, okOpen := tt.AccessByRole(ui.RoleButton, "打开 Lanflow")
+			quitBtn, okQuit := tt.AccessByRole(ui.RoleButton, "退出")
+			if !okOpen || !okQuit {
+				t.Fatalf("dark=%v more=%v: footer buttons missing (open=%v quit=%v): %q", dark, more, okOpen, okQuit, tt.Texts())
+			}
+			if quitBtn.Bounds.X < openBtn.Bounds.X+openBtn.Bounds.W {
+				t.Errorf("dark=%v more=%v: quit button %+v is not to the right of open button %+v", dark, more, quitBtn.Bounds, openBtn.Bounds)
+			}
+			if !isColor(tt, int(quitBtn.Bounds.X)+6, int(quitBtn.Bounds.Y+quitBtn.Bounds.H/2), k.BadFill) {
+				t.Errorf("dark=%v more=%v: quit button ground = %v, want BadFill %v", dark, more, tt.Image().RGBAAt(int(quitBtn.Bounds.X)+6, int(quitBtn.Bounds.Y+quitBtn.Bounds.H/2)), k.BadFill)
+			}
 		}
 	}
 
