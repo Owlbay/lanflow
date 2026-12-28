@@ -139,6 +139,14 @@ func TestFmtDateByLanguage(t *testing.T) {
 
 // TestRuleTypeLabel: the core's rule types are shown as the config spells
 // them; a config spelling and an unknown type stay as they are.
+func TestProtoName(t *testing.T) {
+	for typ, want := range map[string]string{"Vmess": "VMess", "Vless": "VLESS", "vmess": "VMess", "VLESS": "VLESS", "Trojan": "Trojan", "SS": "SS", "": ""} {
+		if got := ProtoName(typ); got != want {
+			t.Errorf("%q: %q, want %q", typ, got, want)
+		}
+	}
+}
+
 func TestRuleTypeLabel(t *testing.T) {
 	for in, want := range map[string]string{
 		"GeoSite": "GEOSITE", "GeoIP": "GEOIP", "DomainSuffix": "DOMAIN-SUFFIX",

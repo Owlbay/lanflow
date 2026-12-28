@@ -486,3 +486,21 @@ func TestPaletteChainNames(t *testing.T) {
 		}
 	}
 }
+
+// TestProtoNames: the search and the tray write a node's type as the rest of
+// the interface does (env.ProtoName), not as the core.
+func TestProtoNames(t *testing.T) {
+	s := New(fake.NewInstant(), Options{Mac: true})
+	t.Cleanup(s.Close)
+	var types []string
+	for _, it := range s.palItems(ui.Services{}) {
+		if it.group == palNodes {
+			typ, _, _ := strings.Cut(it.sub, " · ")
+			types = append(types, typ)
+		}
+	}
+	types = append(types, trayNodeMeta("香港 01", model.Proxy{Type: "Vmess"}, false), trayNodeMeta("香港 02", model.Proxy{Type: "Vless"}, false))
+	if !slices.Contains(types, "VMess") || !slices.Contains(types, "VLESS") || slices.Contains(types, "Vmess") || slices.Contains(types, "Vless") {
+		t.Errorf("types %q", types)
+	}
+}

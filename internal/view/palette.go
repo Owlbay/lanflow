@@ -260,7 +260,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		for _, n := range names {
 			p := px.Proxies[n]
 			name := n
-			sub := p.Type
+			sub := env.ProtoName(p.Type)
 			if p.Delay > 0 {
 				sub += " · " + strconv.Itoa(p.Delay) + " ms"
 			}

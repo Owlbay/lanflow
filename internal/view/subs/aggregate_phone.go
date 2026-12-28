@@ -364,7 +364,7 @@ func (p *Page) phoneNodes(c *ui.Context) {
 				break
 			}
 			shown++
-			desc := strings.ToUpper(n.Type)
+			desc := env.ProtoName(strings.ToUpper(n.Type))
 			if n.Relay != "" {
 				desc += " · ⇢ " + n.Relay
 			}

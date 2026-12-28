@@ -63,7 +63,7 @@ func memberKind(n string, px model.ProxySnapshot, names map[string]bool) (proto 
 		return i18n.T("内置"), false, true
 	}
 	if pr, known := px.Proxies[n]; known {
-		return pr.Type, false, false
+		return env.ProtoName(pr.Type), false, false
 	}
 	return "", false, false
 }

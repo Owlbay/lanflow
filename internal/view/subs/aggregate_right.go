@@ -209,7 +209,7 @@ func (p *Page) aggGraph(c *ui.Context) {
 			shown++
 			p.aggRow(c.Key("gn-" + n.Name)).Children(func() {
 				env.NodeName(c, env.Text(c, env.TextBody, n.Name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Selectable()
-				k.Tag(c, strings.ToUpper(n.Type), "gray")
+				k.Tag(c, env.ProtoName(strings.ToUpper(n.Type)), "gray")
 			})
 		}
 	})
@@ -300,7 +300,7 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 		}
 		shown++
 		isDef := !m.Off && m.Name == g.Default
-		typ := strings.ToUpper(m.Type)
+		typ := env.ProtoName(strings.ToUpper(m.Type))
 		if m.Kind == model.AggMemberGroup || m.Kind == model.AggMemberRelay {
 			typ = typeLabel(m.Type)
 		}

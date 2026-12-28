@@ -467,7 +467,7 @@ func (p *Page) aggNodes(c *ui.Context) {
 				item.TextColor(env.Tokens(c).Muted)
 			}
 			item.Children(func() {
-				k.Tag(c, strings.ToUpper(n.Type), "gray")
+				k.Tag(c, env.ProtoName(strings.ToUpper(n.Type)), "gray")
 				env.NodeName(c, env.Text(c, env.TextBody, n.Name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(n.Name)
 				if n.Relay != "" {
 					k.Tag(c, "⇢ "+n.Relay, "accent")

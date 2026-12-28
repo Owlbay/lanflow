@@ -809,7 +809,7 @@ func trayNodeMeta(name string, pr model.Proxy, group bool) string {
 	case name == "DIRECT" || name == "REJECT":
 		parts = append(parts, i18n.T("内置"))
 	case pr.Type != "":
-		parts = append(parts, pr.Type)
+		parts = append(parts, env.ProtoName(pr.Type))
 	}
 	if pr.Provider != "" {
 		parts = append(parts, pr.Provider)

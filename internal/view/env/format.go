@@ -2,6 +2,7 @@ package env
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"lanflow/internal/i18n"
@@ -183,6 +184,18 @@ func GroupTypeName(t model.GroupType) string {
 	default:
 		return string(t)
 	}
+}
+
+// ProtoName is how a node's type is written: the core says Vmess and Vless,
+// and a configuration has them in small letters. The model's own value stays.
+func ProtoName(typ string) string {
+	switch strings.ToLower(typ) {
+	case "vmess":
+		return "VMess"
+	case "vless":
+		return "VLESS"
+	}
+	return typ
 }
 
 // sameDay reports whether a and b fall on the same calendar day, so that
