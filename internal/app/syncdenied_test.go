@@ -391,8 +391,7 @@ func TestAgreedDigestIsKeyed(t *testing.T) {
 func TestDataRetryDenied(t *testing.T) {
 	_, b, dir, _, sb := syncedPair(t)
 	items := filepath.Join(dir, dataDirName, dataItemsDir)
-	must(t, os.Chmod(items, 0o500))
-	t.Cleanup(func() { _ = os.Chmod(items, 0o700) })
+	keepFile(t, filepath.Join(items, dataItemFile(syncfile.DataLocal, dataLocalID)))
 	must(t, sb.SetContent(dataLocalID, []byte("proxies: [from-b]\n")))
 	b.s.markDataDirty()
 	dataStep(b)

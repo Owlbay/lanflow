@@ -113,17 +113,12 @@ func TestCoreSwitchWithoutRoom(t *testing.T) {
 		must(t, s.SetMode(model.ModeGlobal))
 		return l, s
 	}
-	noRoom := func(t *testing.T, s *Service) {
-		t.Helper()
-		must(t, os.Chmod(s.workDir, 0o500))
-		t.Cleanup(func() { _ = os.Chmod(s.workDir, 0o700) })
-	}
 	for name, pending := range map[string]bool{"with the key": false, "without": true} {
 		t.Run(name, func(t *testing.T) {
 			l, s := setup(t, pending)
 			l.anotherCore(t, s, "v1.19.9")
 			set, stops := s.Settings(), l.h.mgr.stops
-			noRoom(t, s)
+			keepFile(t, s.runtime)
 			if err := s.UseCore("v1.19.9"); err == nil || !strings.Contains(err.Error(), "写入运行时配置失败") {
 				t.Errorf("UseCore = %v", err)
 			}
@@ -138,7 +133,7 @@ func TestCoreSwitchWithoutRoom(t *testing.T) {
 			read := l.h.mgr.startFn
 			l.h.mgr.startFn = func(spec core.Spec) error {
 				if spec.Bin == bin {
-					noRoom(t, s)
+					keepFile(t, s.runtime)
 					return errors.New("does not start")
 				}
 				return read(spec)

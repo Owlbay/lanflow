@@ -61,6 +61,16 @@ func readOnly(t *testing.T, dir string) (undo func()) {
 	return undo
 }
 
+// keepFile keeps the file at path from being written over: by its folder, and on
+// Windows, where a folder takes files whatever its mode says, by its own.
+func keepFile(t *testing.T, path string) {
+	t.Helper()
+	dir := filepath.Dir(path)
+	t.Cleanup(func() { _, _ = os.Chmod(dir, 0o700), os.Chmod(path, 0o600) })
+	must(t, os.Chmod(path, 0o400))
+	must(t, os.Chmod(dir, 0o500))
+}
+
 // writeNow makes the next try of a failed write due.
 func writeNow(h *harness) {
 	h.s.cs.mu.Lock()
