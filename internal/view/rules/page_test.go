@@ -1550,3 +1550,12 @@ func TestRuleSetFailureTitles(t *testing.T) {
 		t.Errorf("%q, want %q", said, want)
 	}
 }
+
+// TestTestButtonIcon: 测试地址, an icon alone on a phone, has that of the
+// other tests: 筛选 is something else, and is in ⋯.
+func TestTestButtonIcon(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	if b := New(e).testButton(true); b.Icon != "bolt" {
+		t.Errorf("icon %q", b.Icon)
+	}
+}

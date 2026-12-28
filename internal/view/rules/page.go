@@ -567,7 +567,7 @@ func (p *Page) filterSegment(c *ui.Context, short []string) ui.Element {
 }
 
 func (p *Page) testButton(running bool) env.Btn {
-	return env.Btn{Icon: "filter", Label: i18n.T("测试地址"), Disabled: !running, OnClick: func() { p.testOpen = true }}
+	return env.Btn{Icon: "bolt", Label: i18n.T("测试地址"), Disabled: !running, OnClick: func() { p.testOpen = true }}
 }
 
 func (p *Page) addButton() *env.Btn {
