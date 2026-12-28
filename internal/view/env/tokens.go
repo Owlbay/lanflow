@@ -724,6 +724,7 @@ const (
 	// Of env's own controls.
 	fadeTurning  = 0.75 // Accent, a switch on its way
 	fadeSunk     = 0.5  // Track in Card, a card in a dialog
+	fadeClear    = 0.5  // Muted, the button that clears a search
 	fadeFound    = 0.7  // Mark under what the find bar finds
 	fadeComment  = 0.2  // Text in Nav, comments in the dark
 	fadeInserted = 0.1  // Text in OkText, lines a patch adds, in the light

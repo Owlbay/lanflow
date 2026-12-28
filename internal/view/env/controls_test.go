@@ -602,6 +602,12 @@ func TestButton(t *testing.T) {
 // placeholder, whose letters may be of a taller font than the field's own, and
 // what is typed in the same letters stays at that height.
 func TestSearchPlaceholderWhole(t *testing.T) {
+	testSearchPlaceholderWhole(t)
+	env.AsAndroid(true, func() { testSearchPlaceholderWhole(t) })
+}
+
+func testSearchPlaceholderWhole(t *testing.T) {
+	t.Helper()
 	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
 		for _, scale := range []float32{1, 1.3, 2} {
 			for _, hint := range []string{"Search", "搜索主机", "ホストを検索", "호스트 검색"} {
@@ -627,6 +633,12 @@ func TestSearchPlaceholderWhole(t *testing.T) {
 }
 
 func TestSearchBox(t *testing.T) {
+	testSearchBox(t)
+	env.AsAndroid(true, func() { testSearchBox(t) })
+}
+
+func testSearchBox(t *testing.T) {
+	t.Helper()
 	for _, form := range []env.Form{env.FormDesktop, env.FormPhone} {
 		query, changes := "", 0
 		tt := frame(form, false, ui.Preferences{}, func(c *ui.Context) {
@@ -676,6 +688,12 @@ func TestSearchBox(t *testing.T) {
 // TestSearchBoxLeftComposing: Pinyin that is left as it was composed is
 // searched for without the narrow spaces between its syllables.
 func TestSearchBoxLeftComposing(t *testing.T) {
+	testSearchBoxLeftComposing(t)
+	env.AsAndroid(true, func() { testSearchBoxLeftComposing(t) })
+}
+
+func testSearchBoxLeftComposing(t *testing.T) {
+	t.Helper()
 	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
 		query, changes := "", 0
 		tt := frame(form, false, ui.Preferences{}, func(c *ui.Context) {

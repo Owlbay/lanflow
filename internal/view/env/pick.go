@@ -410,7 +410,7 @@ func (st *picking) pane(c *ui.Context, float, soon bool, changed func()) (done b
 			field.AutoFocus()
 		}
 		if !mouse {
-			noEditMenuOver(c, field)
+			noEditMenuOver(c, field, st.query)
 		}
 		shown := o.match(st.query)
 		places := o.places(shown)

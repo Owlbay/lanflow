@@ -187,7 +187,12 @@ func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 // noEditMenuOver is noEditMenu for f, a SearchBox, whose text client is out of
 // reach: an element beside it has the focus while the finger is down. That is
 // for a field with the keyboard of any text alone, which the element has too.
-func noEditMenuOver(c *ui.Context, f ui.Element) {
+// androidSearch is its own input.
+func noEditMenuOver(c *ui.Context, f ui.Element, value string) {
+	if android {
+		ui.Local(f, "search", func() typedField { return typedField{w: typingOf(c), id: f.ID()} }).noEditMenu(c, f, value)
+		return
+	}
 	hold := ui.Box(c.Key("hold")).Absolute().Size(0, 0).TabStop(false).AccessHidden(true).FocusRing(false)
 	s := ui.Local(hold, "search", func() typedField { return typedField{w: typingOf(c), id: hold.ID()} })
 	hold.HandleTextInput(&s.client)

@@ -256,6 +256,12 @@ func TestEditMenuOfField(t *testing.T) {
 // TestTapInPickNoEditMenu: the rows of a list to choose several from, which
 // leave the focus in its search, bring no edit menu over that either.
 func TestTapInPickNoEditMenu(t *testing.T) {
+	testTapInPickNoEditMenu(t)
+	env.AsAndroid(true, func() { testTapInPickNoEditMenu(t) })
+}
+
+func testTapInPickNoEditMenu(t *testing.T) {
+	t.Helper()
 	for _, at := range pickPlaces {
 		if at.form == env.FormDesktop {
 			continue
