@@ -97,10 +97,17 @@ func trayContrast(t *testing.T, dark, more bool) {
 		px := tt.Image().RGBAAt(x, y)
 		return max(abs(int(px.R)-int(col.R)), abs(int(px.G)-int(col.G)), abs(int(px.B)-int(col.B))) < 16
 	}
-	for _, state := range []string{"running", "direct", "groups", "auto-fixed-down", "search-none", "keys"} {
+	for _, tc := range []struct {
+		state string
+		scale float32
+	}{
+		{"running", 1}, {"direct", 1}, {"groups", 1}, {"auto-fixed-down", 1}, {"search-none", 1}, {"keys", 1},
+		{"keys", 1.03}, // the list ends between two pixels, as with the fonts of Windows
+	} {
+		state := tc.state
 		sh := trayState(state)
 		sh.os = "windows" // without the material what is under a text is known
-		sh.pref = ui.Preferences{HighContrast: more}
+		sh.pref = ui.Preferences{HighContrast: more, TextScale: tc.scale}
 		tt := sh.open(t, dark)
 		all := tt.AccessAll()
 		at := func(role ui.Role, name string) ui.Rect {
@@ -173,7 +180,7 @@ func trayContrast(t *testing.T, dark, more bool) {
 			// More lies below: the last row fades, or a line says so.
 			i := slices.IndexFunc(all, func(a ui.AccessInfo) bool { return a.Role == ui.RoleList })
 			list := all[i].Bounds
-			if got := near(tt, int(list.X)+100, int(list.Y+list.H)-1, k.Outline); got != more {
+			if got := near(tt, int(list.X)+100, int(list.Y+list.H+0.5)-1, k.Outline); got != more {
 				t.Errorf("a line under the list: %v", got)
 			}
 		}

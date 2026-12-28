@@ -81,6 +81,7 @@ func wordsWhole(t *testing.T, tt *ui.Tester) {
 		own[i18n.T(key)] = true
 	}
 	delete(own, "Telegram") // in the sample data it is the app
+	delete(own, "香港 01")    // and this a node, whose name may lose its middle
 	for _, e := range layoutOf(tt) {
 		if e.cut && own[e.text] && !inNote(e) {
 			t.Errorf("%v is cut short", e)
