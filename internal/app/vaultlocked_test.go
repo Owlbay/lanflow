@@ -168,6 +168,7 @@ func newLockedData(t *testing.T, edit func(*model.Settings)) *lockedData {
 	if len(l.sealed(t)) != len(l.sealedFiles()) {
 		t.Fatalf("sealed files = %v", l.sealed(t))
 	}
+	s.Shutdown() // else what it does at the start may write over the next one's files
 	return l
 }
 
