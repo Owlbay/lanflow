@@ -869,10 +869,14 @@ func TestRowMenuDetails(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	p := New(e)
 	r := row{name: "example.com"}
-	var body float32 // how wide the details are as an item's label is
+	var body, caption float32 // how wide the details are as an item's label is, and as a text
 	m := func(c *ui.Context) {
-		size, _ := env.TextStyle(c, env.TextBody)
-		body, _ = c.MeasureText(0, ui.Span{Text: rowDetails(r), Size: size})
+		wide := func(l env.TextLevel) float32 {
+			size, _ := env.TextStyle(c, l)
+			w, _ := c.MeasureText(0, ui.Span{Text: rowDetails(r), Size: size})
+			return w
+		}
+		body, caption = wide(env.TextBody), wide(env.TextCaption)
 		b := env.Button(c, env.Btn{Label: "行"})
 		env.Menu(c, b, func(m *ui.Menu) { p.rowMenu(c, m, r) })
 	}
@@ -897,7 +901,7 @@ func TestRowMenuDetails(t *testing.T) {
 			}
 		}
 	}
-	if drawn := float32(right - left); drawn > body*0.93 || drawn < body/2 {
-		t.Errorf("the details are %v wide, %v at the size of an item", drawn, body)
+	if drawn := float32(right - left); drawn > (caption+body)/2 || drawn < caption/2 {
+		t.Errorf("the details are %v wide, %v as a text, %v at the size of an item", drawn, caption, body)
 	}
 }
