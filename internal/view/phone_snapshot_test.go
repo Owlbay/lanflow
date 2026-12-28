@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"fmt"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -66,7 +67,7 @@ var phoneShellSnapshots = []snapshot{
 		showNote(s, tt, env.Note{Title: i18n.Tf("已切换到 %s", "东京 03")})
 	}},
 	{name: "toast-error", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
-		s.errorToast(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")), "")
+		s.errorToast(fmt.Errorf(i18n.T("%w。仍在使用上次的配置。"), errors.New(i18n.T("超时"))).Error(), "")
 		settleToast(tt)
 	}},
 	{name: "toast-merged", page: env.Proxies, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {

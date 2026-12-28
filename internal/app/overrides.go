@@ -160,7 +160,7 @@ func (s *Service) fetchOverride(rawURL string) (string, string, error) {
 	defer cancel()
 	text, typ, err := profile.FetchOverride(ctx, s.fetchClient(true, 0), rawURL)
 	if err != nil {
-		return "", "", fmt.Errorf(i18n.T("下载覆写失败：%w"), err)
+		return "", "", err // already says 下载失败 / 下载超时
 	}
 	return text, typ, nil
 }

@@ -181,7 +181,7 @@ func TestOverrideURLUpdate(t *testing.T) {
 	if _, err := h.s.SaveOverrideEntry(o); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.s.UpdateOverrideEntry(o.ID); err == nil || !strings.Contains(err.Error(), "500") {
+	if err := h.s.UpdateOverrideEntry(o.ID); err == nil || !strings.HasPrefix(err.Error(), "下载失败：HTTP 500") {
 		t.Fatalf("server error should be reported: %v", err)
 	}
 	// The server cannot turn a YAML entry into a script behind the user's back.

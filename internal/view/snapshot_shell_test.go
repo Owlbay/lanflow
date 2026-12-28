@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -109,13 +110,13 @@ var shellSnapshots = []snapshot{
 	}},
 	{name: "toast-error", page: env.Subs, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.run(func() error {
-			return errors.New(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")))
+			return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。"), errors.New(i18n.T("超时")))
 		}, "")
 		settleToast(tt)
 	}},
 	{name: "dialog-error-detail-toast", page: env.Subs, prep: func(t *testing.T, _ *fake.Fake, s *Shell, tt *ui.Tester) {
 		s.run(func() error {
-			return errors.New(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")))
+			return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。"), errors.New(i18n.T("超时")))
 		}, "")
 		tt.Frame()
 		click(t, tt, i18n.T("查看详情"))

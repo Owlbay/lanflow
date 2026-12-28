@@ -171,6 +171,22 @@ func (s *Service) timeoutAdvice(err error, viaProxy bool) error {
 	return fmt.Errorf(i18n.T("%w。请检查网络，若订阅需要代理才能访问，请打开「通过代理下载」后重试"), err)
 }
 
+// stillUsing adds to err, the failed download of a subscription that has content,
+// what holds now and what is left to do. err says itself that a download failed;
+// only one that timed out does not say to try again.
+func (s *Service) stillUsing(err error, viaProxy bool) error {
+	timeout, proxy := errors.Is(err, profile.ErrTimeout), !viaProxy && s.running()
+	switch {
+	case timeout && proxy:
+		return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。可稍后重试，或在编辑中开启“通过代理更新”。"), err)
+	case timeout:
+		return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。可稍后重试。"), err)
+	case proxy:
+		return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。可在编辑中开启“通过代理更新”。"), err)
+	}
+	return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。"), err)
+}
+
 // tryBeginUpdating atomically claims id as updating if no update for id is
 // currently in flight. Returns false when another update for id is running.
 func (s *Service) tryBeginUpdating(id string) bool {
@@ -667,11 +683,7 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 			if lan := s.localNetwork(err, sub.URL, sub.ViaProxy && s.running()); lan != err {
 				return fail(lan)
 			}
-			hint := i18n.T("可稍后重试")
-			if !sub.ViaProxy && s.running() {
-				hint += i18n.T("，或在编辑中开启“通过代理更新”")
-			}
-			return fail(fmt.Errorf(i18n.T("订阅更新失败：%w。仍在使用上次的配置。%s。"), err, hint))
+			return fail(s.stillUsing(err, sub.ViaProxy))
 		}
 		now := s.d.now()
 		if f.NotModified {
@@ -712,8 +724,7 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 		}
 		d, pv, err := s.buildAggregate(sub)
 		if err != nil {
-			said := errors.New(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", noStop(err.Error())))
-			return fail(&aggregateFailure{said, err})
+			return fail(fmt.Errorf(i18n.T("%w。仍在使用上次的配置。"), &aggregateFailure{errors.New(noStop(err.Error())), err}))
 		}
 		data = d
 		hash := contentSHA256(d)

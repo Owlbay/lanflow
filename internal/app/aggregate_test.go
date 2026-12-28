@@ -117,7 +117,7 @@ func TestSaveAggregateCreatesAndUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := h.store.Get(sub.ID)
-	if !strings.Contains(got.LastError, "1 个来源失败") || got.Total != 100<<30 {
+	if !strings.Contains(got.LastError, "1 个来源没有并入") || got.Total != 100<<30 {
 		t.Fatalf("after partial failure: %+v", got)
 	}
 	raw, _ = h.s.SubscriptionRaw(sub.ID)
@@ -132,7 +132,7 @@ func TestSaveAggregateCreatesAndUpdates(t *testing.T) {
 	spec, _ = h.s.AggregateSpec(sub.ID)
 	spec.Sources = spec.Sources[:1]
 	_ = h.store.SetAggregateSpec(sub.ID, spec)
-	if err := h.s.UpdateSubscription(sub.ID); err == nil || !strings.Contains(err.Error(), "聚合订阅更新失败") {
+	if err := h.s.UpdateSubscription(sub.ID); err == nil || !strings.Contains(err.Error(), "没有可用的节点") {
 		t.Fatalf("err = %v", err)
 	}
 	if after, _ := h.s.SubscriptionRaw(sub.ID); after != raw {

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net"
@@ -189,7 +190,7 @@ func TestImportFailureWords(t *testing.T) {
 		}
 		sub, _ := h.store.Put(model.Subscription{Name: "机场", Source: "url", URL: "https://example.com/c?token=abc"})
 		err = h.s.UpdateSubscription(sub.ID)
-		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), c.raw) || !strings.Contains(errorText(err), c.raw) {
+		if err == nil || err.Error() != c.want+"。仍在使用上次的配置。" || !strings.Contains(errorText(err), c.raw) {
 			t.Errorf("update: %v, details %q", err, errorText(err))
 		}
 		n := 0
@@ -203,6 +204,53 @@ func TestImportFailureWords(t *testing.T) {
 		}
 		if n != 2 {
 			t.Errorf("%q is in the log %d times, want the import's and the update's: %+v", c.raw, n, h.s.AppLogs())
+		}
+	}
+}
+
+// TestUpdateFailureWords: what an update says of its failed download has 失败 and
+// 重试 no more than once each, and 通过代理更新 where that is off and would work.
+func TestUpdateFailureWords(t *testing.T) {
+	const kept = "。仍在使用上次的配置。"
+	for _, c := range []struct {
+		err          error
+		running, via bool
+		want         string
+	}{
+		{io.EOF, false, false, "下载失败：example.com 中断了连接，请检查网络后重试" + kept},
+		{io.EOF, true, false, "下载失败：example.com 中断了连接，请检查网络后重试" + kept + "可在编辑中开启“通过代理更新”。"},
+		{io.EOF, true, true, "下载失败：example.com 中断了连接，请检查网络后重试" + kept},
+		{context.DeadlineExceeded, false, false, "下载超时：服务器长时间没有响应" + kept + "可稍后重试。"},
+		{context.DeadlineExceeded, true, false, "下载超时：服务器长时间没有响应" + kept + "可稍后重试，或在编辑中开启“通过代理更新”。"},
+		{context.DeadlineExceeded, true, true, "下载超时：服务器长时间没有响应" + kept + "可稍后重试。"},
+	} {
+		h := newHarness(t, nil)
+		if c.running {
+			if err := h.s.StartCore(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		h.s.d.prof = downloadProf{h.prof, roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, c.err })}
+		sub, _ := h.store.Put(model.Subscription{Name: "机场", Source: "url", URL: "https://example.com/c", ViaProxy: c.via})
+		err := h.s.UpdateSubscription(sub.ID)
+		if cur, _ := h.store.Get(sub.ID); err == nil || err.Error() != c.want || cur.LastError != c.want {
+			t.Errorf("%v, running %v, via proxy %v: %v, want %q", c.err, c.running, c.via, err, c.want)
+		}
+	}
+
+	// An aggregate subscription, whose only source failed or one of them.
+	h := newHarness(t, nil)
+	h.s.d.prof = downloadProf{h.prof, roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, io.EOF })}
+	sub, _ := h.store.Put(model.Subscription{Name: "聚合", Source: model.SourceAggregate})
+	link := model.AggregateSource{ID: "s1", Kind: model.AggSourceURL, URL: "https://example.com/c"}
+	for want, sources := range map[string][]model.AggregateSource{
+		"没有可用的节点：下载失败：example.com 中断了连接，请检查网络后重试" + kept:   {link},
+		"已更新，但有 1 个来源没有并入：下载失败：example.com 中断了连接，请检查网络后重试": {link, {ID: "s2", Kind: model.AggSourceLinks, Links: "trojan://pw@1.2.3.4:443#n1"}},
+	} {
+		_ = h.store.SetAggregateSpec(sub.ID, model.AggregateSpec{Sources: sources})
+		_ = h.s.UpdateSubscription(sub.ID)
+		if cur, _ := h.store.Get(sub.ID); cur.LastError != want {
+			t.Errorf("aggregate: %q, want %q", cur.LastError, want)
 		}
 	}
 }

@@ -293,7 +293,7 @@ func aggregateProblems(pv model.AggregatePreview) string {
 	if len(failed) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(i18n.T("已更新，但有 %d 个来源失败：%s"), len(failed), strings.Join(failed, i18n.T("；")))
+	return fmt.Sprintf(i18n.T("已更新，但有 %d 个来源没有并入：%s"), len(failed), strings.Join(failed, i18n.T("；")))
 }
 
 // gatherAggregate collects the content of the enabled sources of spec,

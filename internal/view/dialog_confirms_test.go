@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -137,7 +138,7 @@ func TestErrorDetailTitleOnPhone(t *testing.T) {
 		speak(t, api, lang)
 		tt.SetSize(360, 780)
 		for _, text := range []string{
-			i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")),
+			fmt.Errorf(i18n.T("%w。仍在使用上次的配置。"), errors.New(i18n.Tf("没有可用的节点：%s", i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", "sub.example.com")))).Error(),
 			i18n.Tf("以下订阅更新失败：%s。详情见订阅列表。", "a, b, c"),
 			i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", "sub.example.com"),
 		} {

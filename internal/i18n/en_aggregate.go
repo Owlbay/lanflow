@@ -12,11 +12,10 @@ func init() {
 			"聚合订阅的设置丢失了，请重新添加来源。":    "The aggregate subscription's settings are missing. Add its sources again.",
 			"请填写订阅名称。":               "Enter a subscription name.",
 			"生成的配置未通过校验，聚合订阅没有保存：%v": "The generated config failed validation; the aggregate subscription was not saved: %v",
-			"已更新，但有 %d 个来源失败：%s":     "Updated, but %d sources failed: %s",
+			"已更新，但有 %d 个来源没有并入：%s":   "Updated without %d sources: %s",
 			"引用的订阅已被删除":              "The subscription it reads from was deleted",
 			"不能引用另一个聚合订阅":            "Cannot read from another aggregate subscription",
 			"读取「%s」失败：%v":            "Could not read “%s”: %v",
-			"聚合订阅更新失败：%v。仍在使用上次的配置。": "Aggregate update failed: %v. Still using the previous config.",
 
 			// internal/profile/aggregate_catalog.go
 			"广告拦截":  "Ad blocking",
