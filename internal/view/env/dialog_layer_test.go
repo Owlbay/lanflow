@@ -663,7 +663,7 @@ func TestDialogOnItsSide(t *testing.T) {
 // leaves some 330, the row that is typed in shows whole over the buttons, one
 // above the other, also with the arrow back that makes the title's row higher.
 func TestLayerAboveKeyboard(t *testing.T) {
-	for _, scale := range []float32{1.6, 2} {
+	for _, scale := range []float32{1.5, 1.6, 1.8, 2} {
 		for _, back := range []bool{false, true} {
 			t.Run(fmt.Sprintf("%v/back %v", scale, back), func(t *testing.T) {
 				d := newDialogTest(env.FormTablet, 1133, 744, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale}}, func(c *ui.Context, open *bool) {

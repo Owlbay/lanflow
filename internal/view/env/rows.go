@@ -364,6 +364,23 @@ type RowInputOptions struct {
 	Button *Btn
 }
 
+// lineOf is how high a line of s is at level l. That goes by the font its text is
+// in, so it is that very text that is measured. Shown it may be a little lower.
+func lineOf(c *ui.Context, l TextLevel, s string) float32 {
+	size, _ := TextStyle(c, l)
+	_, h := c.MeasureText(0, ui.Span{Text: s, Size: size})
+	return h
+}
+
+// fingerField is what a finger's field of one line has over its text, the label
+// among it, how high its text is, and what is under that.
+func fingerField(c *ui.Context, label string) (over, text, under float32) {
+	line := lineOf(c, TextBody, "0"+label) // digits and the script of the language
+	over = rowPadInput + lineOf(c, TextCaption, label)
+	under = max(rowPadY, min(rowPadInput, rowHeightInput-over-line)) // a font of high lines takes from it
+	return over, max(line, rowHeightInput-over-under), under
+}
+
 // RowInput is a row with a field editing *value. A finger gets the label over
 // the field, and all of the row to tap; a computer has the label before it. It
 // returns the field, which takes Password, Keyboard, Font("monospace") and
@@ -371,23 +388,11 @@ type RowInputOptions struct {
 func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 	k, mouse := Tokens(c), FormOf(c) == FormDesktop
 	body, _ := TextStyle(c, TextBody)
-	_, line := c.MeasureText(0, ui.Span{Text: "0" + o.Label, Size: body}) // digits and the script of the language
-	small, _ := TextStyle(c, TextCaption)
-	// How high a line is goes by the font its text is in, so it is that very text
-	// that is measured. Shown it may still be a little lower than that.
-	lineOf := func(s string) float32 {
-		_, h := c.MeasureText(0, ui.Span{Text: s, Size: small})
-		return h
-	}
-	caption := lineOf(o.Label)
+	line := lineOf(c, TextBody, "0"+o.Label)
 
 	// What a finger's field has over and under its text.
-	over, under := rowPadInput+caption, float32(rowPadInput)
-	if o.Lines <= 1 { // a font of high lines takes from what is under it
-		under = max(rowPadY, min(rowPadInput, rowHeightInput-over-line))
-	}
-	labelled := over                             // what its label takes
-	text := max(line, rowHeightInput-over-under) // the height its first line has
+	over, text, under := fingerField(c, o.Label)
+	labelled := over // what its label takes
 	if mouse {
 		over, under = 4, 4
 		text = max(line, Sizes(c).Control-over-under)
@@ -396,7 +401,7 @@ func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 		if text = line; mouse {
 			over, under = rowPadY, rowPadY
 		} else {
-			over += rowLinesGap
+			over, under = over+rowLinesGap, rowPadInput
 		}
 	}
 	height := over + text + float32(max(o.Lines-1, 0))*line + under
@@ -452,7 +457,7 @@ func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 	why := func(top, right, bottom, left float32) {
 		e := ErrorText(c.Key("err"), o.Err)
 		if *value == "" {
-			up := max(0, (text-lineOf(o.Err))/2)
+			up := max(0, (text-lineOf(c, TextCaption, o.Err))/2)
 			e.Padding(0, right, under, left).Margin(over+up-height, 0, 0, 0).MinHeight(height - over - up).IgnoreInput(true)
 			return
 		}

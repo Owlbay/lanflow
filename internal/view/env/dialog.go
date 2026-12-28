@@ -249,7 +249,7 @@ type dialogShown struct {
 	field   ui.Handle // the first field
 	err     string    // the reason shown last
 
-	head, extra float32 // how high the title is, and what the page adds beside the buttons
+	extra float32 // how high what the page adds beside the buttons is
 }
 
 // Dialog shows a modal dialog: a title at the top left, a body, and buttons at
@@ -411,11 +411,6 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			f.submit = true
 		}
 		f.within(c, func() {
-			top := dialogHead(c, f, head)
-			shown.head = top.LayoutBounds().H
-			if sheet && !busy {
-				pulled = pullSheet(c, p, top)
-			}
 			foot := footOptions{no: no, yes: yes, err: o.Err, extra: footer, high: &shown.extra, busy: busy, room: room, bottom: s.DialogPad, left: in.left, right: in.right}
 			if sheet {
 				foot.bottom = max(sheetFoot, in.bottom)
@@ -423,12 +418,25 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 				foot.bottom = sheetFoot
 			}
 			low := compact
-			if o.OK != nil && !compact {
+			if o.OK != nil && !compact && FormOf(c) != FormDesktop {
 				high := h - 2*marginY(c, h)
 				if sheet {
 					high = h + in.bottom - sheetPeek
 				}
-				low = foot.crowds(c, high-shown.head)
+				high -= head.high(c, room)
+				low = foot.crowds(c, high)
+				under := foot
+				if low {
+					under.err, under.extra = "", nil
+				}
+				// A field is to show whole, so what is around it takes less.
+				label, text, end := fingerField(c, o.Title)
+				head.snug = under.leaves(c, high) < label+text+end
+				foot.snug = head.snug
+			}
+			top := dialogHead(c, f, head)
+			if sheet && !busy {
+				pulled = pullSheet(c, p, top)
 			}
 			// The keyboard may go as a tap ends on what the page adds, which moves
 			// down under the content once that tap has been seen to.
@@ -454,9 +462,11 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			switch {
 			case looks, compact:
 				if sheet {
-					// MyGo has what scrolls down to right above the system's bar go
-					// on under it; it is to end there.
-					foot.bottom = max(foot.bottom, in.bottom+1)
+					// MyGo has what scrolls down to right above the system's bar, or
+					// the keyboard, go on under it; it is to end there.
+					if foot.bottom = max(foot.bottom, in.bottom+1); compact && stacks(c) {
+						foot.bottom = dialogEdge + 1 // the field needs the rest
+					}
 				}
 				ui.Box(c).Height(foot.bottom - dialogEdge).Shrink(0)
 				return

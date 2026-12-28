@@ -183,13 +183,18 @@ type headOptions struct {
 	left       float32
 	right      float32 // what the sheet keeps free at its sides besides
 	tight      bool    // the content's own gap is all there is under it
+	snug       bool    // there is little height: on one line, with little around it
 }
 
 const (
-	sheetHeadGap = 2 // under a sheet's title
-	headGapIn    = 8 // between what is in its row
-	headBackAt   = 8 // from the arrow's room to the sheet's edge
-	headBackIn   = 4 // how much of the arrow's room is over what follows it
+	sheetHandle  = 5  // how high a sheet's handle is
+	sheetHeadGap = 2  // under a sheet's title
+	headTextPad  = 8  // over and under it in its row
+	snugTop      = 12 // over the title of a panel that has little height
+	snugFoot     = 8  // over its buttons
+	headGapIn    = 8  // between what is in its row
+	headBackAt   = 8  // from the arrow's room to the sheet's edge
+	headBackIn   = 4  // how much of the arrow's room is over what follows it
 )
 
 // lift is where a field goes in the place of o's title.
@@ -204,6 +209,50 @@ func (o *headOptions) lift(s *SizeSet) dialogLift {
 	return l
 }
 
+// pads is what is free over and under the row of o's title.
+func (o *headOptions) pads(s *SizeSet) (top, bottom float32) {
+	switch {
+	case o.pull:
+		top, bottom = 8, sheetHeadGap
+	case o.snug:
+		return snugTop, 0
+	default:
+		top, bottom = s.DialogPadTop, headGap
+	}
+	if o.tight {
+		bottom = 0
+	}
+	return top, bottom
+}
+
+// high is how high dialogHead is for a form, room wide, unless it is snug.
+func (o *headOptions) high(c *ui.Context, room float32) float32 {
+	s := Sizes(c)
+	top, bottom := o.pads(s)
+	if o.back != nil {
+		room -= s.Control + headBackAt - s.DialogPad - headBackIn + headGapIn
+	}
+	if o.copy != nil || o.menu != nil || o.expanded != nil {
+		for _, has := range []bool{o.copy != nil, o.menu != nil, o.expanded != nil} {
+			if has {
+				room -= s.Control
+			}
+		}
+		room -= headGapIn + headTail - s.DialogPad
+	}
+	size, weight := TextStyle(c, TextDialog)
+	_, row := c.MeasureText(max(room, 1), ui.Span{Text: o.title, Size: size, Weight: weight})
+	if o.sub != "" {
+		size, weight = TextStyle(c, TextCaption)
+		_, h := c.MeasureText(max(room, 1), ui.Span{Text: o.sub, Size: size, Weight: weight})
+		row += h
+	}
+	if o.pull {
+		row = max(row+2*headTextPad, headRow) + sheetHandle
+	}
+	return top + row + bottom
+}
+
 // dialogHead is the top of a dialog: its title at the left on two lines at
 // most, and round buttons at its end. Once the content is scrolled a line
 // parts the two.
@@ -213,14 +262,8 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 	if !typingOf(c).composing { // else SubmitButton must get the focus
 		head.KeepFocus()
 	}
-	top, bottom := s.DialogPadTop, float32(headGap)
+	top, bottom := o.pads(s)
 	row := func() ui.Element { return ui.Row(c).AlignItems(ui.Center) }
-	if o.pull {
-		top, bottom = 8, sheetHeadGap
-	}
-	if o.tight {
-		bottom = 0
-	}
 	head.Padding(top, s.DialogPad+o.right, bottom, s.DialogPad+o.left)
 	head.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if above, _ := f.overflow(); above {
@@ -229,7 +272,7 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 	})
 	return head.Children(func() {
 		if o.pull {
-			ui.Box(c).Size(36, 5).Radius(RadiusFull).Background(k.Off).AlignSelf(ui.Center).Shrink(0)
+			ui.Box(c).Size(36, sheetHandle).Radius(RadiusFull).Background(k.Off).AlignSelf(ui.Center).Shrink(0)
 		}
 		r := row().Gap(headGapIn)
 		if o.pull {
@@ -258,8 +301,8 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 				ui.Box(c).Shrink(0).Children(o.icon)
 			}
 			says := ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0)
-			if o.pull && o.beside == nil { // on two lines it makes its row higher
-				says.Padding(8, 0)
+			if o.pull && o.beside == nil && !o.snug { // on two lines it makes its row higher
+				says.Padding(headTextPad, 0)
 			}
 			says.Children(func() {
 				if o.bare {
@@ -270,7 +313,7 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 					t.Label(o.title)
 				}
 				switch {
-				case o.beside != nil:
+				case o.beside != nil, o.snug:
 					t.SingleLine()
 				case TextScale(c) <= 1:
 					t.MaxLines(2)
@@ -355,6 +398,7 @@ type footOptions struct {
 	rows    func()   // buttons the page draws, in place of no and yes
 	room    float32
 	bottom  float32 // free under them
+	snug    bool    // there is little height: little is free over them
 	left    float32
 	right   float32
 }
@@ -367,10 +411,13 @@ func (o footOptions) crowds(c *ui.Context, high float32) bool {
 		return false
 	}
 	size, _ := TextStyle(c, TextBody)
-	s, line := Sizes(c), size*1.35
-	high -= 2*dialogEdge + line + dialogGap + s.Control // the field
-	form := buttonForm(c, o.room, o.no, o.yes)
-	high -= DialogActionGap - dialogEdge + o.bottom
+	return o.leaves(c, high) < size*1.35+dialogGap+Sizes(c).Control
+}
+
+// leaves is how much of high, for all below the title, o leaves the content.
+func (o footOptions) leaves(c *ui.Context, high float32) float32 {
+	s, form := Sizes(c), buttonForm(c, o.room, o.no, o.yes)
+	high -= 2*dialogEdge + DialogActionGap - dialogEdge + o.bottom
 	if form == buttonsStack {
 		high -= 2*stackedHeight + 8
 	} else {
@@ -384,7 +431,7 @@ func (o footOptions) crowds(c *ui.Context, high float32) bool {
 	if o.extra != nil && form != buttonsEnd {
 		high -= max(*o.high, s.Control) + 10
 	}
-	return high < 0
+	return high
 }
 
 // failedHeight is the most that why a dialog's OK failed takes above the
@@ -398,8 +445,12 @@ func failedHeight(c *ui.Context) float32 {
 // buttons. No content scrolls behind them without a line between the two.
 func dialogBottom(c *ui.Context, f *dialogFrame, o footOptions) ui.Element {
 	k, s := Tokens(c), Sizes(c)
+	over := float32(DialogActionGap - dialogEdge)
+	if o.snug {
+		over = snugFoot
+	}
 	foot := ui.Column(c).Gap(10).Shrink(0).
-		Padding(DialogActionGap-dialogEdge, s.DialogPad+o.right, o.bottom, s.DialogPad+o.left)
+		Padding(over, s.DialogPad+o.right, o.bottom, s.DialogPad+o.left)
 	foot.DrawOver(func(p *ui.Painter, r ui.Rect) {
 		if _, below := f.overflow(); below {
 			hairline(p, r, r.Y, k.FloatHair)

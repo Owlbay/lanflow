@@ -172,6 +172,11 @@ func TestFormAboveKeyboard(t *testing.T) {
 			if e.cut && e.text == i18n.T("取消") {
 				t.Errorf("%v is cut short", e)
 			}
+			// Nor does what scrolls go on under the keyboard, as on a phone on its
+			// side the page does not either.
+			if r, ok := tt.Find(e.text); w.side > 0 && e.text != "" && ok && r.H > 0 && r.Y+r.H > float32(w.h)-w.key+0.5 {
+				t.Errorf("%v shows under the keyboard: %+v", e, r)
+			}
 		}
 		p := panel.box
 		if p.Y < w.top+7.9 || p.Y+p.H > float32(w.h)-w.key+0.1 {
