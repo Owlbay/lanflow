@@ -512,6 +512,12 @@ func (p *Page) content(c *ui.Context, rules []model.Rule) {
 // stopped is the page while the core does not run.
 func (p *Page) stopped(c *ui.Context, st model.Status) {
 	e := p.e
+	if !st.HasSubscriptions { // nothing to start it with, as in 代理
+		e.Kit.Empty(c, "rules", i18n.T("还没有订阅"), "", func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("导入订阅"), OnClick: func() { e.Navigate(env.Subs, "import-url") }})
+		})
+		return
+	}
 	e.Kit.Empty(c, "rules", i18n.T("内核未启动"), "", func() {
 		b := env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核"), OnClick: func() { e.Try(i18n.T("内核没有启动"), func() error { return e.StartCore(nil) }, nil) }}
 		if st.Core == model.CoreStarting {

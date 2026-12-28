@@ -62,19 +62,22 @@ func (p *Page) endSearch() { p.phone.searching, p.query = false, "" }
 
 // phoneView draws the page on a phone.
 func (p *Page) phoneView(c *ui.Context, st model.Status, px model.ProxySnapshot, manualNodes []model.ManualNode) {
-	if !st.HasSubscriptions || st.Core != model.CoreRunning {
+	switch {
+	case !st.HasSubscriptions:
+		if p.e.PhoneScroll != nil {
+			// Nothing scrolls: the large title shows.
+			p.e.PhoneScroll(env.Proxies).Y = 0
+		}
+		p.noSubscriptions(c)
+	case st.Core != model.CoreRunning:
 		p.e.Scroll(c, env.Proxies).Grow(1).FillWidth().Children(func() {
 			ui.Column(c).Padding(48, 0, env.PhoneGap, 0).Gap(32).Children(func() {
-				if !st.HasSubscriptions {
-					p.noSubscriptions(c)
-					return
-				}
 				p.chainBanner(c.Key("chains"), st, env.BannerPlace{Gap: 32, Side: env.Sizes(c).PagePad})
 				p.coreStopped(c, st)
 				p.stoppedManualSection(c, manualNodes)
 			})
 		})
-	} else {
+	default:
 		p.phoneList(c, st, px)
 	}
 	p.manualDialogView(c)
