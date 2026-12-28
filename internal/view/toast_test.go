@@ -666,6 +666,89 @@ func TestNoteWaits(t *testing.T) {
 	}
 }
 
+// tabletWindows are a tablet's on its side and upright, without and with its
+// keyboard up.
+var tabletWindows = []struct {
+	w, h int
+	foot float32
+}{{1180, 820, 20}, {1180, 820, 420}, {820, 1180, 20}, {820, 1180, 420}, {744, 1133, 20}, {744, 1133, 380}}
+
+// TestNoteTabletDialog: a card that comes by itself waits for a tablet's dialog
+// too, and so does one that was there before it; both show once it is closed.
+// What answers the user and a deletion show meanwhile, off its buttons and its
+// row to type in.
+func TestNoteTabletDialog(t *testing.T) {
+	for _, size := range tabletWindows {
+		for _, first := range []bool{false, true} {
+			name := fmt.Sprintf("%d×%d, %v from the end, there first %v", size.w, size.h, size.foot, first)
+			_, s, tt := newTabletSketch(t, size.w, size.h)
+			tt.SetInsets(24, 0, size.foot, 0)
+			s.navigate(env.Subs, "")
+			pass(tt, time.Second)
+			down := goneNotice(s)
+			if first {
+				tell(s, tt, down)
+				if !tt.HasText(down.Title) {
+					t.Fatalf("%s: no card: %q", name, tt.Texts())
+				}
+			}
+			click(t, tt, i18n.T("导入"))
+			if err := tt.ChooseMenuItem(i18n.T("从链接导入…")); err != nil {
+				t.Fatal(err)
+			}
+			pass(tt, time.Second)
+			if !first {
+				tell(s, tt, down)
+			}
+			showNote(s, tt, env.Note{Title: "好了"})
+			s.env.Undoable(deletionOf("A", nil).Undo)
+			settleToast(tt)
+			if tt.HasText(down.Title) {
+				t.Errorf("%s: the card shows over the dialog", name)
+			}
+			clear := func(titles ...string) {
+				t.Helper()
+				field, ok := tt.AccessByRole(ui.RoleTextField, i18n.T("订阅链接"))
+				if !ok {
+					t.Fatalf("%s: no dialog: %q", name, tt.Texts())
+				}
+				for _, title := range titles {
+					note := noteOf(t, tt, title).box
+					for what, b := range map[string]ui.Rect{"取消": button(t, tt, i18n.T("取消")), "导入": button(t, tt, i18n.T("导入")), "the field": field.Bounds} {
+						if note.X < b.X+b.W && b.X < note.X+note.W && note.Y < b.Y+b.H && b.Y < note.Y+note.H {
+							t.Errorf("%s: %s at %+v is over %s at %+v", name, title, note, what, b)
+						}
+					}
+				}
+			}
+			clear("好了", "已删除「A」")
+			pass(tt, 10*time.Second)
+			settleToast(tt)
+			showNote(s, tt, failure("失败了")) // the widest there is
+			clear("失败了")
+			pass(tt, 20*time.Second) // of which the card spends none
+			click(t, tt, i18n.T("取消"))
+			pass(tt, time.Second)
+			settleToast(tt)
+			if !tt.HasText(down.Title) {
+				t.Errorf("%s: no card once the dialog is closed: %q", name, tt.Texts())
+			}
+		}
+	}
+}
+
+// TestNoteDesktopDialog: on a computer a card shows while a dialog does.
+func TestNoteDesktopDialog(t *testing.T) {
+	_, s, tt := newSketch(t)
+	s.navigate(env.Proxies, "")
+	tell(s, tt, downNotice())
+	s.showDetail("全文")
+	pass(tt, time.Second)
+	if !tt.HasText("连接已中断") {
+		t.Errorf("the card goes as a dialog opens: %q", tt.Texts())
+	}
+}
+
 // TestNoteKeepsKeyboard: a finger on a notification's button or × leaves the
 // keyboard up: as it went, the notification would move from under the finger.
 func TestNoteKeepsKeyboard(t *testing.T) {

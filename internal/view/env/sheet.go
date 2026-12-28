@@ -30,7 +30,7 @@ const (
 // motionSheetBack brings a sheet back that was not pulled far enough.
 var motionSheetBack = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
 
-// phoneDialog is where the dialog on top of a phone's page is, for NoteRoom.
+// phoneDialog is where the dialog on top of the page is, for NoteRoom.
 type phoneDialog struct {
 	panel   ui.Rect // as the last frame had it; empty for no dialog
 	buttons float32 // where its bottom buttons begin; 0 for none
@@ -68,12 +68,13 @@ func BackShortcut(c *ui.Context, active bool) bool {
 	return c.Root().OverlayShortcut(0, ui.KeyBack)
 }
 
-// NoteRoom returns the function that places a phone's notifications: given how
-// far above the window's end they would end, room, and how high they are
-// together, it returns how far they do. Over a dialog they go above it, or,
-// where it is too tall for that, above its bottom buttons, which must take
-// their taps. Call NoteRoom in every build, after the dialogs.
-func NoteRoom(c *ui.Context) func(room, high float32) float32 {
+// NoteRoom returns the function that places a phone's and a tablet's
+// notifications: given how far above the window's end they would end, room, how
+// high they are together, where they start, left, and how wide they are, 0 for in
+// the middle of a phone, it returns how far they do. Over a dialog they go above
+// it, or, where it is too tall for that, above its bottom buttons, which must
+// take their taps. Call NoteRoom in every build, after the dialogs.
+func NoteRoom(c *ui.Context) func(room, high, left, wide float32) float32 {
 	const gap = 12
 	ms := modalStateOf(c)
 	was := ms.wasOpen
@@ -86,8 +87,10 @@ func NoteRoom(c *ui.Context) func(room, high float32) float32 {
 	*at = phoneDialog{}
 	_, window := c.Size()
 	top, _, _, _ := c.SafeArea()
-	return func(room, high float32) float32 {
+	return func(room, high, left, wide float32) float32 {
 		switch {
+		case wide > 0 && (d.panel.X >= left+wide || d.panel.X+d.panel.W <= left):
+			return room
 		case d.panel.H == 0, window-room <= d.panel.Y, window-room-high >= d.panel.Y+d.panel.H:
 			return room
 		case d.panel.Y-gap-high >= top:

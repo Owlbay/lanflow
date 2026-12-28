@@ -34,6 +34,7 @@ type shownNote struct {
 	undos  []env.Note // the deletions of a Deleted, oldest first
 
 	seen  bool          // it was on the screen
+	under bool          // it was there before the dialog that shows, and waits for its end
 	spent time.Duration // of its time
 	tell  bool          // to be read out as it shows
 	buzz  bool          // to be felt as it shows
@@ -71,6 +72,7 @@ type notes struct {
 	away  awayTime
 
 	place app.NoticePlace // the page shown (saidOn)
+	below bool            // a tablet's dialog shows (under)
 
 	keys noteKeys
 	top  *shownNote // the card that showed in the last build
@@ -210,7 +212,7 @@ func (q *notes) add(n env.Note, notice *app.Notice) {
 	*other = slices.DeleteFunc(*other, same)
 	if i := slices.IndexFunc(*list, same); i >= 0 {
 		old := (*list)[i]
-		next.id, next.face, next.seen = old.id, old.face, old.seen
+		next.id, next.face, next.seen, next.under = old.id, old.face, old.seen, old.under && n.Unasked
 		if old.Level != n.Level {
 			next.face++
 		} else {
@@ -406,13 +408,25 @@ func (q *notes) count(c *ui.Context) {
 	}
 }
 
+// under has the cards that are there as a tablet's dialog opens wait until it is
+// closed. With the keyboard up there is no room for one beside the dialog, or
+// above it.
+func (q *notes) under(dialog bool) {
+	if q.below != dialog {
+		q.below = dialog
+		for _, m := range q.cards {
+			m.under = dialog
+		}
+	}
+}
+
 // showing returns the notes that show, from top to bottom, and how many cards
 // are under the one that does. wait holds back the cards that came by
-// themselves and did not show yet.
+// themselves and did not show yet, and those a dialog came over (under).
 func (q *notes) showing(wait bool) (list []*shownNote, more int) {
 	var card *shownNote
 	for _, m := range q.cards {
-		if wait && m.Unasked && !m.seen {
+		if wait && (m.under || m.Unasked && !m.seen) {
 			continue
 		}
 		if more++; card == nil || rank(m.Level) >= rank(card.Level) {

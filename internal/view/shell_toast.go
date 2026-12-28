@@ -16,16 +16,19 @@ const noteGap = 8 // between two notifications
 // notePlace is how much room a notification has in a window.
 type notePlace struct {
 	width   float32 // of a card, and of a pill at most
-	compact bool    // a card is one row high: the phone lies on its side, or its keyboard is up
+	compact bool    // a card is one row high: there is little height
 	lines   int     // of a compact card's explanation
 }
 
-func (s *Shell) notePlaceOf(c *ui.Context) notePlace {
+// notePlaceOf has cards be one row high on a phone that lies on its side or has
+// its keyboard up, and on a tablet that does both while a dialog shows: a higher
+// one would be over what is typed there.
+func (s *Shell) notePlaceOf(c *ui.Context, dialog bool) notePlace {
 	z := env.Sizes(c)
-	if !env.PhoneUI || !s.env.Phone {
-		return notePlace{width: z.NoteWidth}
-	}
 	w, h := c.Size()
+	if !env.PhoneUI || !s.env.Phone {
+		return notePlace{width: z.NoteWidth, compact: env.PhoneUI && s.env.Touch && dialog && w > h && phoneKeyboard(c), lines: 2}
+	}
 	_, right, _, left := c.SafeArea()
 	if w > h {
 		// Centered in the whole screen: they stay where they are as the phone
@@ -38,12 +41,13 @@ func (s *Shell) notePlaceOf(c *ui.Context) notePlace {
 // toastView builds the window's notifications (shell_notes.go): in the bottom
 // left corner of the page on a computer and a tablet, in line with what the
 // page shows, and in the middle of a phone's screen above its bar of tabs,
-// where the thumb reaches 撤销, above the keyboard, or above the dialog that
-// shows. Build it last: it is over everything else.
+// where the thumb reaches 撤销, or above the keyboard. On both but the computer
+// they stay clear of the dialog that shows. Build it last: it is over
+// everything else.
 func (s *Shell) toastView(c *ui.Context) {
 	q := &s.notes
 	q.saidOn(s.noticePlace(), s.saidHere) // the page has drawn: it knows where it is
-	phone := env.PhoneUI && s.env.Phone
+	phone, touch := env.PhoneUI && s.env.Phone, env.PhoneUI && s.env.Touch
 	// Text being typed keeps ⌘Z for itself.
 	if s.env.CanUndo() && !c.FocusTakesText() && c.Shortcut(ui.Cmd, ui.KeyZ) {
 		s.env.UndoLast()
@@ -51,11 +55,12 @@ func (s *Shell) toastView(c *ui.Context) {
 	}
 	dialog := env.DialogShows(c)
 	q.count(c)
-	list, more := q.showing(phone && dialog)
+	q.under(touch && !phone && dialog)
+	list, more := q.showing(touch && dialog)
 	q.uncover(c, list)
 	list = q.fits(c, list)
 	q.putBack(list)
-	place, room, z := s.notePlaceOf(c), env.NoteRoom(c), env.Sizes(c)
+	place, room, z := s.notePlaceOf(c, dialog), env.NoteRoom(c), env.Sizes(c)
 	var bar ui.Element // whose look the shadows leave alone
 	if phone && !dialog {
 		bar = c.Resolve(s.phoneBar)
@@ -105,14 +110,19 @@ func (s *Shell) toastView(c *ui.Context) {
 			if w, h := c.Size(); w > h {
 				left, right = 0, 0
 			}
-			bottom = room(bottom+z.NoteBottom, high)
+			bottom = room(bottom+z.NoteBottom, high, left, 0)
 			if !dialog {
 				bottom = env.NoteOver(c, bottom, high, left, 0)
 			}
 			box.AlignItems(ui.Center).Padding(0, right, bottom, left)
 		} else {
 			left = env.NavWidth(c) + z.PagePad
-			bottom = env.NoteOver(c, bottom+z.NoteBottom, high, left, wide)
+			bottom += z.NoteBottom
+			if touch && dialog {
+				bottom = room(bottom, high, left, wide)
+			} else {
+				bottom = env.NoteOver(c, bottom, high, left, wide)
+			}
 			box.AlignItems(ui.Start).Padding(0, z.PagePad, bottom, left)
 		}
 		if high > window-top-bottom {
