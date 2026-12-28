@@ -38,6 +38,11 @@ var load = sync.OnceValue(func() *coreText {
 		h, _ := purego.Dlopen(frameworks+name+".framework/"+name, purego.RTLD_LAZY|purego.RTLD_GLOBAL)
 		return h
 	}
+	if runtime.GOOS != "ios" {
+		// Before any font is made: those made without AppKit are not NSFonts,
+		// and it throws once it is loaded and comes upon them.
+		open("AppKit")
+	}
 	cf, ct, cg := open("CoreFoundation"), open("CoreText"), open("CoreGraphics")
 	if cf == 0 || ct == 0 || cg == 0 {
 		return nil
