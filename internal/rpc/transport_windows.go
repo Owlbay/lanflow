@@ -135,9 +135,65 @@ func impersonatePipeClientSID(h windows.Handle) (string, error) {
 	return tu.User.Sid.String(), nil
 }
 
-// verifyServer checks the server process on a client-side pipe handle.
+// verifyServer checks the server process on a client-side pipe handle. An
+// ordinary process may not read the token of an elevated one, also not of the
+// same user (a service left elevated by the version before): then, and only
+// then, the pipe's owner and the server's program are checked instead.
 func verifyServer(conn net.Conn) error {
-	return verifyPipePID(conn, windows.GetNamedPipeServerProcessId)
+	err := verifyPipePID(conn, windows.GetNamedPipeServerProcessId)
+	var closed *tokenDenied
+	if errors.As(err, &closed) {
+		return verifyClosedServer(conn, closed.pid)
+	}
+	return err
+}
+
+// tokenDenied is the refusal to open the token of the peer process.
+type tokenDenied struct {
+	pid uint32
+	err error
+}
+
+func (e *tokenDenied) Error() string {
+	return fmt.Sprintf(i18n.T("无法检查对端进程 %d: %v"), e.pid, e.err)
+}
+
+// verifyClosedServer accepts the server pid when the pipe object is owned by
+// the current user or Administrators (who owns what an elevated process of
+// theirs creates) and pid runs this very program. Whatever cannot be told
+// refuses.
+func verifyClosedServer(conn net.Conn, pid uint32) error {
+	fc, ok := conn.(interface{ Fd() uintptr })
+	if !ok {
+		return errors.New(i18n.T("无法获取管道句柄"))
+	}
+	fail := func(err error) error { return fmt.Errorf(i18n.T("无法检查对端进程 %d: %w"), pid, err) }
+	sd, err := windows.GetSecurityInfo(windows.Handle(fc.Fd()), windows.SE_KERNEL_OBJECT, windows.OWNER_SECURITY_INFORMATION)
+	if err != nil {
+		return fail(err)
+	}
+	owner, _, err := sd.Owner()
+	if err != nil {
+		return fail(err)
+	}
+	if owner == nil {
+		return fail(windows.ERROR_INVALID_OWNER)
+	}
+	want, err := currentSID()
+	if err != nil {
+		return fail(err)
+	}
+	if owner.String() != want && !owner.IsWellKnown(windows.WinBuiltinAdministratorsSid) {
+		return fmt.Errorf(i18n.T("对端进程 %d 属于 %s，不是当前用户"), pid, owner.String())
+	}
+	exe, err := pidExe(int(pid))
+	if err != nil {
+		return fail(err)
+	}
+	if !sameExe(exe, selfExe()) {
+		return fmt.Errorf(i18n.T("对端进程 %d 运行的不是本程序：%s"), pid, exe)
+	}
+	return nil
 }
 
 func verifyPipePID(conn net.Conn, getPID func(windows.Handle, *uint32) error) error {
@@ -153,8 +209,11 @@ func verifyPipePID(conn net.Conn, getPID func(windows.Handle, *uint32) error) er
 	if err != nil {
 		return err
 	}
-	got, err := processSID(pid)
+	got, err := serverSID(pid)
 	if err != nil {
+		if errors.Is(err, windows.ERROR_ACCESS_DENIED) {
+			return &tokenDenied{pid: pid, err: err}
+		}
 		return fmt.Errorf(i18n.T("无法检查对端进程 %d: %w"), pid, err)
 	}
 	if got != want {
@@ -205,6 +264,9 @@ func FakeEndpoint() string {
 	}
 	return `\\.\pipe\lanflow-fake-` + sid
 }
+
+// serverSID is processSID (a variable for tests).
+var serverSID = processSID
 
 func processSID(pid uint32) (string, error) {
 	proc, err := windows.OpenProcess(windows.PROCESS_QUERY_LIMITED_INFORMATION, false, pid)

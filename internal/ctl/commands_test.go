@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -21,21 +22,24 @@ import (
 )
 
 func TestParseArgs(t *testing.T) {
+	if want := fmt.Sprintf("单次调用超时，默认 %d\n", int(Timeout.Seconds())); !strings.Contains(usage, want) {
+		t.Errorf("the usage does not say %q", want)
+	}
 	cases := []struct {
 		name string
 		args []string
 		want opts
 		err  string
 	}{
-		{"defaults", []string{"status"}, opts{format: "json", timeout: 120 * time.Second, args: []string{"status"}}, ""},
+		{"defaults", []string{"status"}, opts{format: "json", timeout: 180 * time.Second, args: []string{"status"}}, ""},
 		{"key=value", []string{"sub", "add", "x", "--name=我的", "--format=table", "--timeout=5"},
 			opts{format: "table", timeout: 5 * time.Second, name: "我的", args: []string{"sub", "add", "x"}}, ""},
 		{"key value", []string{"--format", "table", "--name", "a b", "sub", "list"},
-			opts{format: "table", timeout: 120 * time.Second, name: "a b", args: []string{"sub", "list"}}, ""},
+			opts{format: "table", timeout: 180 * time.Second, name: "a b", args: []string{"sub", "list"}}, ""},
 		{"flags", []string{"--reveal", "--dry-run", "--all", "--use", "--run", "diag"},
-			opts{format: "json", timeout: 120 * time.Second, reveal: true, dryRun: true, all: true, use: true, run: true, args: []string{"diag"}}, ""},
-		{"help", []string{"status", "--help"}, opts{format: "json", timeout: 120 * time.Second, args: []string{"help", "status"}}, ""},
-		{"a lone dash is an argument", []string{"sub", "add", "-"}, opts{format: "json", timeout: 120 * time.Second, args: []string{"sub", "add", "-"}}, ""},
+			opts{format: "json", timeout: 180 * time.Second, reveal: true, dryRun: true, all: true, use: true, run: true, args: []string{"diag"}}, ""},
+		{"help", []string{"status", "--help"}, opts{format: "json", timeout: 180 * time.Second, args: []string{"help", "status"}}, ""},
+		{"a lone dash is an argument", []string{"sub", "add", "-"}, opts{format: "json", timeout: 180 * time.Second, args: []string{"sub", "add", "-"}}, ""},
 		{"missing value", []string{"status", "--format"}, opts{}, "--format 需要一个值"},
 		{"bad format", []string{"--format", "yaml"}, opts{}, "json 或 table"},
 		{"bad timeout", []string{"--timeout", "0"}, opts{}, "正整数"},

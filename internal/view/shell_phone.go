@@ -33,6 +33,9 @@ func (s *Shell) phoneTab() env.Page { return phoneTabOf(s.page) }
 // phonePushed reports whether what shows was pushed over a tab's first level,
 // and so has a back button.
 func (s *Shell) phonePushed() bool {
+	if s.msgs.page {
+		return true
+	}
 	if s.phoneHub {
 		return false
 	}
@@ -64,6 +67,8 @@ func (s *Shell) phoneTitle() string {
 		return title
 	}
 	switch {
+	case s.msgs.page:
+		return i18n.T("消息|页")
 	case s.phoneHub:
 		return i18n.T("更多")
 	case s.page == env.Settings && s.args[env.Settings] == "proxy:app-proxy":
@@ -77,6 +82,9 @@ func (s *Shell) phoneTitle() string {
 // phoneKey names what shows, for its scroll state and its container's key:
 // each keeps its own scroll position and focus.
 func (s *Shell) phoneKey() env.Page {
+	if s.msgs.page {
+		return phoneMsgsPage
+	}
 	if s.phoneHub {
 		return phoneMorePage
 	}
@@ -133,6 +141,7 @@ func (s *Shell) phoneBack() bool {
 // phoneShowHub shows 更多's list. The page under it stays the shell's page when
 // it is one of 更多's, but frees what it keeps for drawing.
 func (s *Shell) phoneShowHub() {
+	s.closeMessages()
 	// 设置 opens on its sections, not on what a row of 更多 pushed at once.
 	if sub, ok := s.phoneSub(); ok && s.more().direct {
 		sub.PhonePop()
@@ -151,6 +160,7 @@ func (s *Shell) phoneShowHub() {
 // the list it is on, whose search starts empty the next time.
 func (s *Shell) phoneNavigate(env.Page) {
 	m := s.more()
+	s.msgs.page = false
 	s.phoneHub, m.direct, m.query = false, false, ""
 }
 
@@ -182,6 +192,9 @@ func (s *Shell) phoneView(c *ui.Context) {
 	s.shown.Store(key)
 	room := phoneBarRoom(c)
 	ui.Column(c).Fill().Background(env.Tokens(c).Bg).Children(func() {
+		if s.msgs.page {
+			s.messagesSide(c)
+		}
 		s.phoneTopBar(c)
 		// Keyed as the page is on a tablet (View), so that it keeps its scroll
 		// position and focus as the layout changes.
@@ -192,7 +205,9 @@ func (s *Shell) phoneView(c *ui.Context) {
 		}
 		content.Children(func() {
 			under := env.PhoneContent(c, room, func() {
-				if s.phoneHub {
+				if s.msgs.page {
+					s.phoneMessages(c)
+				} else if s.phoneHub {
 					s.more().View(c)
 				} else if p := s.getPage(s.page); p != nil {
 					p.View(c)
@@ -205,6 +220,8 @@ func (s *Shell) phoneView(c *ui.Context) {
 		s.phoneBottomBar(c)
 	})
 	s.dialogs(c, st)
+	s.leaveDialog(c)
+	s.consentDialog(c)
 	// Android's back: only taken while there is somewhere to go back to and
 	// no dialog or sheet is open, so that on 概览 it leaves the app.
 	if env.BackShortcut(c, s.phoneCanBack()) {
@@ -323,7 +340,20 @@ type phoneTabItem struct {
 	Label, Icon string
 	// Badge is a mark on the icon, and Note what it means, for screen readers.
 	Badge, Note string
+	// Dot is a dot in place of the Badge: orange while HTTPS decryption runs,
+	// as in a tablet's sidebar, red for what waits for the user, in the accent
+	// color for what is new.
+	Dot phoneDot
 }
+
+type phoneDot uint8
+
+const (
+	dotNone phoneDot = iota
+	dotDecrypting
+	dotPending
+	dotUnread
+)
 
 // phoneButtons are the bottom bar's tabs.
 func (s *Shell) phoneButtons() []phoneTabItem {
@@ -334,13 +364,18 @@ func (s *Shell) phoneButtons() []phoneTabItem {
 			continue
 		}
 		items[i].Label, items[i].Icon = i18n.T("更多"), "apps"
+		msgs := s.messages()
 		switch v := s.newVersion(); {
 		case s.sbCap.Enabled:
 			// HTTPS decryption runs (docs/capture.md §7.2): the safety notice
 			// goes before a new version's.
-			items[i].Badge, items[i].Note = "•", i18n.T("解密中")
+			items[i].Dot, items[i].Note = dotDecrypting, i18n.T("解密中")
+		case len(msgs.Pending) > 0:
+			items[i].Dot, items[i].Note = dotPending, pendingText(msgs)
 		case v != "":
 			items[i].Badge, items[i].Note = "NEW", i18n.Tf("Lanflow 有新版本 %s", v) // specs/update-notes-dialog §4
+		case msgs.UnreadRecent():
+			items[i].Dot, items[i].Note = dotUnread, i18n.T("未读")
 		}
 	}
 	return items
@@ -383,6 +418,7 @@ func (s *Shell) phoneBottomBar(c *ui.Context) {
 	k := env.Tokens(c)
 	_, right, bottom, left := c.SafeArea()
 	bar := ui.Row(c.Key("phone:tabs")).Background(k.Card).AlignItems(ui.Center).Role(ui.RoleTabList).Label(i18n.T("页面"))
+	bar.Bind(&s.phoneBar)
 	if env.Material() {
 		// Its ground covers the screen's edges, on its side too, its tabs do not.
 		env.Elevate(c, bar, env.ElevCard).Shrink(0).Padding(8, 8+right, 8+bottom, 8+left).Margin(0, -right, -bottom, -left)
@@ -409,6 +445,16 @@ func (s *Shell) phoneBottomBar(c *ui.Context) {
 						// From the icon's upper corner outward.
 						env.Text(c, env.TextCode, b.Badge).Absolute().Top(-4).Left(env.TabIcon - 6).PaddingX(4).Radius(env.RadiusFull).
 							Background(k.BadFill).TextColor(k.OnDanger).NoWrap()
+					}
+					if b.Dot != dotNone {
+						color := k.BadFill
+						switch b.Dot {
+						case dotDecrypting:
+							color = k.Warn
+						case dotUnread:
+							color = k.Accent
+						}
+						ui.Box(c).Size(unreadDot, unreadDot).Absolute().Top(-1).Left(env.TabIcon - 2).Radius(env.RadiusFull).Background(color)
 					}
 				})
 				env.Text(c, env.TextTabBar, b.Label).NoWrap()

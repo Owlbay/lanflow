@@ -107,7 +107,7 @@ func NewBackupMasterKey(passphrase string) (masterKey, masterSalt []byte, err er
 // DeriveBackupMasterKey derives a 32-byte Argon2id master key from passphrase
 // and masterSalt using the default KDF parameters (time=3, memory=64 MiB, threads=4).
 func DeriveBackupMasterKey(passphrase string, salt []byte) ([]byte, error) {
-	return DeriveBackupMasterKeyWithParams(passphrase, salt, defaultTime, defaultMemoryKiB, defaultThreads)
+	return DeriveBackupMasterKeyWithParams(passphrase, salt, newCost.time, newCost.memoryKiB, newCost.threads)
 }
 
 // DeriveBackupMasterKeyWithParams derives a 32-byte Argon2id master key using
@@ -153,9 +153,9 @@ func SealBackupEnvelope(plaintext []byte, masterKey []byte, masterSalt []byte) (
 		Format:     BackupEnvelopeFormat,
 		V:          BackupEnvelopeVersion,
 		KDF:        KDFArgon2id,
-		Time:       defaultTime,
-		MemoryKiB:  defaultMemoryKiB,
-		Threads:    defaultThreads,
+		Time:       newCost.time,
+		MemoryKiB:  newCost.memoryKiB,
+		Threads:    newCost.threads,
 		MasterSalt: base64.StdEncoding.EncodeToString(masterSalt),
 		BackupSalt: base64.StdEncoding.EncodeToString(backupSalt),
 		Nonce:      base64.StdEncoding.EncodeToString(nonce),

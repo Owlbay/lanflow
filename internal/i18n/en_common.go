@@ -17,7 +17,6 @@ func init() {
 			"Mihomo 内核意外退出": "The Mihomo core quit unexpectedly",
 			"超时":            "Timeout",
 			"读取文件失败：%v":     "Failed to read the file: %v",
-			"配置无法使用":        "Config Cannot Be Used",
 			"。":             ".",
 			"%s：%s":         "%s: %s",
 			"WebDAV 地址须是以 http:// 或 https:// 开头的完整地址": "The WebDAV URL must be a full URL starting with http:// or https://",

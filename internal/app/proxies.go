@@ -297,7 +297,7 @@ func (s *Service) refreshProxiesCtx(parent context.Context) {
 	fallbackNotices := s.collectFixedFallbackNoticesLocked(s.state.proxies, s.state.rawProxy, providersReady)
 	s.mu.Unlock()
 	for _, n := range fallbackNotices {
-		s.notify(n)
+		s.Raise(n)
 	}
 	if changed {
 		s.rebuildRoutes()
@@ -388,11 +388,8 @@ func (s *Service) collectFixedFallbackNoticesLocked(snap model.ProxySnapshot, ra
 				s.state.fixedFallbackLast = map[string]fixedFallbackStamp{}
 			}
 			s.state.fixedFallbackLast[g.Name] = fixedFallbackStamp{fixed: fixed, at: now}
-			notices = append(notices, Notice{
-				Kind:   "toast",
-				Title:  i18n.Tf("「%s」固定节点不可用", g.Name),
-				Detail: i18n.Tf("已固定节点「%s」当前不可用，暂自动回退到「%s」。", fixed, g.Now),
-			})
+			notices = append(notices, NewNotice(EvFixedSwitched,
+				i18n.Tf("「%s」已改用 %s", g.Name, g.Now), i18n.Tf("固定的 %s 不可用。", fixed)).About(g.Name))
 		}
 	}
 	for name := range s.state.fixedFallbackNotified {
@@ -828,8 +825,7 @@ func (s *Service) TestGroupDelay(group string) error {
 	if !found {
 		return fmt.Errorf(i18n.T("没有找到代理组「%s」"), group)
 	}
-	s.testNodes(members)
-	return nil
+	return s.testAll(members)
 }
 
 // TestProxyDelay tests one node; for a group it tests all the group's
@@ -845,7 +841,13 @@ func (s *Service) TestProxyDelay(name string) error {
 		names = []string{name}
 	}
 	// A timeout is reported by the delay (超时), not as an action failure.
-	s.testNodes(names)
+	return s.testAll(names)
+}
+
+func (s *Service) testAll(names []string) error {
+	if !s.testNodes(names) {
+		return ErrDelayTestsCancelled
+	}
 	return nil
 }
 
@@ -864,16 +866,14 @@ func (s *Service) TestAllDelays() error {
 	}
 	s.mu.Unlock()
 	sort.Strings(names)
-	if !s.testNodes(names) {
-		return ErrDelayTestsCancelled
-	}
-	return nil
+	return s.testAll(names)
 }
 
 // ---- proxy providers (代理集合) ----
 
 // refreshProxyProvidersCtx reloads GET /providers/proxies, bounded by
-// parent (nil = rootCtx); it emits only when the providers changed.
+// parent (nil = rootCtx); it emits only when the providers changed, or
+// whether they could be read (ProxySnapshot.ProvidersRead).
 // 返回值用于确认本轮成员清单是否可用于判定固定节点已从订阅中消失。
 func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	if !s.running() {
@@ -884,8 +884,12 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	cancel()
 	if err != nil {
 		s.mu.Lock()
+		changed := s.state.pprovsOK
 		s.state.pprovsOK = false
 		s.mu.Unlock()
+		if changed {
+			s.em.emit(TopicProxies)
+		}
 		return false
 	}
 	provs := make([]model.ProxyProvider, 0, len(raw))
@@ -904,7 +908,7 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	}
 	sort.Slice(provs, func(i, j int) bool { return provs[i].Name < provs[j].Name })
 	s.mu.Lock()
-	changed := !proxyProvidersEqual(provs, s.state.pprovs)
+	changed := !s.state.pprovsOK || !proxyProvidersEqual(provs, s.state.pprovs)
 	s.state.pprovs, s.state.pprovsOK = provs, true
 	s.mu.Unlock()
 	if changed {
@@ -913,16 +917,27 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	return true
 }
 
-// ProxyProviders returns the proxy-providers with their busy flags.
+// ownProvider reports whether p is none of the user's: the core lists as
+// "Compatible" the configuration itself, under its reserved name, and what
+// Lanflow's hidden group has (docs/exit-map.md §3.2).
+func ownProvider(p model.ProxyProvider) bool {
+	return strings.EqualFold(p.VehicleType, "Compatible") && (p.Name == "default" || p.Name == probeGroup)
+}
+
+// ProxyProviders returns the proxy-providers with their busy flags, without
+// ownProvider's.
 func (s *Service) ProxyProviders() []model.ProxyProvider {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]model.ProxyProvider, len(s.state.pprovs))
-	for i, p := range s.state.pprovs {
+	out := make([]model.ProxyProvider, 0, len(s.state.pprovs))
+	for _, p := range s.state.pprovs {
+		if ownProvider(p) {
+			continue
+		}
 		p.Proxies = append([]string(nil), p.Proxies...)
 		p.Updating = s.state.pprovBusy[p.Name] == "update"
 		p.Checking = s.state.pprovBusy[p.Name] == "check"
-		out[i] = p
+		out = append(out, p)
 	}
 	return out
 }

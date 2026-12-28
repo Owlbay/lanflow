@@ -108,7 +108,7 @@ func (p *Page) aggLeft(c *ui.Context, subs []model.Subscription) {
 // aggError says, over a column's buttons, what keeps the form from being built
 // or saved: outside the scrolling body, to be seen wherever that is.
 func (p *Page) aggError(c *ui.Context) {
-	if err := p.agg.err; err != "" {
+	if err := p.agg.wrong(); err != "" {
 		ui.Scroll(c.Key("agg-err")).FillWidth().MaxHeight(140).Shrink(0).Children(func() { p.e.Kit.Banner(c, "error", err, nil) })
 	}
 }
@@ -220,7 +220,7 @@ func (p *Page) aggSourceCards(c *ui.Context, subs []model.Subscription) {
 				b := env.Button(c, env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: name}).Shrink(0)
 				env.Menu(c, b, func(m *ui.Menu) { p.sourceMenu(m, i, &act) }, env.MenuOptions{End: true})
 			})
-			p.aggSourceBody(c, f, choices, false)
+			p.aggSourceBody(c, f, choices)
 		})
 	}
 	if act != nil {
@@ -238,29 +238,11 @@ const (
 	aggAreaMax = 1200
 )
 
-// aggSourceArea draws the text area of a source: in a card, lines high
-// with a handle below that changes its height; in the large editor, as
-// high as the window allows.
-func (p *Page) aggSourceArea(c *ui.Context, key string, value *string, f *aggSrcForm, large bool, lines int, label, placeholder string) {
+// aggSourceArea draws the text area of a source in its card, lines high with a
+// handle below that changes its height.
+func (p *Page) aggSourceArea(c *ui.Context, key string, value *string, f *aggSrcForm, lines int, label, placeholder string) {
 	k := env.Tokens(c)
 	area := aggArea(c, key, value, label, placeholder)
-	if large {
-		// What the dialog's other rows take, the hint of 节点链接 included.
-		reserve := float32(190)
-		if w, _ := c.Size(); w > 0 && w < 640 {
-			reserve = 290
-		}
-		if env.PhoneUI && p.e.Phone {
-			reserve = 340 // its inputs are higher
-		}
-		area.AutoFocus().MinHeight(0).Shrink(1)
-		if p.agg.dlg.srcBig {
-			area.Grow(1)
-		} else {
-			area.Height(env.DialogMaxHeight(c, reserve))
-		}
-		return
-	}
 	if f.height > 0 {
 		area.Height(f.height)
 	} else {
@@ -322,19 +304,18 @@ func aggSubNote() string {
 	return i18n.T("使用它上次下载的内容，要拿新节点请先更新它。")
 }
 
-// aggSourceBody draws the input of a source for its kind, in its card or
-// in the large editor (展开编辑).
-func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, choices []subChoice, large bool) {
+// aggSourceBody draws the input of a source for its kind, in its card.
+func (p *Page) aggSourceBody(c *ui.Context, f *aggSrcForm, choices []subChoice) {
 	switch aggKinds[f.kind] {
 	case model.AggSourceURL:
 		aggInput(c, "url", &f.url, i18n.T("订阅链接"), "https://example.com/sub?token=xxx").Keyboard(ui.KeyboardURL).
 			Autocorrect(false).Capitalize(ui.CapitalizeNone)
 	case model.AggSourceYAML:
-		p.aggSourceArea(c, "yaml", &f.yaml, f, large, 6, i18n.T("YAML 配置"),
+		p.aggSourceArea(c, "yaml", &f.yaml, f, 6, i18n.T("YAML 配置"),
 			aggYAMLExample())
 	case model.AggSourceLinks:
 		// Tall enough for the example of every scheme.
-		p.aggSourceArea(c, "links", &f.links, f, large, 10, i18n.T("节点链接"),
+		p.aggSourceArea(c, "links", &f.links, f, 10, i18n.T("节点链接"),
 			aggLinksExample)
 		aggNote(c, aggLinksNote())
 	case model.AggSourceSub:
@@ -486,7 +467,7 @@ func (p *Page) aggNodes(c *ui.Context) {
 				item.TextColor(env.Tokens(c).Muted)
 			}
 			item.Children(func() {
-				k.Tag(c, strings.ToUpper(n.Type), "gray")
+				k.Tag(c, env.ProtoName(strings.ToUpper(n.Type)), "gray")
 				env.NodeName(c, env.Text(c, env.TextBody, n.Name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(n.Name)
 				if n.Relay != "" {
 					k.Tag(c, "⇢ "+n.Relay, "accent")
@@ -702,16 +683,16 @@ func (p *Page) aggCustomRules(c *ui.Context) {
 			}
 		})
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			env.Select(c.Key("rt"), i18n.T("规则类型"), &d.ruleType, profile.AggregateRuleTypes())
+			pickButton(c.Key("rt"), i18n.T("规则类型"), &d.ruleType, profile.AggregateRuleTypes())
 			aggGrow(c, "rv", 140, func() {
-				aggInput(c, "rv", &d.ruleValue, i18n.T("规则值"), i18n.T("规则值，例如 example.com"))
+				env.Input(c.Key("rv"), &d.ruleValue, d.ruleWrong()).Label(i18n.T("规则值")).Placeholder(i18n.T("规则值，例如 example.com"))
 			})
 		})
 		if d.ruleType == model.AggRuleIPCIDR || d.ruleType == model.AggRuleIPCIDR6 {
 			option(c, &d.ruleNoRes, "no-resolve", false)
 		}
 		ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-			env.Select(c.Key("rtg"), i18n.T("目标代理组"), &d.ruleTarget, labels)
+			pickButton(c.Key("rtg"), i18n.T("目标代理组"), &d.ruleTarget, labels)
 			ui.Spacer(c)
 			if aggButton(c, "plus", i18n.T("添加规则"), false, false).Clicked() {
 				p.addManualRule(labels, ids)

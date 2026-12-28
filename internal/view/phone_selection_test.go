@@ -53,7 +53,7 @@ func middle(tt *ui.Tester, r ui.Rect, x, y float32) ui.Point {
 	return ui.Point{X: float32(sx/sum) / s, Y: float32(sy/sum) / s}
 }
 
-func red(c color.RGBA) bool { return c.R > 180 && c.G < 100 && c.B < 100 }
+func orange(c color.RGBA) bool { return c.R > 200 && c.G > 120 && c.G < 180 && c.B < 100 }
 
 // near allows for antialiasing: a pixel at scale 2.
 func near(a, b float32) bool { return a-b < 0.6 && b-a < 0.6 }
@@ -86,7 +86,7 @@ func TestPhoneTabsStayPut(t *testing.T) {
 				x, y := r.X+r.W/2, r.Y+r.H-3
 				p.icon = middle(tt, ui.Rect{X: x - env.TabIcon/2, Y: r.Y + 7, W: env.TabIcon, H: env.TabIcon}, x, y)
 				p.label = middle(tt, ui.Rect{X: x - 18, Y: r.Y + 34, W: 36, H: 16}, x, y)
-				p.badge = box(tt, r, red)
+				p.badge = box(tt, r, orange)
 				return p
 			}
 			for i, tab := range tabs {
@@ -99,7 +99,7 @@ func TestPhoneTabsStayPut(t *testing.T) {
 				if !near(on.label.X, off.label.X) || !near(on.label.Y, off.label.Y) {
 					t.Errorf("%s: the label is at %v chosen, at %v else", tab.Label, on.label, off.label)
 				}
-				if tab.Badge == "" {
+				if tab.Dot == dotNone {
 					if !near(on.icon.X, off.icon.X) || !near(on.icon.Y, off.icon.Y) {
 						t.Errorf("%s: the icon is at %v chosen, at %v else", tab.Label, on.icon, off.icon)
 					}
@@ -109,8 +109,8 @@ func TestPhoneTabsStayPut(t *testing.T) {
 					t.Errorf("%s: the badge is at %v chosen, at %v else", tab.Label, on.badge, off.badge)
 				}
 			}
-			if tabs[len(tabs)-1].Badge == "" {
-				t.Error("更多 has no badge")
+			if tabs[len(tabs)-1].Dot != dotDecrypting {
+				t.Error("更多 has no mark")
 			}
 		})
 	}

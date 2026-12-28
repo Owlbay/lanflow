@@ -5,14 +5,16 @@
 //
 //	lanflow-helper run                                     service entry (launchd / SCM)
 //	lanflow-helper install --core <path> --core-sha256 <hex> --data-dir <dir> --uid <uid|sid> [--allow-downgrade]
+//	lanflow-helper register --core <path> --core-sha256 <hex> --data-dir <dir> --uid <uid|sid> [--keep <path>]
 //	lanflow-helper uninstall
 //	lanflow-helper version
 //
-// install and uninstall must run elevated; the app invokes them through
+// register adds a core to the installed helper without restarting it. install,
+// register and uninstall must run elevated; the app invokes them through
 // osascript (macOS) or ShellExecute "runas" (Windows). --core names a file
-// the user can rewrite, so install only accepts a copy with the digest the
-// app took before asking for administrator rights (--core-sha256), and
-// refuses to run without one.
+// the user can rewrite, so install and register only accept a copy with the digest
+// the app took before asking for administrator rights (--core-sha256), and
+// refuse to run without one.
 package main
 
 import (
@@ -22,8 +24,10 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"runtime/debug"
+	"syscall"
 
 	"lanflow/internal/platform/helper/protocol"
 	"lanflow/internal/platform/helper/service"
@@ -38,6 +42,11 @@ func main() {
 		os.Exit(2)
 	}
 	ctx := context.Background()
+	if os.Args[1] != "run" {
+		// Lanflow may be gone, and with it who reads stderr: a line written
+		// there must not kill what is replacing files as root.
+		signal.Ignore(syscall.SIGPIPE)
+	}
 	var err error
 	switch os.Args[1] {
 	case "version", "-v", "--version":
@@ -65,6 +74,17 @@ func main() {
 		} else {
 			logger.Printf("install ok")
 		}
+	case "register":
+		o, keep, perr := parseRegister(os.Args[2:], os.Stderr)
+		if perr != nil {
+			os.Exit(2)
+		}
+		logger, closeLog := openLogger(filepath.Join(service.LogDir, "install.log"))
+		defer closeLog()
+		logger.Printf("register %s core=%s sha256=%s dataDir=%s uid=%s keep=%s", version, o.CoreBin, o.CoreSHA256, o.DataDir, o.UID, keep)
+		if err = service.Register(ctx, o, keep, logger.Printf); err != nil {
+			logger.Printf("register failed: %v", err)
+		}
 	case "uninstall":
 		logger, closeLog := openLogger(filepath.Join(service.LogDir, "install.log"))
 		logger.Printf("uninstall %s", version)
@@ -89,20 +109,35 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprintln(os.Stderr, "usage: lanflow-helper run | install --core <path> --core-sha256 <hex> --data-dir <dir> --uid <uid> [--allow-downgrade] | uninstall | version")
+	fmt.Fprintln(os.Stderr, "usage: lanflow-helper run | install --core <path> --core-sha256 <hex> --data-dir <dir> --uid <uid> [--allow-downgrade] | register --core <path> --core-sha256 <hex> --data-dir <dir> --uid <uid> [--keep <path>] | uninstall | version")
 }
 
 // parseInstall reads the arguments of `lanflow-helper install`; flag
 // errors go to errOut. Values are checked by service.Install.
 func parseInstall(args []string, errOut io.Writer) (service.InstallOptions, error) {
-	fs := flag.NewFlagSet("install", flag.ContinueOnError)
+	return parseCore("install", args, errOut, func(fs *flag.FlagSet, o *service.InstallOptions) {
+		fs.BoolVar(&o.AllowDowngrade, "allow-downgrade", false, "replace a newer installed helper")
+	})
+}
+
+// parseRegister is parseInstall for `lanflow-helper register`.
+func parseRegister(args []string, errOut io.Writer) (o service.InstallOptions, keep string, err error) {
+	o, err = parseCore("register", args, errOut, func(fs *flag.FlagSet, _ *service.InstallOptions) {
+		fs.StringVar(&keep, "keep", "", "registered core to keep beside the new one")
+	})
+	return o, keep, err
+}
+
+// parseCore reads what install and register share, and what more adds.
+func parseCore(name string, args []string, errOut io.Writer, more func(*flag.FlagSet, *service.InstallOptions)) (service.InstallOptions, error) {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
 	fs.SetOutput(errOut)
 	var o service.InstallOptions
+	more(fs, &o)
 	fs.StringVar(&o.CoreBin, "core", "", "Mihomo binary to allow")
 	fs.StringVar(&o.CoreSHA256, "core-sha256", "", "hex SHA-256 the copied Mihomo binary must have")
 	fs.StringVar(&o.DataDir, "data-dir", "", "user's Lanflow data directory")
 	fs.StringVar(&o.UID, "uid", "", "installing user's uid (macOS) or SID (Windows)")
-	fs.BoolVar(&o.AllowDowngrade, "allow-downgrade", false, "replace a newer installed helper")
 	if err := fs.Parse(args); err != nil {
 		return service.InstallOptions{}, err
 	}

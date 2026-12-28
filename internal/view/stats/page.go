@@ -270,9 +270,9 @@ func (p *Page) sortItem(m *ui.Menu, label string, order ui.SortOrder) {
 
 func (p *Page) reset() {
 	e := p.e
-	e.Confirm(i18n.T("重置统计？"), i18n.T("将删除所有已记录的流量统计，且无法恢复。"), i18n.T("重置"), true, func() {
+	e.Confirm(i18n.T("重置统计？"), i18n.T("会删除全部流量记录，无法恢复。"), i18n.T("重置"), true, func() {
 		p.selectedBar = -1
-		e.Run(e.API.ResetTrafficStats, "")
+		e.Try(i18n.T("统计没有重置"), e.API.ResetTrafficStats, nil)
 	})
 }
 
@@ -300,7 +300,7 @@ func exportTrafficStats(e *env.Env, rangeKey, format string) {
 	if filepath.Ext(path) == "" {
 		path += "." + ext
 	}
-	e.Run(func() error {
+	e.Try(i18n.T("流量统计没有导出"), func() error {
 		data, err := e.API.ExportTrafficStats(rangeKey, format)
 		if err != nil {
 			e.DropTemp(path)
@@ -310,9 +310,8 @@ func exportTrafficStats(e *env.Env, rangeKey, format string) {
 			e.DropTemp(path)
 			return err
 		}
-		e.ShowSaved(path)
 		return nil
-	}, i18n.Tf("已导出到 %s", filepath.Base(path)))
+	}, func() { e.Exported("", path) })
 }
 
 func (p *Page) selectBar(idx int) {
@@ -394,7 +393,7 @@ func (p *Page) activeDim() model.StatsDimension {
 // room for, which a finger cannot point at.
 func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, r row) {
 	e := p.e
-	env.Item(m, rowDetails(r)).Disabled(true)
+	env.MenuText(m, rowDetails(r))
 	if env.Item(m, i18n.T("复制名称")).Chosen() {
 		c.WriteClipboard(r.name)
 		e.Toast(i18n.T("已复制"), false)

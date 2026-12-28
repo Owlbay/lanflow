@@ -2,7 +2,6 @@ package lanflow.internal.platform.tunnel.android
 
 import android.Manifest
 import android.annotation.SuppressLint
-import android.app.Activity
 import android.content.Intent
 import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
@@ -36,21 +35,17 @@ fun makeVPN(): VPN {
 }
 
 private class AndroidVPN : VPN {
+    override suspend fun permission(): String = withContext(Dispatchers.Default) { VpnPermission.state(Native.context) }
+
+    override suspend fun ready(): Boolean = withContext(Dispatchers.Main) { VpnPermission.ready(Native.context) }
+
+    override suspend fun openVPNSettings() = withContext(Dispatchers.Main) {
+        val intent = Intent(Settings.ACTION_VPN_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        (PluginHost.activity ?: Native.context).startActivity(intent)
+    }
+
     override suspend fun prepare(): Boolean = withContext(Dispatchers.Main) {
-        val intent = android.net.VpnService.prepare(Native.context)
-        val granted = if (intent == null) {
-            true
-        } else {
-            suspendCancellableCoroutine { k ->
-                PluginHost.startForResult(intent) { code, _ -> if (k.isActive) k.resume(code == Activity.RESULT_OK) }
-            }
-        }
-        if (granted && Build.VERSION.SDK_INT >= 33) {
-            // The foreground notice; the VPN runs without it, so the start
-            // does not wait for the answer (the core's start has a deadline).
-            PluginHost.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS)) {}
-        }
-        granted
+        VpnPermission.ask(Native.context)
     }
 
     override suspend fun start(cfg: Config): Long {
@@ -173,6 +168,20 @@ private class AndroidVPN : VPN {
         LanflowControls.updateState(Native.context, st)
     }
 
+    override fun canInstallAPK(): Boolean =
+        Build.VERSION.SDK_INT < 26 || Native.context.packageManager.canRequestPackageInstalls()
+
+    override fun openInstallSettings() {
+        if (Build.VERSION.SDK_INT < 26) return
+        val ctx = Native.context
+        val intent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
+            data = Uri.parse("package:${ctx.packageName}")
+        }
+        val activity = PluginHost.activity
+        if (activity == null) intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        (activity ?: ctx).startActivity(intent)
+    }
+
     override suspend fun installAPK(path: String) {
         val ctx = Native.context
         val pm = ctx.packageManager
@@ -198,27 +207,9 @@ private class AndroidVPN : VPN {
         }
 
         withContext(Dispatchers.Main) {
-            if (Build.VERSION.SDK_INT >= 26 && !pm.canRequestPackageInstalls()) {
-                val permIntent = Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES).apply {
-                    data = Uri.parse("package:${ctx.packageName}")
-                }
-                if (PluginHost.activity != null) {
-                    suspendCancellableCoroutine<Unit> { k ->
-                        try {
-                            PluginHost.startForResult(permIntent) { _, _ ->
-                                if (k.isActive) k.resume(Unit)
-                            }
-                        } catch (_: Throwable) {
-                            if (k.isActive) k.resume(Unit)
-                        }
-                    }
-                } else {
-                    permIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                    runCatching { ctx.startActivity(permIntent) }
-                }
-                if (!pm.canRequestPackageInstalls()) {
-                    throw IllegalStateException("ERR_PERMISSION_DENIED")
-                }
+            // Not to the settings from here: the window says why first.
+            if (!canInstallAPK()) {
+                throw IllegalStateException("ERR_PERMISSION_DENIED")
             }
 
             val uri = FileProvider.getUriForFile(ctx, "${ctx.packageName}.mygo.files", apkFile)
@@ -231,9 +222,9 @@ private class AndroidVPN : VPN {
         }
     }
 
-    override suspend fun notify(title: String, body: String, onClick: () -> Unit) {
-        LanflowNotices.post(title, body, onClick)
-    }
+    override fun notify(n: Notice) = LanflowNotices.post(Native.context, n)
+
+    override fun removeNotice(key: String) = LanflowNotices.remove(Native.context, key)
 
     private fun archivePackageInfo(pm: PackageManager, path: String): PackageInfo? {
         return when {

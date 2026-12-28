@@ -101,9 +101,9 @@ func TestPhoneMoreGroups(t *testing.T) {
 		_, s, tt := newPhoneTest(t)
 		tt.SetSize(390, 1200)
 		tapTab(t, tt, i18n.T("更多"))
-		want := "聚合订阅 抓包 日志 规则 网络 统计 检测 设置"
+		want := "消息 聚合订阅 抓包 日志 规则 网络 统计 检测 设置"
 		if env.Material() {
-			want = "聚合订阅 日志 规则 网络 统计 检测 分应用代理 电池 设置"
+			want = "消息 聚合订阅 日志 规则 网络 统计 检测 分应用代理 电池 设置"
 		}
 		rows, _ := moreRows(s, tt)
 		if got := strings.Join(rows, " "); got != want {
@@ -264,8 +264,11 @@ func TestPhoneBarBadge(t *testing.T) {
 	}
 	tt.Frame()
 	tab, ok := tt.AccessByRole(ui.RoleTab, i18n.T("更多"))
-	r, shown := tt.Find("•")
-	if !ok || !shown || tab.Description != i18n.T("解密中") || r.X < tab.Bounds.X || r.X+r.W > tab.Bounds.X+tab.Bounds.W {
-		t.Fatalf("更多 %+v, its mark %+v %v", tab, r, shown)
+	if !ok || tab.Description != i18n.T("解密中") {
+		t.Fatalf("更多 %+v", tab)
+	}
+	// A round dot, not a letter in a badge.
+	if r := box(tt, tab.Bounds, orange); !near(r.W, unreadDot) || !near(r.H, unreadDot) {
+		t.Errorf("its mark is %+v", r)
 	}
 }

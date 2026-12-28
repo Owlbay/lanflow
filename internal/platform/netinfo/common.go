@@ -167,9 +167,3 @@ func dedup(in []string) []string {
 	}
 	return out
 }
-
-// redacted reports whether a value is macOS' placeholder for data the app
-// is not allowed to see (no Location Services permission).
-func redacted(v string) bool {
-	return strings.EqualFold(strings.TrimSpace(v), "<redacted>")
-}

@@ -64,7 +64,7 @@ func TestCaptureTrustLeafLifetime(t *testing.T) {
 		t.Fatal(err)
 	}
 	s.capLoad()
-	if err := installWithIssuer(s); err != nil {
+	if err := installRootNow(s); err != nil {
 		t.Fatal(err)
 	}
 	root, leaf, trusted := capState(s)
@@ -124,65 +124,44 @@ func TestCaptureTrustLeafLifetime(t *testing.T) {
 	}
 }
 
-// A root that is replaced is taken out of the trust store on every path
-// that replaces it, also when the agent does it at a start and when the
-// new root cannot be installed.
-func TestCaptureReplacedRootIsRemoved(t *testing.T) {
-	for _, path := range []string{"agent start", "install fails"} {
+// A root the agent had to replace, for its key is lost, loses its key for
+// good, but nobody is asked about its trust: it shows with the leftovers. This
+// happens as decryption is turned on, and in the background as the agent is
+// started again.
+func TestCaptureReplacedRootIsShown(t *testing.T) {
+	for _, path := range []string{"turning on", "agent restarts"} {
 		t.Run(path, func(t *testing.T) {
-			keys := testAgent(t)
-			ft := &fakeTrust{installed: map[string]bool{}}
-			defer ft.hooks()()
-			h := newHarness(t, nil)
-			enableCapture(t, h)
+			keys, ft, h := rootHarness(t)
 			s := h.s
-			if err := s.StartCore(); err != nil {
-				t.Fatal(err)
-			}
-			if err := s.SaveCaptureSettings(model.CaptureSettings{Domains: []string{"api.example.com"}, Acknowledged: true, AutoOffMin: -1}); err != nil {
-				t.Fatal(err)
-			}
-			s.capLoad()
-			if err := installWithIssuer(s); err != nil {
-				t.Fatal(err)
-			}
 			old, _, _ := capState(s)
-			oldFP := ca.Fingerprint(old.Raw)
-			if !ft.installed[oldFP] {
-				t.Fatal("root not installed")
+			if path != "turning on" {
+				must(t, s.SetCapture(true))
 			}
-			// the key is lost: the agent makes a new root
 			ents, _ := os.ReadDir(keys)
 			for _, e := range ents {
 				os.Remove(filepath.Join(keys, e.Name()))
 			}
-			removes := ft.removes
-			var err error
-			if path == "agent start" {
-				err = s.SetCapture(true)
+			prompts := ft.prompts()
+			if path == "turning on" {
+				if err := s.SetCapture(true); err == nil {
+					t.Fatal("no error although the root was replaced")
+				}
 			} else {
-				oldInstall := TrustHooks.Install
-				TrustHooks.Install = func([]byte) error { return errors.New("denied by policy") }
-				err = s.InstallCACert()
-				TrustHooks.Install = oldInstall
+				s.capst.mu.Lock()
+				r := s.capst.run
+				s.capst.mu.Unlock()
+				must(t, r.cmd.Process.Kill())
 			}
-			if err == nil {
-				t.Fatal("no error although the root was replaced / not installed")
+			if !waitFor(func() bool { return len(s.CaptureStatus().LeftoverRoots) == 1 && !s.CaptureStatus().Enabled }) {
+				t.Fatalf("%+v", s.CaptureStatus())
 			}
-			now, _, _ := capState(s)
-			if now == nil || ca.Fingerprint(now.Raw) == oldFP {
-				t.Fatalf("root not replaced (%v)", err)
-			}
-			ft.mu.Lock()
-			still, removed := ft.installed[oldFP], ft.removes-removes
-			ft.mu.Unlock()
-			if still || removed != 1 {
-				t.Fatalf("the replaced root is still trusted (removes %d): %v", removed, err)
+			if now, _, _ := capState(s); now == nil || now.Equal(old) || ft.prompts() != prompts || !ft.trusts(old) {
+				t.Fatalf("%d prompts, the old one trusted: %v", ft.prompts()-prompts, ft.trusts(old))
 			}
 			if ents, _ := os.ReadDir(keys); len(ents) != 1 {
 				t.Fatalf("%d keys kept", len(ents))
 			}
-			if st := s.CaptureStatus(); st.Enabled || st.CA != model.CAUntrusted {
+			if st := s.CaptureStatus(); st.CA != model.CAUntrusted {
 				t.Fatalf("%+v", st)
 			}
 		})
@@ -201,45 +180,6 @@ func TestCaptureRemoveBackoff(t *testing.T) {
 	}
 	if fails, next = captureRemoveBackoff(fails, nil, now); fails != 0 || !next.IsZero() {
 		t.Fatalf("after success: %d %v", fails, next)
-	}
-}
-
-// A failed automatic removal is not tried again every hour.
-func TestCaptureAutoRemoveBacksOff(t *testing.T) {
-	testAgent(t)
-	ft := &fakeTrust{installed: map[string]bool{}}
-	defer ft.hooks()()
-	h := newHarness(t, nil)
-	s := h.s
-	s.capLoad()
-	if err := installWithIssuer(s); err != nil {
-		t.Fatal(err)
-	}
-	tries := 0
-	TrustHooks.Remove = func([]byte) error { tries++; return errors.New("authorization cancelled") }
-	s.capst.mu.Lock()
-	s.capst.set.LastDisabled = time.Now().Add(-8 * 24 * time.Hour)
-	s.capst.mu.Unlock()
-	for i := 0; i < 5; i++ { // five hourly ticks
-		s.captureAutoRemove()
-	}
-	if tries != 1 {
-		t.Fatalf("asked the system %d times", tries)
-	}
-	if st := s.CaptureStatus(); st.CA == model.CANone {
-		t.Fatal("root dropped although its removal failed")
-	}
-	// once the wait is over it is tried again, and a success clears it
-	TrustHooks.Remove = func([]byte) error { tries++; return nil }
-	s.capst.mu.Lock()
-	s.capst.removeNext = time.Now().Add(-time.Minute)
-	s.capst.mu.Unlock()
-	s.captureAutoRemove()
-	s.capst.mu.Lock()
-	fails := s.capst.removeFails
-	s.capst.mu.Unlock()
-	if tries != 2 || fails != 0 || s.CaptureStatus().CA != model.CANone {
-		t.Fatalf("tries=%d fails=%d %+v", tries, fails, s.CaptureStatus().CA)
 	}
 }
 

@@ -208,8 +208,25 @@ func Install(ctx context.Context, o InstallOptions, logf Logf) (err error) {
 		return err
 	}
 	files.finish()
+	if c, err := LoadConfig(ConfigPath); err == nil {
+		systemRegistry().prune(c, logf)
+	}
 	logf("service started")
 	return nil
+}
+
+func systemRegistry() registry { return registry{configPath: ConfigPath, coreBin: CoreBin} }
+
+// Register adds a core to the installed helper (registry.register). Must run
+// elevated.
+func Register(_ context.Context, o InstallOptions, keep string, logf Logf) error {
+	if !windows.GetCurrentProcessToken().IsElevated() {
+		return errors.New("登记内核需要管理员权限")
+	}
+	if _, err := windows.StringToSid(o.UID); err != nil {
+		return fmt.Errorf("--uid 必须是用户 SID: %w", err)
+	}
+	return systemRegistry().register(o, keep, logf)
 }
 
 func waitServiceRunning(ctx context.Context, s *mgr.Service, d time.Duration) error {
@@ -271,6 +288,7 @@ func Uninstall(ctx context.Context, logf Logf) error {
 			_ = os.Remove(match)
 		}
 	}
+	systemRegistry().prune(Config{}, logf)
 	_ = os.RemoveAll(WorkDir)
 	if err := os.Remove(HelperBin); err != nil && !errors.Is(err, os.ErrNotExist) {
 		if samePath(self, HelperBin) {
@@ -360,7 +378,9 @@ func serveReady(ctx context.Context, version string, logf Logf, ready chan<- str
 	if err != nil {
 		return err
 	}
-	sup := NewSupervisor(NewPolicy(cfg))
+	policy := NewPolicy(cfg)
+	policy.Reload = func() (Config, error) { return LoadConfig(ConfigPath) }
+	sup := NewSupervisor(policy)
 	sup.Logf = logf
 	sup.WorkDir = WorkDir
 	l, err := Listen(cfg.UID)

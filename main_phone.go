@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view"
 	"lanflow/internal/view/env"
@@ -39,11 +40,12 @@ func runPhone() {
 	view.ApplyLanguage(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance)
 	view.ApplyTheme(api.UIState().Theme)
-	shell := view.New(api, view.Options{Mobile: true})
+	shell := view.New(api, view.Options{Mobile: true, Headless: runtime.GOOS == "android"})
 
 	// Deep links (lanflow://, clash://install-config) open the import
 	// dialog, as on the desktop; registered before Run for the launch URL.
 	mygo.App.OnOpenURL(shell.OpenImportLink)
+	view.OnNotificationClick(shell.Open)
 	// The system may end a phone app in the background at any time and
 	// never asks it to quit: frames stop on suspend, so slow the service's
 	// streams down and trim caches via shell.SetBackground. The VPN keeps
@@ -55,8 +57,14 @@ func runPhone() {
 	// with it.
 	mygo.Power.OnResume(func() { view.ApplyAppearance(api.Settings().Appearance) })
 	if runtime.GOOS == "android" {
+		// Also as the app first opens in a process that a tile or a widget
+		// started, which is no resume.
+		mygo.App.OnDidBecomeActive(shell.Shown)
 		if w, ok := api.(interface{ AndroidResumed() }); ok {
 			mygo.Power.OnResume(w.AndroidResumed)
+		}
+		if w, ok := api.(interface{ OnOpenPlace(func(app.NoticePlace)) }); ok {
+			w.OnOpenPlace(shell.OpenPlace) // a widget or a tile that could not connect
 		}
 		if w, ok := api.(interface{ NetworkChanged() }); ok {
 			var netMu sync.Mutex

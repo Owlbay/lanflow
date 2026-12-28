@@ -27,6 +27,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/syncfile"
 )
 
@@ -39,9 +40,9 @@ import (
 // .json and still restore). Restore downloads, decrypts in memory when
 // encrypted (never writing plaintext secrets to disk), and imports through
 // importSettingsBytes so every part is validated like a manual import.
-// Both the WebDAV password and the derived backup master key live in the
-// system keychain through Secrets (wired by main) and, where the system
-// has none, obfuscated in a 0600 file of the data directory.
+// Both the WebDAV password and the derived backup master key are in the
+// SecretStore of the service (secretStore) and, where the system has no
+// keychain, obfuscated in a 0600 file of the data directory.
 
 const (
 	backupPrefix          = "lanflow-backup-"
@@ -61,6 +62,12 @@ const (
 // without it) means the file fallback. Get returns ErrSecretNotFound for
 // a key never set, and an error for which errors.Is(err,
 // errors.ErrUnsupported) holds where the system has no store.
+//
+// None of the three makes the system ask the user. What it would ask about is
+// ErrSecretLocked, and Set leaves an entry alone that Get cannot read
+// (keychain.go; SecretAsker for a click of the user). Where the system does ask,
+// the service has the local vault key alone in it, and the rest in a file
+// (localsecrets.go).
 type SecretStore interface {
 	Get(key string) ([]byte, error)
 	Set(key string, value []byte) error
@@ -105,11 +112,14 @@ func (s *Service) webdavBackupKeySlot() *secretSlot {
 // (or 0600 file fallback). ok is false when no backup passphrase is set.
 func (s *Service) loadBackupKey(user bool) (masterKey, masterSalt []byte, ok bool, err error) {
 	raw, err := s.readSecret(s.webdavBackupKeySlot(), user)
+	if err != nil && user {
+		err = s.authNeeded(err)
+	}
 	if err != nil {
 		return nil, nil, false, err
 	}
 	if raw == "" {
-		return nil, nil, false, nil
+		return nil, nil, false, s.secretLost(s.webdavBackupKeySlot())
 	}
 	var sk storedKey
 	if err := json.Unmarshal([]byte(raw), &sk); err != nil || sk.Salt == "" || sk.Key == "" {
@@ -137,10 +147,13 @@ func (s *Service) SetWebDAVBackupPassphrase(passphrase string) (err error) {
 	defer func() { s.logOp(op, err) }()
 	if passphrase == "" {
 		if err := s.writeSecret(s.webdavBackupKeySlot(), ""); err != nil {
-			return err
+			return s.authNeeded(err)
 		}
 		s.em.emit(TopicSettings)
 		return nil
+	}
+	if err := s.needKeyFor(webdavBackupKeySecret, passphrase); err != nil {
+		return err
 	}
 	masterKey, masterSalt, err := syncfile.NewBackupMasterKey(passphrase)
 	if err != nil {
@@ -155,8 +168,9 @@ func (s *Service) SetWebDAVBackupPassphrase(passphrase string) (err error) {
 		return err
 	}
 	if err := s.writeSecret(s.webdavBackupKeySlot(), string(data)); err != nil {
-		return err
+		return s.authNeeded(err)
 	}
+	s.keyEntered()
 	s.em.emit(TopicSettings)
 	return nil
 }
@@ -176,12 +190,34 @@ func (s *Service) loadPassword() (string, error) {
 	return s.readSecret(s.webdavSlot(), false)
 }
 
-// SetWebDAVPassword implements API.SetWebDAVPassword: "" removes it.
-func (s *Service) SetWebDAVPassword(pw string) (err error) {
-	defer func() { s.logOp("set webdav password", err) }()
+// enterPassword stores the password the user entered; one from the sync file
+// that is due no longer is.
+func (s *Service) enterPassword(pw string) error {
+	s.cs.davMu.Lock()
+	defer s.cs.davMu.Unlock()
 	if err := s.writeSecret(s.webdavSlot(), pw); err != nil {
 		return err
 	}
+	s.cs.davSaves.Add(1)
+	if s.sealOn() || !s.sealPrimed() {
+		s.forgetAgreed() // the sync file has it, or may: this side changed
+	} else {
+		s.noteGoneChanged() // one that is gone may come back with a passphrase, and another
+	}
+	s.setWebDAVDue("", "")
+	return nil
+}
+
+// SetWebDAVPassword implements API.SetWebDAVPassword: "" removes it.
+func (s *Service) SetWebDAVPassword(pw string) (err error) {
+	defer func() { s.logOp("set webdav password", err) }()
+	if err := s.needKeyFor(webdavSecretKey, pw); err != nil {
+		return err
+	}
+	if err := s.enterPassword(pw); err != nil {
+		return s.authNeeded(err)
+	}
+	s.keyEntered()
 	s.confirmWebDAVOrigin() // entered on this machine, for the server set here
 	s.em.emit(TopicSettings)
 	return nil
@@ -531,6 +567,13 @@ func (s *Service) webdavClient(user bool) (*webdavClient, model.WebDAVSettings, 
 		return nil, set, err // before the keychain is asked for anything
 	}
 	pw, err := s.readSecret(s.webdavSlot(), user)
+	if err == nil {
+		err = s.secretLost(s.webdavSlot())
+	}
+	if err != nil && user {
+		_, _ = s.readSecret(s.webdavBackupKeySlot(), true) // for the user to be asked about both at once
+		err = s.authNeeded(err)
+	}
 	if err != nil {
 		return nil, set, err
 	}
@@ -545,6 +588,7 @@ func (s *Service) webdavClient(user bool) (*webdavClient, model.WebDAVSettings, 
 	if err != nil {
 		return nil, set, err
 	}
+	c.failed = func(err error) error { return s.localNetwork(err, set.URL, running) }
 	if user {
 		s.confirmWebDAVOrigin()
 	}
@@ -607,6 +651,7 @@ func (s *Service) setWebDAVOrigin(origin string) {
 	same := o.known && o.origin == origin
 	o.known, o.origin, o.notified = true, origin, ""
 	o.mu.Unlock()
+	s.Settle(UntilBackupAllowed)
 	if same {
 		return
 	}
@@ -777,6 +822,9 @@ func (s *Service) backup(auto bool) (err error) {
 	}
 	defer func() {
 		s.logOp(what, err)
+		if err == nil {
+			s.Settle(UntilBackedUp)
+		}
 		if auto {
 			st := feat2(s)
 			st.mu.Lock()
@@ -822,7 +870,9 @@ func (s *Service) backup(auto bool) (err error) {
 		return err
 	}
 	name := backupFileName(s.d.now(), encrypted)
-	if err := c.put(ctx, dir+"/"+name, data, contentType); err != nil {
+	if err := c.put(ctx, dir+"/"+name, data, contentType); errors.Is(err, ErrLocalNetwork) {
+		return err // says it all, as mkcol's does
+	} else if err != nil {
 		return fmt.Errorf(i18n.T("上传备份失败：%v"), err)
 	}
 	s.alog.Infof("webdav: uploaded %s (%d bytes)", name, len(data))
@@ -1026,6 +1076,9 @@ func (s *Service) webdavTick() {
 		return
 	}
 	confirmed := s.webdavOriginConfirmed(set)
+	if confirmed {
+		s.Settle(UntilBackupAllowed)
+	}
 	st := feat2(s)
 	st.mu.Lock()
 	due := !st.busy && autoBackupDue(set, st.lastAttempt, s.d.now())
@@ -1042,21 +1095,47 @@ func (s *Service) webdavTick() {
 	if !confirmed {
 		origin := webdavOrigin(set.URL)
 		o := &s.cs.origin
+		_, stands := s.standing(EvBackupPaused)
 		o.mu.Lock()
-		first := o.notified != origin
+		first := !stands || o.notified != origin // backups were off meanwhile
 		o.notified = origin
 		o.mu.Unlock()
 		if first {
 			s.alog.Warnf("webdav: the server changed to %s through sync or an import; automatic backups wait for a confirmation on this machine", origin)
-			s.notify(Notice{Kind: "error", Title: i18n.T("自动备份已暂停"), Detail: errWebDAVUnconfirmed.Error()})
+			s.Raise(NewNotice(EvBackupPaused, i18n.T("自动备份已暂停"), i18n.T("WebDAV 地址变了，需要你确认。")).Because(errWebDAVUnconfirmed).ForCase(origin))
 			s.em.emit(TopicSettings)
 		}
 		return
 	}
+	if s.pausedForKey() != nil {
+		return // that is said once, not as a backup that failed
+	}
 	s.alog.Infof("webdav: automatic %s backup due", set.AutoBackup)
 	s.goBackground(func() {
-		if err := s.backup(true); err != nil {
-			s.notify(Notice{Kind: "error", Title: i18n.T("自动备份到 WebDAV 失败"), Detail: err.Error()})
+		switch err := s.backup(true); {
+		case errors.Is(err, ErrSecretLocked): // likewise
+			if err := s.keyWanted(); err != nil {
+				s.skipped(string(perm.Keychain))
+			}
+		case err != nil:
+			s.tellBackupFailed(err)
 		}
 	})
+}
+
+// staleAfter is how long updates or backups may keep failing before the user
+// has to be told: most failures are gone by the next try, and what there is
+// goes on working.
+const staleAfter = 24 * time.Hour
+
+// tellBackupFailed says that an automatic backup failed: with a system
+// notification, once, when none has worked for staleAfter.
+func (s *Service) tellBackupFailed(err error) {
+	ev := EvBackupFailed
+	if n, ok := s.standing(EvBackupFailed); ok && s.d.now().Sub(n.Since) >= staleAfter {
+		if _, told := s.standing(EvBackupStale); !told {
+			ev = EvBackupStale
+		}
+	}
+	s.Raise(NewNotice(ev, i18n.T("WebDAV 备份失败"), "").Because(err))
 }

@@ -7,7 +7,7 @@ Lanflow 的「反馈问题」把报告发送到**用户自己部署的服务**�
 ## 1. 客户端行为概览
 
 - **本地错误收集**：日志目录下的 `errors.jsonl`（macOS `~/Library/Logs/Lanflow/`，Windows `%LOCALAPPDATA%\Lanflow\Logs\`），每行一条 [错误记录](#33-错误记录)：Lanflow 运行日志的 Error 级条目、内核异常退出（退出码与内核最后 20 行日志）、Go panic（含调用栈）。超过 500 条或 512 KB 轮转为 `errors.jsonl.1`，只保留一份旧文件。只在本机，不会自动发出（除非用户开启「出错时自动上报」）。
-- **崩溃**：主 goroutine 和后台 goroutine 的入口 recover，写入记录后照常崩溃；运行时无法 recover 的致命错误由 `debug.SetCrashOutput` 写入 `crash.txt`。下次启动时提示「上次异常退出，是否反馈？」。
+- **崩溃**：主 goroutine 和后台 goroutine 的入口 recover，写入记录后照常崩溃；运行时无法 recover 的致命错误由 `debug.SetCrashOutput` 写入 `crash.txt`。下次启动时出一张卡片「上次意外退出了」，带「反馈…」。
 - **手动反馈**：用户填写描述、可选联系方式，勾选是否附带诊断包和最近的运行日志 → 客户端生成报告并**完整展示将要发送的内容**（JSON 全文，附件逐个列出文件名、大小，可展开查看全文）→ 用户点「发送」才发出，或「保存到文件」。
 - **自动上报**（默认关闭）：开启且设置了上报地址时，新的错误记录在 30 秒内合并成一份 `kind: "auto"` 报告发送，每 10 分钟至多一份；只含错误摘要，**不含诊断包和日志**，描述为空。
 - **本机接口 / MCP**：agent 可以用 `BuildFeedback` 起草报告（读权限），`SendFeedback` 只供 Lanflow 界面调用，发送必须由用户在界面确认。
@@ -27,7 +27,7 @@ POST {endpoint}/v1/reports
 | `Content-Type` | `application/json`（无附件）或 `multipart/form-data; boundary=…`（有诊断包） |
 | `X-Lanflow-Version` | 客户端版本，例如 `0.1.1`；开发构建为 `dev` |
 | `X-Lanflow-Report-Id` | 报告 ID（UUID v4），与请求体里的 `id` 相同。**服务端以它去重**：同一份报告重试或重复点发送时 ID 不变 |
-| `Authorization` | 可选，`Bearer <token>`。token 由用户在设置里填写，存于系统钥匙串；服务端配置了 token 时应校验 |
+| `Authorization` | 可选，`Bearer <token>`。token 由用户在设置里填写，存在本机（[config-sync.md 密钥](config-sync.md#密钥)）；服务端配置了 token 时应校验 |
 | `User-Agent` | `Lanflow/<版本>` |
 
 ### 2.2 请求体：JSON（无附件）

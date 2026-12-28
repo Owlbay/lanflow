@@ -149,13 +149,13 @@ func TestUndoClearLogs(t *testing.T) {
 	tt.Move(600, 300) // off the notification, whose time it stops
 	clearAll()
 	api.add("new-2")
-	tt.Advance(4 * time.Second)
+	tt.Advance(6 * time.Second)
 	if emptied() != 0 {
-		t.Fatal("emptied before the 6 seconds were over")
+		t.Fatal("emptied before the 8 seconds were over")
 	}
 	tt.Advance(3 * time.Second)
 	if n := emptied(); n != 1 {
-		t.Fatalf("emptied %d times after 6 seconds", n)
+		t.Fatalf("emptied %d times after 8 seconds", n)
 	}
 	shows("emptied", "new-2")
 	api.add("new-3")

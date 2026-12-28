@@ -19,7 +19,6 @@ var errKinds = []struct {
 	kind string
 	err  error
 }{
-	{"helper-required", app.ErrHelperRequired},
 	{"tun-changing", app.ErrTUNChanging},
 	{"delay-tests-cancelled", app.ErrDelayTestsCancelled},
 	{"sync-choice", app.ErrConfigSyncChoice},
@@ -30,8 +29,13 @@ var errKinds = []struct {
 	{"invalid-config", app.ErrInvalidConfig},
 	{"backup-passphrase-required", syncfile.ErrBackupPassphraseRequired},
 	{"backup-wrong-passphrase", syncfile.ErrBackupWrongPassphrase},
+	{"capture-key-locked", app.ErrCaptureKeyLocked},
 	{"clipboard-empty", profile.ErrClipboardEmpty},
 	{"unsupported-node-format", profile.ErrUnsupportedNodeFormat},
+	{"auth-needed", app.ErrAuthNeeded},     // an app.AuthError: ErrorData says of which permission
+	{"auth-canceled", app.ErrAuthCanceled}, // helper.ErrCanceled too
+	{"local-network", app.ErrLocalNetwork}, // an app.LocalNetworkError: ErrorData has its host
+	{"new-key", app.ErrNewKey},             // an app.NewKeyError: ErrorData has its count
 }
 
 // errKind names err's well-known error ("" for none).
@@ -48,13 +52,30 @@ func errKind(err error) string {
 // kind names: the sentinel itself when the text is just the sentinel's,
 // else an error with the server's text (which may carry details) that
 // errors.Is matches to the sentinel. Other errors are returned as they are.
+// One that a notice told the user of is that here too (app.Told).
 func KnownError(e *Error) error {
-	if e == nil || e.Data == nil || e.Data.Kind == "" {
+	if e == nil || e.Data == nil {
 		return e
 	}
+	if e.Data.Told {
+		return app.AsTold(knownKind(e))
+	}
+	return knownKind(e)
+}
+
+func knownKind(e *Error) error {
 	for _, k := range errKinds {
 		if k.kind != e.Data.Kind {
 			continue
+		}
+		if k.err == app.ErrAuthNeeded {
+			return &knownError{e: e, err: &app.AuthError{Permission: e.Data.Permission, State: e.Data.State, Op: e.Data.Op}}
+		}
+		if k.err == app.ErrLocalNetwork {
+			return &knownError{e: e, err: &app.LocalNetworkError{Host: e.Data.Host}}
+		}
+		if k.err == app.ErrNewKey {
+			return &knownError{e: e, err: &app.NewKeyError{Backups: e.Data.Backups}}
 		}
 		if e.Message == k.err.Error() {
 			return k.err

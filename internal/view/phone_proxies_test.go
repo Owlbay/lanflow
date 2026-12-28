@@ -93,9 +93,9 @@ func testPhoneProxiesV2(t *testing.T) {
 		t.Errorf("代理集合 at %+v (%v), the bar at %v: %q", a.Bounds, ok, bar.Bounds.Y, tt.Texts())
 	}
 
-	// 添加节点 opens the menu of protocols, ⋯ the rest.
+	// 添加节点 opens the menu of the ways to add one, ⋯ the rest.
 	tap(ui.RoleMenuButton, i18n.T("添加节点"))
-	if !slices.Contains(tt.Menu(), i18n.T("导入剪贴板")) {
+	if !slices.Contains(tt.Menu(), i18n.T("从剪贴板导入")) {
 		t.Fatalf("添加节点's menu: %q", tt.Menu())
 	}
 }
@@ -179,7 +179,7 @@ func (a longCards) Proxies() model.ProxySnapshot {
 // protocol is whole, shorter where it must be, and read out in full.
 func TestPhoneCardFits(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	kinds := []string{"Shadowsocks", "ShadowsocksR", "SS", "SSR", "Hysteria2", "WireGuard", "TrustTunnel", "Vmess", "Vless", "Trojan"}
+	kinds := []string{"Shadowsocks", "ShadowsocksR", "SS", "SSR", "Hysteria2", "WireGuard", "TrustTunnel", "VMess", "VLESS", "Trojan"}
 	for _, lang := range []string{i18n.ZH, i18n.EN} {
 		for _, w := range []int{360, 390} {
 			for _, scale := range []float32{1, 1.3, 2} {

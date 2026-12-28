@@ -598,7 +598,47 @@ func TestButton(t *testing.T) {
 	}
 }
 
+// TestSearchPlaceholderWhole: an empty search field is as high as its
+// placeholder, whose letters may be of a taller font than the field's own, and
+// what is typed in the same letters stays at that height.
+func TestSearchPlaceholderWhole(t *testing.T) {
+	testSearchPlaceholderWhole(t)
+	env.AsAndroid(true, func() { testSearchPlaceholderWhole(t) })
+}
+
+func testSearchPlaceholderWhole(t *testing.T) {
+	t.Helper()
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		for _, scale := range []float32{1, 1.3, 2} {
+			for _, hint := range []string{"Search", "搜索主机", "ホストを検索", "호스트 검색"} {
+				query, line := "", float32(0)
+				tt := ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+					size, _ := env.TextStyle(c, env.TextBody)
+					_, line = c.MeasureText(0, ui.Span{Text: hint, Size: size})
+					ui.Column(c).Padding(20).Children(func() { env.SearchBox(c, &query, hint).AutoFocus() })
+				}), 400, 200, ui.TesterOptions{Preferences: ui.Preferences{TextScale: scale}})
+				tt.Frame()
+				empty, ok := tt.AccessByRole(ui.RoleTextField, hint)
+				if !ok || empty.Bounds.H < line-0.01 {
+					t.Errorf("form %v x%v: %q is %v high, the field %v", form, scale, hint, line, empty.Bounds)
+				}
+				tt.Type(hint)
+				tt.Frame()
+				if typed, _ := tt.AccessByRole(ui.RoleTextField, hint); typed.Value != hint || max(typed.Bounds.Y-empty.Bounds.Y, empty.Bounds.Y-typed.Bounds.Y, typed.Bounds.H-empty.Bounds.H, empty.Bounds.H-typed.Bounds.H) > 0.01 {
+					t.Errorf("form %v x%v: typed in, the field goes from %v to %q %v", form, scale, empty.Bounds, typed.Value, typed.Bounds)
+				}
+			}
+		}
+	}
+}
+
 func TestSearchBox(t *testing.T) {
+	testSearchBox(t)
+	env.AsAndroid(true, func() { testSearchBox(t) })
+}
+
+func testSearchBox(t *testing.T) {
+	t.Helper()
 	for _, form := range []env.Form{env.FormDesktop, env.FormPhone} {
 		query, changes := "", 0
 		tt := frame(form, false, ui.Preferences{}, func(c *ui.Context) {
@@ -648,6 +688,12 @@ func TestSearchBox(t *testing.T) {
 // TestSearchBoxLeftComposing: Pinyin that is left as it was composed is
 // searched for without the narrow spaces between its syllables.
 func TestSearchBoxLeftComposing(t *testing.T) {
+	testSearchBoxLeftComposing(t)
+	env.AsAndroid(true, func() { testSearchBoxLeftComposing(t) })
+}
+
+func testSearchBoxLeftComposing(t *testing.T) {
+	t.Helper()
 	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
 		query, changes := "", 0
 		tt := frame(form, false, ui.Preferences{}, func(c *ui.Context) {
@@ -788,7 +834,8 @@ func TestRowButtonsWrap(t *testing.T) {
 					if !ok || b.X < pad+13.9 || b.X+b.W > float32(window)-pad-13.9 {
 						t.Errorf("%s, %d wide, text ×%v: %q is at %+v (%v)", in, window, scale, l, b, ok)
 					}
-					if b.Y < last.Y+last.H && b.X < last.X+last.W {
+					// Stacked in a banner the last one is on top.
+					if b.Y < last.Y+last.H && last.Y < b.Y+b.H && b.X < last.X+last.W && last.X < b.X+b.W {
 						t.Errorf("%s, %d wide, text ×%v: %q is over the other button", in, window, scale, l)
 					}
 					last = b

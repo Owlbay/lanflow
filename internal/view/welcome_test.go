@@ -13,7 +13,6 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
-	"lanflow/internal/view/subs"
 )
 
 // welcomeWindows are a window of each form, sketched.
@@ -27,8 +26,23 @@ var welcomeWindows = []struct {
 	{"phone", newPhoneSketch},
 }
 
+// typeLink types a link into the import dialog, whose field has the focus but
+// on a phone, where a form brings no keyboard by itself.
+func typeLink(t *testing.T, tt *ui.Tester) {
+	t.Helper()
+	in, ok := tt.AccessByRole(ui.RoleTextField, "订阅链接")
+	if !ok {
+		t.Fatalf("no field for a link: %q", tt.Texts())
+	}
+	if !in.Focused {
+		tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
+	}
+	tt.Type("https://example.com/typed")
+}
+
 // TestWelcomeInShell: in the window of every form, the link on the clipboard
-// is imported on 概览, which then shows its cards with the core running.
+// is imported on 概览, which then shows its cards, with the core running but
+// on a phone or a tablet, where only connecting starts it.
 // Without a link the import dialog opens, and says so.
 func TestWelcomeInShell(t *testing.T) {
 	for _, win := range welcomeWindows {
@@ -42,7 +56,7 @@ func TestWelcomeInShell(t *testing.T) {
 			if s.Page() != env.Subs || !tt.HasText("从链接导入") || !tt.HasText("剪贴板里没有订阅链接") {
 				t.Fatalf("without a link: on %s, %q", s.Page(), tt.Texts())
 			}
-			tt.Type("https://example.com/typed") // the field has the focus
+			typeLink(t, tt)
 			settlePhone(tt)
 			if tt.HasText("剪贴板里没有订阅链接") {
 				t.Errorf("still said with a link: %q", tt.Texts())
@@ -59,7 +73,11 @@ func TestWelcomeInShell(t *testing.T) {
 			tt.SetClipboard("https://example.com/sub")
 			click(t, tt, "从剪贴板导入")
 			settlePhone(tt)
-			if s.Page() != env.Overview || tt.HasText("从剪贴板导入") || !tt.HasText("出口地图") || api.Status().Core != model.CoreRunning {
+			want := model.CoreRunning
+			if s.env.Mobile {
+				want = model.CoreStopped
+			}
+			if s.Page() != env.Overview || tt.HasText("从剪贴板导入") || !tt.HasText("出口地图") || api.Status().Core != want {
 				t.Errorf("after the import: on %s, core %s, %q", s.Page(), api.Status().Core, tt.Texts())
 			}
 		})
@@ -90,9 +108,15 @@ func TestWelcomeDialogAway(t *testing.T) {
 			settlePhone(tt)
 			click(t, tt, "输入链接…")
 			settlePhone(tt)
+			click(t, tt, "粘贴")
+			settlePhone(tt)
 			click(t, tt, "导入")
 			settleToast(tt)
-			if s.Page() != env.Logs || len(api.Subscriptions()) != 1 || !tt.HasText("已导入并启动") {
+			in, said := api.Subscriptions(), "已导入并启动"
+			if s.env.Mobile && len(in) == 1 {
+				said = "已导入并切换到 " + in[0].Name
+			}
+			if s.Page() != env.Logs || len(in) != 1 || !tt.HasText(said) {
 				t.Errorf("on %s, %q", s.Page(), tt.Texts())
 			}
 		})
@@ -201,7 +225,7 @@ func TestWelcomeDialogClosed(t *testing.T) {
 								t.Fatalf("no dialog: on %s, %q", s.Page(), tt.Texts())
 							}
 							if typed {
-								tt.Type("https://example.com/typed")
+								typeLink(t, tt)
 								settlePhone(tt)
 							}
 							exit.do(t, tt)
@@ -233,12 +257,21 @@ func TestWelcomeDialogImporting(t *testing.T) {
 			api, s, tt := win.open(t)
 			api.ClearSubscriptions()
 			var download func()
-			s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { download = fn }, nil)
+			run := s.env.RunThen
+			s.env.RunThen = func(job func() error, done func(error)) {
+				if job == nil {
+					run(job, done)
+					return
+				}
+				download = func() { run(job, done) }
+			}
 			start := func(url string) {
 				t.Helper()
 				tt.SetClipboard(url)
 				settlePhone(tt)
 				click(t, tt, "输入链接…")
+				settlePhone(tt)
+				click(t, tt, "粘贴")
 				settlePhone(tt)
 				click(t, tt, "导入")
 				settlePhone(tt)
@@ -253,7 +286,7 @@ func TestWelcomeDialogImporting(t *testing.T) {
 			}
 			download()
 			settlePhone(tt)
-			if s.Page() != env.Subs || !importOpen(tt) || !tt.HasText("下载订阅失败：HTTP 403") {
+			if s.Page() != env.Subs || !importOpen(tt) || !tt.HasText("下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接") {
 				t.Fatalf("after it failed: on %s, %q", s.Page(), tt.Texts())
 			}
 			click(t, tt, "取消")

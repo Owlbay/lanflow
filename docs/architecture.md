@@ -49,9 +49,12 @@ Mihomo 子进程：代理协议、路由规则、DNS
 - 应用覆盖项与订阅原始文件分开保存。订阅不得覆盖本地 controller、secret、监听地址和 TUN 开关。
 - 「允许局域网」关闭时，订阅自己带的监听也收敛到回环（`internal/profile/lan.go`，合成时在各覆写层之前对订阅层执行）：`listeners` 每一项的 `listen` 改为 `127.0.0.1`，`tunnels` 的本地地址、`dns.listen`（Lanflow 接管 DNS 时由 Lanflow 自己写，不在此列）改成回环地址，本地地址无法识别的隧道和 `dns.listen` 直接移除，每处改动记一条告警。覆写是用户自己写的内容，保持原样；Lanflow 后加的监听（探测、HTTPS 解密、高级选项）也不受影响。
 - 权限组件（`internal/platform/helper`、`cmd/lanflow-helper`）：
-  - macOS 升级替换（helper 0.1.5 起）：`launchctl bootout` 可能在旧 helper 还在停止内核时就返回，安装程序先从 `launchctl print` 取得旧进程 pid，等它真正退出（25 秒，超时且仍是已安装的 helper 才 SIGKILL）后再加载新的 LaunchDaemon；否则新 helper 会去回收旧内核，旧 helper 收尾时又把新 helper 刚建的套接字删掉，新组件在运行却连不上，安装超时回滚。helper 退出时只删除仍是自己创建的那个套接字（关闭监听时不再由 Go 自动删除路径）。安装等待新 helper 的套接字可连接最多 30 秒（launchd 对启动后很快退出的守护进程有 10 秒的重启节流）；失败时错误信息带上 `helper.log` 中本次新写入的最后几行和 launchd 记录的状态与退出码。
+  - macOS 升级替换（helper 0.1.5 起）：`launchctl bootout` 可能在旧 helper 还在停止内核时就返回，安装程序先从 `launchctl print` 取得旧进程 pid，等它真正退出（25 秒，超时且仍是已安装的 helper 才 SIGKILL）后再加载新的 LaunchDaemon；否则新 helper 会去回收旧内核，旧 helper 收尾时又把新 helper 刚建的套接字删掉，新组件在运行却连不上，安装超时回滚。helper 退出时只删除仍是自己创建的那个套接字（关闭监听时不再由 Go 自动删除路径）。安装等待新 helper 的套接字可连接最多 30 秒（launchd 对启动后很快退出的守护进程有 10 秒的重启节流）；失败时错误信息带上 `helper.log` 中本次新写入的最后几行和 launchd 记录的状态与退出码。卸载同样等旧 helper 真正退出再删文件并返回（0.1.14 起）；helper 是被 SIGKILL 的，它的内核会留下来，卸载先按 `core.pid` 结束那个内核再删文件，结束不了就重新加载 helper 并报错。应用在卸载成功后才在同一端口启动普通内核；旧版组件不等，所以应用在组件刚移除后的 12 秒内（内核收尾最长 10 秒）遇到端口仍被监听时先等待，不立即报端口被占用。
+  - 用户同意之后，安装、登记、卸载的结果以组件的实际状态为准，应用里再取消、关窗口都不算取消。提权命令是否已经开始，各系统的判断不同（`asked_*.go`、`runElevated`）：Windows 拿到进程句柄即已同意，等它结束；Linux 的 `pkexec` 同意后成为 root，应用无权再向它发信号；macOS 的 `osascript` 不报告，应用查看进程表里由它启动的 root 进程，取消时没有就结束 `osascript`，再观察 2 秒，确认没有留下仍在运行的提权命令。判断不出来时（`ErrCanceled` 与 ctx 的错误同时返回），应用每 0.3 秒查一次组件，最多 45 秒，期间内核随组件消失不当作崩溃。
+  - TUN 开着而组件连不上（`lifecycle.go` 的 `awaitHelperLocked`、`helperperm.go` 的 `startedWithoutHelper`）：崩溃后先等系统把组件拉起来，每秒查一次，最多 20 秒，期间系统代理已关闭、网络直连，组件回来就带 TUN 恢复；等不到，或是用户点了启动、重启以及开机启动（这几种不等），就不带 TUN 启动并提示「TUN 模式未开启」，之后 10 分钟内每秒查一次组件，回来就自动开启 TUN 并撤下提示。用户关掉 TUN 后都不再等。崩溃和自动开启 TUN 一起计数（`countRestart`），5 分钟内超过 5 次就停下，等用户操作；用户启动、重启内核、重新打开 TUN 或装好组件后重新计数。内核由组件运行时，重新加载带不带 TUN 只看设置，不看最近一次查询组件的结果（`composesTUNLocked`）。是否停掉了内核不能只看 `Runner.Stop` 的结果：连接被拒时它也返回成功（`stopLostCore`）。
   - 安装必须带 `--core-sha256`。内核文件在用户可写的位置，应用在请求管理员授权前先算好它的 SHA-256，提权后的安装程序只接受摘要一致的副本（按写入的字节计算，授权期间文件被换掉即拒绝）；缺少或格式不对的摘要一律拒绝安装，不退回到「不校验」。`--core` 本身是符号链接也拒绝。
-  - 应用更新会原地换掉自带的内核，组件里的副本不会跟着换，组件的版本也未必变。所以应用检查组件时、以及每次以 TUN 启动前，把当前内核与组件的副本（`ping` 返回的 `corePath`）比对内容（`helper.CheckCore`）；不同就按需要重新安装处理，内核先不开 TUN 启动。读不到副本时不下结论，由组件在启动时拒绝；安装时保证组件所在目录普通用户可以进入（helper 0.1.13 起）。内容相同但路径不同（应用换了位置）时，按副本的路径启动。
+  - 应用更新会原地换掉自带的内核，组件里的副本不会跟着换，组件的版本也未必变。所以应用检查组件时、以及每次以 TUN 启动前，把当前内核与组件的副本（`ping` 返回的 `corePath`）比对内容（`helper.CheckCore`）；不同就按需要重新安装处理，内核先不开 TUN 启动。读不到副本时不下结论，由组件在启动时拒绝；连不上组件则不经它启动；安装时保证组件所在目录普通用户可以进入（helper 0.1.13 起）。内容相同但路径不同（应用换了位置）时，按副本的路径启动。
+  - 登记的内核最多两个（helper 0.1.14 起，`service/register.go`）：切换内核时用 `lanflow-helper register` 把新内核追加进配置（可选字段 `also`），组件不重启，正在运行的内核和连接不受影响；第三个内核挤掉不在运行的旧内核。这一步由已安装的组件自己以管理员身份执行，与安装同样要求 `--core-sha256`，并核对用户、数据目录和组件版本与现有安装一致；副本按内容命名，写完并核对后才原子替换配置，失败时配置和原有副本都不变。应用按 `ping` 的 `cores` 判断要做什么（`helper/register.go`）：已登记就什么都不做，只差内核就追加，其余情况（没装、版本不同、0.1.13 及更早的组件、换了数据目录）完整安装。旧应用仍只看 `corePath`，即最近登记的那个。
   - 启动内核时，数据目录内的工作目录与配置文件路径不允许经过符号链接（Windows 上为任何重解析点），即使它此刻指向数据目录内部；数据目录之上的链接（如链接的主目录）是用户自己的布局，仍允许。这一步只是尽早给出看得懂的拒绝，真正的保护是下一条。
   - 特权内核不在用户的文件上运行（helper 0.1.4 起，`service/stage.go`、`service/sanitize.go`）。helper 自己有一个只有 root/SYSTEM 可写的工作目录：macOS 是 `/Library/Application Support/Lanflow Helper/work`（0700），Windows 是 `%ProgramData%\Lanflow Helper\work`（DACL 只给 SYSTEM 和 Administrators）。每次启动：
     - 用户的 `runtime.yaml` 以不跟随链接的方式读取（macOS 逐级 `O_NOFOLLOW`，且必须是属于安装用户、只有一个硬链接的普通文件；Windows 不跟随重解析点并核对句柄的最终路径），检查后写进该目录，内核以 `-d <该目录> -f <该目录>/runtime.yaml` 启动。
@@ -70,6 +73,14 @@ Mihomo 子进程：代理协议、路由规则、DNS
 - 先接 GET /version、GET /proxies 和 PUT /proxies/{name}；再接 /configs、/traffic、/logs、/connections。按官方 API 文档确认方法和请求字段。
 - UI 线程不运行阻塞请求；后台请求通过明确的状态更新刷新 UI。退出时取消请求并回收自身子进程。页面自己的状态只在 UI 线程读写：后台任务经 `Env.RunThen`（或方法 `Env.Then`，`internal/view/env`）执行，任务本身只计算，结果由 `done` 回调在 UI 线程、下一次构建之前写回，视图读取时不需要锁；`Env.OnUI` 供任意 goroutine 把一段代码排到 UI 线程。设置按补丁保存：页面调用 `API.UpdateSettings(base, next)`（`base` 是它读到的设置，`next` 是改过的；`app.EditSettings(api, func(*Settings))` 是读、改、提交的简写），服务在持有操作锁时只把两者不同的设置项合并进当前存储的设置（`model.MergeSettings`：由导出字段组成的结构体逐字段比较，列表、时间各算一项），再走与 `SaveSettings` 相同的校验、落盘和应用路径。因此两个页面、界面与 `lanflow ctl`／MCP、界面与配置同步同时各改各的设置项不会互相覆盖；同一个列表（如连通性网站）被两方同时修改时仍是后写的生效。`SaveSettings` 是整份替换，只留给确实要替换全部设置的场景；导入设置、加载配置文件和加载失败后的恢复在服务内部经 `saveLoadedSettings`，写入时在操作锁内按当时存储的设置保留本机项（`syncfile.Excluded`），加载期间用户改的本机项不会被旧值覆盖。设置页的保存仍在视图层排队逐个执行（`internal/view/settings/page.go` `saveThen`），保证同一设置项的先后两次修改按顺序落地；排队期间控件显示并基于草稿继续修改，某次保存失败时草稿按存储的设置加上仍在排队的修改重算。
 - 本地配置默认权限 0600，运行目录 0700；正式应用使用系统用户数据目录，避免把订阅和凭据存进代码仓库。
+
+与系统授权有关的几个本机文件（都是 0600，不进同步和备份）：
+
+| 文件 | 内容 |
+| --- | --- |
+| `<数据目录>/secrets.json` | macOS、Linux：WebDAV 密码、同步口令等，用钥匙串里的本机主密钥加密后存放（`internal/app/localsecrets.go`）。钥匙串只留这把主密钥，抓包私钥仍单独保管 |
+| `<数据目录>/core/runtime-inputs.json` | 上次 `runtime.yaml` 是用什么生成的（只存摘要）。密钥读不到时，据此判断能不能沿用上次的配置启动（`internal/app/keystart.go`） |
+| `<数据目录>/wifi-seen.json` | 上次执行按 Wi-Fi 切换规则时的网络，只存随机盐和加盐摘要。没有规则或没有定位授权时不存在；手机上放在不进系统备份的目录 |
 
 ## 取消启动与取消测速
 
@@ -93,7 +104,7 @@ Mihomo 子进程：代理协议、路由规则、DNS
 
 界面在 `internal/view/probe`，编排在 `internal/app/probe*.go`：走哪条网络路径只由应用服务决定，上表的几个包用传入的客户端或结果工作。一轮检测（`ProbeAll`）并行做两件事：本机泄漏查系统路径；出口 IP 与服务占住隐藏组 `LANFLOW-PROBE`（`probeExitMu`），全部请求走同一个出口，直连则用绑定物理网卡的客户端（安卓用普通直连客户端，iOS 仅在 VPN 确认断开时检测）。进度经 `TopicProbe`（本机泄漏经 `TopicNet`）推给界面。停止、内核停止或重启、热重载、切换模式、换网与唤醒、断开全部连接、更新代理集合后所测节点已不存在，都会结束当前一轮，之后到达的结果丢弃。
 
-内核的 `GET /proxies` 不列代理集合的节点（只在代理组的成员名里出现），它们只在 `GET /providers/proxies` 里。检测用 `model.ProxySnapshot.WithProviderNodes` 把两份数据合起来认节点；判断节点是否已不存在要等两份都重新读到，代理集合读取失败时不下结论。
+内核的 `GET /proxies` 不列代理集合的节点（只在代理组的成员名里出现），它们只在 `GET /providers/proxies` 里。检测用 `model.ProxySnapshot.WithProviderNodes` 把两份数据合起来认节点；判断节点是否已不存在要等两份都重新读到，代理集合读取失败时不下结论。界面看 `ProxySnapshot.ProvidersRead`，不看清单是否为空：配置里没有代理组和代理集合时，读到的清单就是空的。
 
 设置在 `Settings.Probe`，只在本机生效。名单和登记机构引导表放 `CacheDir/ipintel/`（可由「清理缓存」删除）；历史是 `probe-history.json`，桌面在数据目录，手机在不进系统备份的目录（`Options.NoBackupDir`）。
 

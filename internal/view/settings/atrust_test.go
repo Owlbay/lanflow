@@ -58,12 +58,12 @@ func TestATrustFormParse(t *testing.T) {
 }
 
 func TestATrustRowDesc(t *testing.T) {
-	d := atrustRowDesc(model.ATrustState{}, model.ATrustConfig{})
+	d := atrustRowDesc(model.ATrustState{}, model.ATrustConfig{}, false)
 	if !strings.Contains(d, "检测到 aTrust 时") {
 		t.Errorf("idle desc = %q", d)
 	}
 	d = atrustRowDesc(model.ATrustState{Running: true, CIDRs: []string{"10.20.0.0/16"}, Domains: []string{"corp.example.com"}, Gateways: []string{"203.0.113.10"}},
-		model.ATrustConfig{Always: true, CorpDomains: []string{"a.example.com", "b.example.com"}, ExcludeCIDRs: []string{"198.18.0.0/16"}})
+		model.ATrustConfig{Always: true, CorpDomains: []string{"a.example.com", "b.example.com"}, ExcludeCIDRs: []string{"198.18.0.0/16"}}, false)
 	for _, want := range []string{"1 个内网网段、1 个内网域名", "网关 203.0.113.10", "已配置 2 个域名、1 个网段", "未运行 aTrust 时也应用"} {
 		if !strings.Contains(d, want) {
 			t.Errorf("desc %q lacks %q", d, want)
@@ -111,7 +111,7 @@ func TestATrustDialogSaves(t *testing.T) {
 		t.Fatalf("saved = %+v", got)
 	}
 	tt.Frame()
-	if !slices.Contains(r.toasts, "aTrust 兼容配置已保存") {
+	if len(r.toasts) != 0 { // the row shows it
 		t.Fatalf("toasts = %q", r.toasts)
 	}
 	if !tt.HasText("已配置 1 个域名、1 个网段（未运行 aTrust 时也应用）") {

@@ -33,10 +33,11 @@ type undoing struct {
 	committing bool
 }
 
-// Undoable shows u's notification and commits it once that is gone: its 6
-// seconds over, closed by the user or pushed out by newer ones. The page
-// leaves out what Undoing names. A Key that is on its way already is not
-// deleted again. Call it on the UI thread.
+// Undoable shows u's notification and commits it once that is gone: its 8
+// seconds over, which each further deletion starts anew for all, or closed by
+// the user. Other notifications do not push it out. The page leaves out what
+// Undoing names. A Key that is on its way already is not deleted again. Call
+// it on the UI thread.
 //
 // Without a shell (Notify nil) nothing goes until FlushUndo.
 func (e *Env) Undoable(u Undo) {
@@ -189,6 +190,7 @@ func (e *Env) runCommits() {
 		e.undo.queue = slices.Delete(e.undo.queue, 0, 1)
 		e.undo.mu.Unlock()
 
+		failed := i18n.T("删除没有完成")
 		err := p.Commit()
 
 		// Done or not, the page goes by the service's list again: without
@@ -198,8 +200,11 @@ func (e *Env) runCommits() {
 			e.undo.list = slices.Delete(e.undo.list, i, i+1)
 		}
 		e.undo.mu.Unlock()
-		if err != nil && e.Toast != nil {
-			e.Toast(err.Error(), true)
+		if NeedsKeychain(err) && e.Notify != nil { // the click is long over: nothing is asked by itself
+			w := KeyWork{Name: "undo:" + p.Key, Do: p.Commit, Failed: failed}
+			e.OnUI(func() { e.noteRefused(w.Name, err, func() { e.WithKey(w) }, true) })
+		} else {
+			e.Failed(failed, err)
 		}
 		e.redraw()
 	}

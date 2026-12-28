@@ -23,7 +23,11 @@ import (
 // system proxy (RegisterGlobalShortcut does that one) once the app is
 // ready, installs the registrar the settings page uses and follows later
 // settings changes. It returns the actions the system refused, by action.
+// iOS and Android have no global shortcuts.
 func (s *Shell) RegisterShortcuts() map[string]error {
+	if s.opts.Mobile {
+		return nil
+	}
 	if s.opts.Remote {
 		hotkey.SetRegistrar(s.opts.SetShortcut)
 		return nil
@@ -49,12 +53,13 @@ func (s *Shell) runShortcut(action string) { s.keys.run(action) }
 
 // RegisterGlobalShortcut binds the system-proxy hotkey of the settings
 // app-wide (docs/design.md §9, default ⌘⇧S / Ctrl+Shift+S, 可修改); call it
-// once the app is ready. Registration fails when another app holds the keys.
+// once the app is ready, and again as the settings change. Registration fails
+// when another app holds the keys. iOS and Android have no global shortcuts.
 func (s *Shell) RegisterGlobalShortcut() error {
-	if s.opts.Remote {
+	if s.opts.Remote || s.opts.Mobile {
 		return nil
 	}
-	return s.SetGlobalShortcut(s.api.Settings().GlobalShortcut)
+	return s.keys.follow(model.ShortcutSystemProxy, s.api.Settings().GlobalShortcut)
 }
 
 // SetGlobalShortcut is Env.SetGlobalShortcut: it replaces the registered

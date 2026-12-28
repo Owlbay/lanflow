@@ -19,12 +19,13 @@ func init() {
 			"地球全景": "Whole globe",
 
 			// internal/view/overview/exitmap_list.go
-			"流量不经过节点":      "Traffic bypasses the nodes",
-			"暂无路由":         "No Routes",
-			"%s：%s，在代理页查看": "%s: %s, see Proxies",
-			"位置未知":         "Unknown location",
-			"%s · %d 个连接":  "%s · %d connections",
-			"经中转 · %s":     "Via relay · %s",
+			"流量不经过节点":         "Traffic bypasses the nodes",
+			"暂无路由":            "No Routes",
+			"%s：%s，在代理页查看":    "%s: %s, see Proxies",
+			"位置未知":            "Unknown location",
+			"%s · %d 个连接":     "%s · %d connections",
+			"%s · %d 个连接|one": "%s · %d connection",
+			"经中转 · %s":        "Via relay · %s",
 
 			// internal/view/overview/exitmap_routes.go
 			"：从你所在的%s": ": from your location in %s",
@@ -73,6 +74,7 @@ func init() {
 			"可用 %d":            "Available %d",
 			"超时 %d":            "Timeout %d",
 			"未测 %d":            "Untested %d",
+			"节点，打开代理页":         "Nodes, open Proxies",
 			"%d 个节点，打开代理页":     "%d nodes, open Proxies",
 			"%d 个节点，打开代理页|one": "%d node, open Proxies",
 			"可改用 %d，或退出占用它的程序": "Use %d instead, or quit the program that holds it",
@@ -115,6 +117,12 @@ func init() {
 			"第 %d 步，共 %d 步":      "Step %d of %d",
 			"确定":                 "OK",
 			"不允许":                "Don’t Allow",
+
+			// the VPN of a phone (hero.go, guide.go)
+			"等待你允许 VPN|按钮":                "Waiting for permission",
+			"没有允许 VPN，无法连接":               "VPN not allowed, so Lanflow can’t connect",
+			"首次连接，系统会询问是否允许 VPN。流量在本机处理。": "The first time, the system asks to allow a VPN. Traffic is handled on this device.",
+			"设备管理策略不允许添加 VPN":             "Device management doesn’t allow adding a VPN",
 		}
 	})
 }

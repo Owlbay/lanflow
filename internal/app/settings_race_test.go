@@ -69,3 +69,31 @@ func TestConcurrentSaveUIStateFileStaysValid(t *testing.T) {
 	}
 	wg.Wait()
 }
+
+// Which shortcuts the desktop confirmed is the service's to say: a window
+// saving the state it read before does not undo it, and hears of a change.
+func TestShortcutsConfirmedIsTheServices(t *testing.T) {
+	h := newHarness(t, nil)
+	stale := h.s.UIState()
+	told := 0
+	off := h.s.OnChange(func(topic Topic) {
+		if topic == TopicSettings {
+			told++
+		}
+	})
+	defer off()
+	if err := h.s.UpdateUIState(func(u *model.UIState) {
+		u.ShortcutsConfirmed = map[string]string{model.ShortcutTUN: "CmdOrCtrl+Alt+T"}
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !waitFor(func() bool { return told > 0 }) {
+		t.Fatal("not told")
+	}
+	if err := h.s.SaveUIState(stale); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.s.UIState().ShortcutsConfirmed[model.ShortcutTUN]; got != "CmdOrCtrl+Alt+T" {
+		t.Fatalf("after a stale save: %q", got)
+	}
+}

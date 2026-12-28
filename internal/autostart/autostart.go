@@ -14,14 +14,12 @@ const Label = "lanflow.service"
 
 // Apply makes the login start exe (on) or nothing (off); it only writes
 // when the current entry differs. changed reports a write.
-func Apply(exe string, on bool) (changed bool, err error) { return applyElevated(exe, on, false) }
-
-// ApplyElevated configures login autostart for exe, registering an elevated
-// Windows Scheduled Task when elevated is true and falling back to the user's
-// Run entry otherwise.
-func ApplyElevated(exe string, on, elevated bool) (changed bool, err error) {
-	return applyElevated(exe, on, elevated)
-}
+func Apply(exe string, on bool) (changed bool, err error) { return apply(exe, on) }
 
 // Enabled reports whether the login starts exe.
 func Enabled(exe string) bool { return enabled(exe) }
+
+// State reports whether the login has an entry of Lanflow's, and whether the
+// user turned it off in the system's settings (macOS 登录项, Windows' list of
+// startup apps).
+func State() (present, off bool) { return state() }

@@ -1,8 +1,10 @@
 package view
 
 import (
+	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
@@ -304,4 +306,82 @@ func TestButtonNames(t *testing.T) {
 	}
 	t.Run("desktop", func(t *testing.T) { _, s, tt := newTest(t); check(t, s, tt) })
 	t.Run("phone", func(t *testing.T) { _, s, tt := newPhoneTest(t); check(t, s, tt) })
+}
+
+// A button with a list to search, in ⋯ for want of room, opens it out of ⋯,
+// which has the focus again after.
+func TestHeaderFoldsPick(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet} {
+		h := newHeaderTest(form, 520)
+		exit, items := "东京 001", []env.PickItem{}
+		for i := range 30 {
+			items = append(items, env.PickItem{Label: fmt.Sprintf("东京 %03d", i+1)})
+		}
+		h.tools.Buttons[0] = env.Btn{Label: "出口", Chevron: true, Pick: &env.PickOptions{Title: "出口", Items: items, Value: &exit}}
+		settle := func() {
+			h.tt.Frame()
+			pass(h.tt, time.Second)
+			h.tt.Frame()
+		}
+		settle()
+		searches := func() bool { _, ok := h.tt.AccessByRole(ui.RoleTextField, i18n.T("搜索")); return ok }
+		open := func() {
+			t.Helper()
+			click(t, h.tt, i18n.T("更多"))
+			settle()
+			if !slices.Contains(h.tt.Menu(), "出口") {
+				t.Fatalf("form %d: ⋯ has %q", form, h.tt.Menu())
+			}
+			if err := h.tt.ChooseMenuItem("出口"); err != nil {
+				t.Fatal(err)
+			}
+			settle()
+			if !searches() || h.tt.Menu() != nil {
+				t.Fatalf("form %d: a search %v, the menu %q", form, searches(), h.tt.Menu())
+			}
+		}
+		more := func() (a ui.AccessInfo) {
+			for _, a = range h.tt.AccessAll() {
+				if isButton(a) && a.Name == i18n.T("更多") {
+					return a
+				}
+			}
+			t.Fatalf("form %d: no ⋯", form)
+			return a
+		}
+		open()
+		if a, ok := h.tt.AccessByRole(ui.RoleRadio, "东京 001"); !ok || !a.Checked || a.Bounds.X < 0 || a.Bounds.X+a.Bounds.W > 520 {
+			t.Errorf("form %d: the choice is %v %+v", form, ok, a)
+		}
+		f, _ := h.tt.AccessByRole(ui.RoleTextField, i18n.T("搜索"))
+		if form == env.FormDesktop && !f.Focused {
+			t.Error("the search has not the focus")
+		}
+		h.tt.ClickAt(f.Bounds.X+f.Bounds.W/2, f.Bounds.Y+f.Bounds.H/2)
+		h.tt.Type("027")
+		settle()
+		click(t, h.tt, "东京 027")
+		settle()
+		if exit != "东京 027" || searches() || !more().Focused {
+			t.Errorf("form %d: chose %q; the list is open %v; ⋯ %+v", form, exit, searches(), more())
+		}
+		open()
+		h.tt.Key(0, ui.KeyEscape)
+		settle()
+		if searches() || exit != "东京 027" || !more().Focused {
+			t.Errorf("form %d: Esc: chose %q, the list is open %v", form, exit, searches())
+		}
+		// ⋯ has its menu as before.
+		click(t, h.tt, i18n.T("更多"))
+		settle()
+		if err := h.tt.ChooseMenuItem("导出…"); err != nil || h.picked != "导出…" || searches() {
+			t.Errorf("form %d: 导出…: %q, %v", form, h.picked, err)
+		}
+		open()
+		h.resize(1200)
+		settle()
+		if !searches() {
+			t.Errorf("form %d: the list went as the window got wider", form)
+		}
+	}
 }

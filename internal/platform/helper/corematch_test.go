@@ -3,6 +3,7 @@ package helper
 import (
 	"context"
 	"errors"
+	"net"
 	"os"
 	"path/filepath"
 	"testing"
@@ -51,6 +52,21 @@ func TestCheckCore(t *testing.T) {
 			t.Errorf("copy at %q: %v", p, err)
 		}
 	}
+	// One that has gone starts none; one that is slow may.
+	f.mu.Lock()
+	f.dialErrOn = true
+	f.mu.Unlock()
+	if err := CheckCore(ctx, bin); !errors.Is(err, ErrNotRunning) {
+		t.Errorf("no helper: %v", err)
+	}
+	dial := dialHelper
+	dialHelper = func(context.Context) (net.Conn, error) {
+		return nil, &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded}
+	}
+	if err := CheckCore(ctx, bin); err != nil {
+		t.Errorf("a slow helper: %v", err)
+	}
+	dialHelper = dial
 }
 
 // The helper knows its own copy by its path: the same core at a path it was

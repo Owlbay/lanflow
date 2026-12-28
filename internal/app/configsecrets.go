@@ -19,8 +19,8 @@ import (
 
 // Secrets of configuration sync (docs/config-sync.md 密钥). lanflow.yaml
 // never holds a subscription link or the WebDAV password: links go into
-// the system keychain under sub-<id> (Secrets: the login Keychain on
-// macOS, the Credential Manager on Windows) and the file says
+// the secret store of the machine under sub-<id> (secretStore: the Credential
+// Manager on Windows, localsecrets.go on macOS and Linux) and the file says
 // keychain:sub-<id>; the WebDAV password already lives there
 // (backup.go). profiles.json keeps its own copy of the links, as before.
 //
@@ -33,13 +33,13 @@ import (
 // Secrets module has no way to set the attribute.
 
 // errNeedsURL is what updating a subscription without its link says.
-var errNeedsURL = i18n.Error("这个订阅来自配置同步，本机钥匙串里没有它的链接。请在「编辑」中重新输入订阅链接。")
+var errNeedsURL = i18n.Error("这个订阅来自配置同步，本机的安全存储里没有它的链接。请在「编辑」中重新输入订阅链接。")
 
 // ---- one secret of this machine ----
 
-// secretRetry is how long a failed keychain read (the user refused access,
-// or the keychain is locked) is remembered: automatic work does not ask
-// again before it has passed. Something the user starts asks right away.
+// secretRetry is how long a failed keychain read (not allowed, or the
+// keychain is locked) is remembered: automatic work does not try again before
+// it has passed. Something the user starts tries right away.
 const secretRetry = 5 * time.Minute
 
 // secretSlot is one small secret of this machine (the WebDAV password,
@@ -47,9 +47,9 @@ const secretRetry = 5 * time.Minute
 // none — sealed in a 0600 file of the data directory (lfsec:v3, keyed by
 // this installation's secret.key; backup.go). It is read once and cached.
 //
-// The keychain may show a prompt and block for as long as the user takes,
-// so mu is never held across the read: the cheap reads the UI makes on
-// every frame (peekSecret) only look at the cache. A failed read is
+// The keychain may take seconds to answer, so mu is never held across the
+// read: the cheap reads the UI makes on every frame (peekSecret) only look
+// at the cache. A failed read is
 // remembered (err, failedAt) instead of being tried again by whoever asks
 // next; without that the read's own TopicSettings made the UI ask again
 // in a loop.
@@ -65,11 +65,27 @@ type secretSlot struct {
 	reading  chan struct{} // closed when the read in flight ends, nil when none
 	err      error         // why the last read failed
 	failedAt time.Time
+	lost     bool // value is "" because the key it was sealed with is gone (localsecrets.go)
 }
 
 func (sl *secretSlot) init(key, file string) *secretSlot {
 	sl.once.Do(func() { sl.key, sl.file = key, file })
 	return sl
+}
+
+// secretReadError and secretWriteError say what failed, for errors.Is too.
+func secretReadError(err error) error {
+	if errors.As(err, new(localSecretsError)) {
+		return err
+	}
+	return fmt.Errorf(strings.Replace(i18n.T("读取钥匙串失败：%v"), "%v", "%w", 1), err)
+}
+
+func secretWriteError(err error) error {
+	if errors.As(err, new(localSecretsError)) {
+		return err
+	}
+	return fmt.Errorf(strings.Replace(i18n.T("写入钥匙串失败：%v"), "%v", "%w", 1), err)
 }
 
 // fetchSecret reads the slot's secret from where it lives. No lock held.
@@ -84,7 +100,7 @@ func (s *Service) fetchSecret(sl *secretSlot) (value, kind string, err error) {
 		case errors.Is(err, errors.ErrUnsupported):
 			s.alog.Warnf("%s: no system keychain (%v); kept obfuscated in %s", sl.key, err, sl.file)
 		default:
-			return "", "", fmt.Errorf(i18n.T("读取钥匙串失败：%v"), err)
+			return "", "", secretReadError(err)
 		}
 	}
 	path := filepath.Join(s.opt.DataDir, sl.file)
@@ -155,10 +171,10 @@ func (s *Service) writeFallbackSecret(path, value string) error {
 }
 
 // readSecret returns the slot's secret, reading it when this run has not
-// yet. A read that failed less than secretRetry ago is answered with its
-// error unless retry is set (the user asked for something that needs the
-// secret). Callers that arrive while a read is in flight wait for it and
-// share its answer.
+// yet: "" when there is none, or it is lost (secretLost). A read that failed
+// less than secretRetry ago is answered with its error unless retry is set (the
+// user asked for something that needs the secret). Callers that arrive while a
+// read is in flight wait for it and share its answer.
 func (s *Service) readSecret(sl *secretSlot, retry bool) (string, error) {
 	for {
 		sl.mu.Lock()
@@ -183,9 +199,13 @@ func (s *Service) readSecret(sl *secretSlot, retry bool) (string, error) {
 		sl.mu.Unlock()
 
 		value, kind, err := s.fetchSecret(sl)
+		lost := errors.Is(err, errSecretLost)
+		if lost {
+			kind, err = model.PasswordStoreKeychain, nil // entered again it takes the place of the lost one
+		}
 
 		sl.mu.Lock()
-		sl.reading = nil
+		sl.reading, sl.lost = nil, lost
 		if err == nil {
 			sl.value, sl.kind, sl.loaded, sl.err = value, kind, true, nil
 		} else {
@@ -198,6 +218,18 @@ func (s *Service) readSecret(sl *secretSlot, retry bool) (string, error) {
 		}
 		return value, err
 	}
+}
+
+// secretLost is a lockedError when the slot has no secret because the key it was
+// sealed with is gone: what would use it must not go on as if none was set.
+func (s *Service) secretLost(sl *secretSlot) error {
+	sl.mu.Lock()
+	lost := sl.lost
+	sl.mu.Unlock()
+	if !lost {
+		return nil
+	}
+	return lockedError{s.unreadableReason()}
 }
 
 // peekSecret is the cheap read for the UI: whether a secret is set and
@@ -222,21 +254,30 @@ func (s *Service) peekSecret(sl *secretSlot) (has bool, kind string) {
 			kind = model.PasswordStoreKeychain
 		}
 	}
+	if s.secrets.unprotected(sl.key) {
+		kind = model.PasswordStoreFile
+	}
 	return has, kind
 }
 
 // writeSecret stores value in the slot ("" removes it). It is a user's
 // action, so a remembered read failure is tried again first: where the
-// secret lives must be known before it is written.
+// secret lives must be known before it is written. localSecrets need no answer
+// for that.
 func (s *Service) writeSecret(sl *secretSlot, value string) error {
-	if _, err := s.readSecret(sl, true); err != nil {
+	st := s.secretStore()
+	_, local := st.(*localSecrets)
+	_, err := s.readSecret(sl, true)
+	if err != nil && !local {
 		return err
 	}
 	sl.mu.Lock()
 	kind := sl.kind
 	sl.mu.Unlock()
+	if err != nil {
+		kind = model.PasswordStoreKeychain
+	}
 	path := filepath.Join(s.opt.DataDir, sl.file)
-	st := s.secretStore()
 	switch {
 	case kind == model.PasswordStoreKeychain && st != nil:
 		var err error
@@ -248,7 +289,7 @@ func (s *Service) writeSecret(sl *secretSlot, value string) error {
 			err = st.Set(sl.key, []byte(value))
 		}
 		if err != nil {
-			return fmt.Errorf(i18n.T("写入钥匙串失败：%v"), err)
+			return secretWriteError(err)
 		}
 	case value == "":
 		if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
@@ -260,8 +301,8 @@ func (s *Service) writeSecret(sl *secretSlot, value string) error {
 		}
 	}
 	sl.mu.Lock()
-	sl.value, sl.loaded, sl.err = value, true, nil
-	if sl.kind == "" {
+	sl.value, sl.loaded, sl.err, sl.lost = value, true, nil, false
+	if sl.kind = kind; kind == "" {
 		sl.kind = model.PasswordStoreFile
 	}
 	sl.mu.Unlock()
@@ -272,7 +313,7 @@ func (s *Service) writeSecret(sl *secretSlot, value string) error {
 
 // linkRetry is how long a link the keychain refused to take is left
 // alone: the sync file is rewritten often, and each write would otherwise
-// ask the keychain again for every subscription.
+// go to the keychain again for every subscription.
 const linkRetry = 10 * time.Minute
 
 // linkSecrets remembers what this run put into the keychain, so the
@@ -322,7 +363,7 @@ func (s *Service) storeLinkSecrets(subs []model.Subscription) error {
 	}
 	ls.mu.Unlock()
 
-	// the keychain may block on a prompt: no lock held
+	// the keychain may take its time: no lock held
 	var first error
 	for _, it := range todo {
 		err := errors.ErrUnsupported
@@ -376,7 +417,7 @@ func (s *Service) resolveLink(ref, local string) string {
 	if _, ok := syncfile.KeychainKey(ref); !ok {
 		return ref // a plain link (written by a person or an agent)
 	}
-	if v := s.resolveRef(ref); v != "" {
+	if v := s.resolveRef(ref, refLink); v != "" {
 		// remember it: the keychain has it, no need to write it back
 		ls := &s.cs.links
 		ls.mu.Lock()
@@ -497,7 +538,7 @@ func (s *Service) resolveManualSecret(ref, local string) (val string, missing bo
 	if !ok && !profile.IsSealed(ref) { // sealed: as in resolveLink
 		return ref, false
 	}
-	if v := s.resolveRef(ref); v != "" {
+	if v := s.resolveRef(ref, refNode); v != "" {
 		ls := &s.cs.links
 		ls.mu.Lock()
 		if ls.stored == nil {
@@ -524,11 +565,13 @@ const localVaultKey = "local-vault-key"
 // keychain), generating and storing a fresh key on first use. With hasSealed
 // (the disk holds values of an earlier key, sealedOnDisk) a missing key is
 // not a first use: it returns errVaultKeyMissing and makes none, so that the
-// old entry still counts when it comes back. When st is nil
+// old entry still counts when it comes back. One that is damaged is replaced
+// when nothing sealed is left, too. When st is nil
 // (no keychain configured, e.g. unit tests or builds without one) it returns
 // (nil, nil) so callers stay in graceful plaintext fallback. Any keychain
-// failure (such as errors.ErrUnsupported on headless Linux or user refusal)
-// returns (nil, err) so startup can log and continue gracefully.
+// failure (such as errors.ErrUnsupported on headless Linux, or
+// ErrSecretLocked) returns (nil, err) so startup can log and continue
+// gracefully.
 func loadOrCreateLocalVault(st SecretStore, hasSealed bool) (*profile.Vault, error) {
 	if st == nil {
 		return nil, nil
@@ -536,29 +579,42 @@ func loadOrCreateLocalVault(st SecretStore, hasSealed bool) (*profile.Vault, err
 	raw, err := st.Get(localVaultKey)
 	switch {
 	case err == nil:
-		key, decErr := decodeLocalVaultKey(raw)
-		if decErr != nil {
-			return nil, decErr
+		v, err := openLocalVaultKey(raw)
+		if err != nil && !hasSealed {
+			return newLocalVaultKey(st.Set)
 		}
-		defer clear(key)
-		return profile.NewVault(key)
+		return v, err
 	case errors.Is(err, ErrSecretNotFound):
 		if hasSealed {
 			return nil, errVaultKeyMissing
 		}
-		key := make([]byte, 32)
-		if _, rerr := rand.Read(key); rerr != nil {
-			return nil, rerr
-		}
-		defer clear(key)
-		encoded := base64.StdEncoding.EncodeToString(key)
-		if serr := st.Set(localVaultKey, []byte(encoded)); serr != nil {
-			return nil, serr
-		}
-		return profile.NewVault(key)
+		return newLocalVaultKey(st.Set)
 	default:
 		return nil, err
 	}
+}
+
+// newLocalVaultKey makes a key, stores it with set and returns its vault.
+func newLocalVaultKey(set func(key string, value []byte) error) (*profile.Vault, error) {
+	key := make([]byte, 32)
+	if _, err := rand.Read(key); err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	if err := set(localVaultKey, []byte(base64.StdEncoding.EncodeToString(key))); err != nil {
+		return nil, err
+	}
+	return profile.NewVault(key)
+}
+
+// openLocalVaultKey is the vault of the key as the keychain has it.
+func openLocalVaultKey(raw []byte) (*profile.Vault, error) {
+	key, err := decodeLocalVaultKey(raw)
+	if err != nil {
+		return nil, err
+	}
+	defer clear(key)
+	return profile.NewVault(key)
 }
 
 func decodeLocalVaultKey(raw []byte) ([]byte, error) {
@@ -571,7 +627,7 @@ func decodeLocalVaultKey(raw []byte) ([]byte, error) {
 		copy(cp, raw)
 		return cp, nil
 	}
-	return nil, errors.New("local vault key has invalid length")
+	return nil, errVaultKeyDamaged
 }
 
 // localVault returns the active local config vault, or nil when running

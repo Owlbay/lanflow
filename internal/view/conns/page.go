@@ -406,9 +406,9 @@ func (p *Page) saveHidden(hidden []string) {
 	}
 	// Only this option is saved (app.EditSettings): the settings page, the
 	// tray or an agent may be saving others at the same moment.
-	e.Run(func() error {
+	e.Try(i18n.T("列设置没有保存"), func() error {
 		return app.EditSettings(e.API, func(set *model.Settings) { set.ConnHiddenColumns = hidden })
-	}, "")
+	}, nil)
 }
 
 // View draws the whole content area including the header.
@@ -445,7 +445,7 @@ func (p *Page) View(c *ui.Context) {
 		e.Kit.Header(c, i18n.T("连接"), "", func() { p.tools(c, running, nActive, nClosed) })
 		switch {
 		case !running:
-			e.Kit.Empty(c, "conns", i18n.T("内核未启动"), "", func() { p.startCore(c, st) })
+			p.stopped(c, st)
 		case p.view == 1:
 			p.topology(c, active, closed)
 		default:
@@ -455,15 +455,24 @@ func (p *Page) View(c *ui.Context) {
 	p.form.View(c, e)
 }
 
-// startCore is the stopped state's way on: 启动内核, which turns while the
-// core starts.
-func (p *Page) startCore(c *ui.Context, st model.Status) {
+// stopped is the page while the core does not run, with the way on: 启动内核,
+// which turns while the core starts, or 导入订阅 where there is nothing to
+// start it with, as in 代理.
+func (p *Page) stopped(c *ui.Context, st model.Status) {
 	e := p.e
-	b := env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), OnClick: func() { e.Run(e.API.StartCore, "") }}
-	if st.Core == model.CoreStarting {
-		b.Label, b.Busy, b.OnClick = i18n.T("启动中"), true, nil
+	if !st.HasSubscriptions {
+		e.Kit.Empty(c, "conns", i18n.T("还没有订阅"), "", func() {
+			env.Button(c, env.Btn{Label: i18n.T("导入订阅"), OnClick: func() { e.Navigate(env.Subs, "import-url") }})
+		})
+		return
 	}
-	env.Button(c, b)
+	e.Kit.Empty(c, "conns", i18n.T("内核未启动"), "", func() {
+		b := env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), OnClick: func() { e.Try(i18n.T("内核没有启动"), func() error { return e.StartCore(nil) }, nil) }}
+		if st.Core == model.CoreStarting {
+			b.Label, b.Busy, b.OnClick = i18n.T("启动中"), true, nil
+		}
+		env.Button(c, b)
+	})
 }
 
 // lists returns the connection lists, frozen while paused, and how many are
@@ -587,7 +596,7 @@ func (p *Page) closeAll(n int) {
 		p.sel = ""
 		e.Then(e.API.CloseAllConnections, func(err error) {
 			if err != nil {
-				e.Toast(err.Error(), true)
+				e.Failed(i18n.T("连接没有断开"), err)
 				return
 			}
 			p.dropPaused(func(string) bool { return true })

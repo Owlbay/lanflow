@@ -13,7 +13,7 @@ import (
 )
 
 // proxiesSnapshots are those of 代理.
-var proxiesSnapshots = []snapshot{
+var proxiesSnapshots = append([]snapshot{
 	{name: "proxies", page: env.Proxies, prep: proxyGrid},
 	{name: "proxies-list", page: env.Proxies, prep: clickSegment("列表")},
 	{name: "proxies-auto", page: env.Proxies, arg: "自动选择", prep: fixedAuto},
@@ -29,7 +29,7 @@ var proxiesSnapshots = []snapshot{
 		tt.Type("zzzz")
 	}},
 	{name: "mode-direct-proxies", page: env.Proxies, prep: setMode(model.ModeDirect)},
-}
+}, nodeDialogSnapshots...)
 
 // proxyGrid shows 代理's nodes as cards, as they are at first.
 func proxyGrid(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
@@ -50,7 +50,7 @@ func fixedAuto(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 func proxiesTesting(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	proxyGrid(t, api, s, tt)
 	api.Delay = time.Second
-	s.env.Run = func(job func() error, _ string) { go func() { _ = job() }() }
+	s.env.RunThen = func(job func() error, _ func(error)) { go func() { _ = job() }() }
 	click(t, tt, i18n.T("全部测速"))
 	deadline := time.Now().Add(20 * time.Second)
 	for api.Proxies().TestDone < 3 {
@@ -88,7 +88,7 @@ func chainError(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 	tt.Type("中转")
 	click(t, tt, i18n.T("保存"))
 	pass(tt, time.Second)
-	if want := i18n.Tf("第 %d 跳还没有选择。", 1); !tt.HasText(want) {
+	if want := i18n.T("还没有选择。"); !tt.HasText(want) {
 		t.Fatalf("no %q: %q", want, tt.Texts())
 	}
 }

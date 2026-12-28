@@ -38,6 +38,7 @@ type Page struct {
 	guide   guide                      // guide.go
 	link    connecting                 // hero.go
 	checked nodeCheck                  // nodecheck.go
+	offer   notifyOffer                // notify.go
 	turning map[string]env.SwitchState // the slow switches on their way, by switchTile.key; UI thread only
 
 	stats      model.TrafficStats // today's, read again when statsStale or on another day
@@ -173,6 +174,7 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 		page := ui.Column(c).MinHeight(room.H).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap)
 		page.Children(func() {
 			p.coreBanners(c, st)
+			p.notifyCard(c, st)
 			if env.TextScale(c) >= 1.5 { // enlarged text: no small cards side by side
 				p.heroCard(c, st, rs)
 				for _, card := range slices.Concat([]func(){mode}, switches, speeds, counts, more) {
@@ -310,8 +312,8 @@ func (p *Page) currentSub() *model.Subscription {
 	return nil
 }
 
-// testAllDelays tests all nodes and, as this page shows no node, notifies how
-// many answered, unless the test was stopped.
+// testAllDelays tests all nodes and, where no node shows, as on this page,
+// notifies how many answered, unless the test was stopped.
 func (p *Page) testAllDelays() {
 	p.mu.Lock()
 	if p.testingAll {
@@ -320,26 +322,21 @@ func (p *Page) testAllDelays() {
 	}
 	p.testingAll = true
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("测速没有完成"), func() error {
 		err := p.e.API.TestAllDelays()
 		p.mu.Lock()
 		p.testingAll = false
 		p.mu.Unlock()
-		if errors.Is(err, app.ErrDelayTestsCancelled) {
-			return nil // stopped, here or on another page: there is no outcome
-		}
-		if err != nil {
-			return err
-		}
-		if ok, timeout := tally(p.e.API.Proxies()); ok+timeout > 0 {
+		return err // none to tell where it was stopped, here or on another page
+	}, func() {
+		if ok, timeout := tally(p.e.API.Proxies()); ok+timeout > 0 && p.e.Unseen(env.Proxies) {
 			p.e.Toast(i18n.Tf("%d 个可用，%d 个超时", ok, timeout), false)
 		}
-		return nil
-	}, "")
+	})
 }
 
 // cancelTests ends the tests under way. The results that came stay.
-func (p *Page) cancelTests() { p.e.Run(p.e.API.CancelDelayTests, "") }
+func (p *Page) cancelTests() { p.e.Try(i18n.T("测速没有停止"), p.e.API.CancelDelayTests, nil) }
 
 // tally counts the nodes that answered their last test, and those that did
 // not.
@@ -366,27 +363,24 @@ func (p *Page) updateSub(s model.Subscription) {
 		p.mu.Unlock()
 		return
 	}
-	p.updatingSubID = s.ID
 	p.mu.Unlock()
 	ok := i18n.Tf("已更新「%s」", s.Name)
 	if s.Source == "file" {
 		ok = i18n.Tf("已重新读取「%s」", s.Name)
 	}
-	p.e.Run(func() error {
-		err := p.e.API.UpdateSubscription(s.ID)
+	p.e.WithKey(env.KeyWork{Name: "update:" + s.ID, Do: func() error { return p.e.API.UpdateSubscription(s.ID) }, Done: func(err error) {
+		if !errors.Is(err, app.ErrInvalidConfig) { // which is told elsewhere
+			p.e.Ended(i18n.Tf("「%s」没有更新", s.Name), p.e.SayElsewhere(ok, env.Subs))(err)
+		}
+	}, Busy: func(on bool) {
 		p.mu.Lock()
-		if p.updatingSubID == s.ID {
+		if on {
+			p.updatingSubID = s.ID
+		} else if p.updatingSubID == s.ID {
 			p.updatingSubID = ""
 		}
 		p.mu.Unlock()
-		switch {
-		case err == nil:
-			p.e.Toast(ok, false)
-		case errors.Is(err, app.ErrInvalidConfig):
-			return nil
-		}
-		return err
-	}, "")
+	}})
 }
 
 func (p *Page) updateAllSubs() {
@@ -395,15 +389,12 @@ func (p *Page) updateAllSubs() {
 		p.mu.Unlock()
 		return
 	}
-	p.updatingSub = true
 	p.mu.Unlock()
-	p.e.Run(func() error {
-		err := p.e.API.UpdateAllSubscriptions()
+	p.e.WithKey(env.KeyWork{Name: "update-all", Do: p.e.API.UpdateAllSubscriptions, Done: p.e.Ended(i18n.T("有订阅没有更新"), p.e.SayElsewhere(i18n.T("订阅已更新"), env.Subs)), Busy: func(on bool) {
 		p.mu.Lock()
-		p.updatingSub = false
+		p.updatingSub = on
 		p.mu.Unlock()
-		return err
-	}, i18n.T("订阅已更新"))
+	}})
 }
 
 func (p *Page) restartCore() {
@@ -414,23 +405,35 @@ func (p *Page) restartCore() {
 	}
 	p.restarting = true
 	p.mu.Unlock()
-	p.e.Run(func() error {
-		err := p.e.API.RestartCore()
+	p.e.Try(i18n.T("内核没有重启"), func() error {
+		err := p.e.RestartCore()
 		p.mu.Lock()
 		p.restarting = false
 		p.mu.Unlock()
 		return err
-	}, i18n.T("内核已重启"))
+	}, func() { p.e.Toast(i18n.T("内核已重启"), false) })
 }
 
-// coreBanners is the banner about the config sync, when it needs the user
-// (docs/config-sync.md): a refused change, conflict copies, or sealed links
-// waiting for the passphrase. The details are in 设置 › 同步. What is wrong
-// with the core the connection card says.
+// coreBanners are the banners about what needs the user: TUN that is off until
+// its helper is installed anew, and the config sync (docs/config-sync.md): a
+// refused change, conflict copies, or sealed links waiting for the passphrase,
+// with the details in 设置 › 同步. What is wrong with the core the connection
+// card says.
 func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
+	place := env.BannerPlace{Gap: env.Sizes(c).CardGap}
+	env.BannerSlot(c.Key("tun-banner"), p.e.TUNMissing(), place, "warn", i18n.T("TUN 模式没有开启：Lanflow 或内核更换版本后，要重新安装权限组件。"), func() {
+		env.PermissionButton(c, p.e.TUNNote("", p.failed))
+	})
 	cs := p.e.API.ConfigSyncStatus()
 	msg, kind := "", "warn"
 	switch {
+	case cs.Paused && cs.NewKeyBackups > 0: // which nothing else here says
+		msg = cs.Error
+	case cs.Paused: // for the key: 订阅 says that, and 设置 › 同步
+	case cs.Denied:
+		msg = cs.Error
+	case cs.WriteFailed:
+		msg, kind = cs.Error, "error"
 	case cs.Error != "":
 		msg, kind = i18n.Tf("同步文件的修改没有加载，配置保持不变：%s", cs.Error), "error"
 	case cs.Pending != nil && cs.Pending.Reason == model.SyncUnverifiedLocked:
@@ -441,10 +444,8 @@ func (p *Page) coreBanners(c *ui.Context, _ model.Status) {
 		msg = i18n.Tf("同步文件有冲突副本（%s），请选择保留哪一个。", strings.Join(cs.Conflicts, i18n.T("、")))
 	case cs.Locked:
 		msg, kind = i18n.T("输入同步口令以解锁订阅链接。"), "info"
-	default:
-		return
 	}
-	p.e.Kit.Banner(c, kind, msg, func() {
+	env.BannerSlot(c.Key("sync-banner"), msg != "", place, kind, msg, func() {
 		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("查看"), OnClick: func() { p.e.Navigate(env.Settings, "sync") }})
 	})
 }
@@ -455,13 +456,13 @@ func (p *Page) setMode(m model.Mode) {
 	p.mu.Lock()
 	p.pendingMode = &m
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("模式切换没有完成"), func() error {
 		err := p.e.API.SetMode(m)
 		p.mu.Lock()
 		p.pendingMode = nil
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 var modes = []model.Mode{model.ModeRule, model.ModeGlobal, model.ModeDirect}
@@ -479,7 +480,7 @@ func modeIndex(m model.Mode) int {
 func (p *Page) coreButtons(c *ui.Context) {
 	env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("选择内核文件"), OnClick: func() { go p.pickCore() }})
 	env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载内核"), OnClick: func() {
-		p.e.Run(func() error { return p.e.API.DownloadCore("") }, i18n.T("Mihomo 内核已下载完成"))
+		p.e.Try(i18n.T("内核安装没有完成"), func() error { return p.e.API.DownloadCore("") }, p.e.SayElsewhere(i18n.T("Mihomo 内核已下载完成"), env.Overview))
 	}})
 }
 
@@ -491,12 +492,18 @@ func (p *Page) pickCore() {
 	}
 	// Only the two options are saved (app.EditSettings): the dialog stays
 	// open as long as the user likes while other settings change.
-	p.e.Run(func() error {
+	p.e.OnUI(func() { p.useCoreFile(paths[0]) })
+}
+
+// useCoreFile saves path as the core. That may restart one that runs, and is
+// taken back where it does not start.
+func (p *Page) useCoreFile(path string) {
+	p.e.WithKey(env.KeyWork{Do: func() error {
 		return app.EditSettings(p.e.API, func(s *model.Settings) {
-			s.CorePath = paths[0]
+			s.CorePath = path
 			s.CoreVersion = "" // a hand-picked file is not one of the installed versions
 		})
-	}, i18n.T("已选择内核文件"))
+	}, Done: p.e.Ended(i18n.T("内核文件没有启用"), p.e.SayElsewhere(i18n.T("已选择内核文件"), env.Overview))})
 }
 
 // expiryText is the subscription's expiry label and colour: red once
@@ -555,5 +562,5 @@ func speedHoverSample(px, w float32, up, down []int64) (chartSample, bool) {
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicMetrics, app.TopicProxies, app.TopicSubs, app.TopicConns, app.TopicExits, app.TopicProbe, app.TopicSettings, app.TopicCoreDownload, app.TopicStats}
+	return []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicMetrics, app.TopicProxies, app.TopicSubs, app.TopicConns, app.TopicExits, app.TopicProbe, app.TopicSettings, app.TopicCoreDownload, app.TopicStats, app.TopicPerms}
 }

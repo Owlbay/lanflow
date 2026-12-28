@@ -1,8 +1,9 @@
 package view
 
 import (
-	"fmt"
+	"math"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -14,535 +15,733 @@ import (
 	"lanflow/internal/view/env"
 )
 
-func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, conn env.ConnState, px model.ProxySnapshot, capRow, consentRow bool, pendingGroup, pendingNode, pendingFixGroup string, pendingFix *string) {
-	api := p.h.hostAPI()
-	run := st.Core == model.CoreRunning
-	tk, s := env.Tokens(c), env.Sizes(c)
-	k := kit{}
+// The card of the nodes (specs/tray-panel §2).
+const (
+	trayHeadH    = 44 // the line over the list
+	trayRowsMost = 6
+	trayRowsMin  = 2
+	trayListPad  = 6 // around the list
+	trayRowPad   = 8 // in a row, on the left and right, and between its parts
+	trayRowRoom  = 4 // at least, over and under a row's text
+	trayRowLine  = 1.5
+	trayViaMax   = 120 // the node a group leads to
+	trayDelayMin = 28
+	trayFade     = 40  // at the end of the list, while more lies below
+	trayLarge    = 1.5 // the scale of text from which on a line has room for less
+)
 
-	p.card(c).Clip().Shrink(1).MinHeight(0).Children(func() {
-		if !st.HasSubscriptions {
-			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Box(c).TextColor(tk.Muted).Children(func() { k.Icon(c, "subs", 22) })
-				env.Text(c, env.TextBodyStrong, i18n.T("还没有订阅"))
-				if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("打开 Lanflow 导入")}).Clicked() {
-					p.openWindow("")
-				}
-			})
-			return
-		}
-		if !run {
-			ui.Column(c).Padding(16, 12).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-				ui.Box(c).TextColor(tk.Muted).Children(func() { k.Icon(c, "power", 22) })
-				if conn == env.ConnStarting {
-					env.Text(c, env.TextBodyStrong, conn.Label())
-					env.Spinner(c, s.Icon, conn.Label())
-					return
-				}
-				env.Text(c, env.TextBodyStrong, i18n.T("内核未启动"))
-				if env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("启动内核"), Disabled: st.Core == model.CoreMissing}).Clicked() {
-					p.coreCall(true, api.StartCore)
-				}
-			})
-			return
-		}
+// trayRow is a node, or a group, in the list.
+type trayRow struct {
+	name string
+	id   string // the member it chooses; "" for 自动
+	icon string
+	tip  string // what shows of it as the pointer rests on it
 
+	icons bool // some of the list have one: room for it
+
+	main  bool   // the main group
+	cur   bool   // it is in use
+	pin   bool   // a click fixes the group to it: its mark is a pin
+	down  bool   // the group is fixed to it, and it does not work
+	via   string // the node it leads to, where that is another
+	test  string // whose delay it shows; none for 自动
+	delay int
+	busy  bool
+}
+
+// trayGroups are the groups and nodes there are.
+type trayGroups struct {
+	model.ProxySnapshot
+	byName map[string]model.ProxyGroup
+	chains []model.ProxyChain
+}
+
+// trayChosen is groups as they are once what was just clicked is done, which
+// shows at once, in the head and in the list; if it fails both go back.
+func trayChosen(groups []model.ProxyGroup, group, node, fixGroup string, fix *string) []model.ProxyGroup {
+	groups = slices.Clone(groups)
+	for i := range groups {
+		g := &groups[i]
+		if node != "" && group == g.Name {
+			g.Now = node
+		}
+		if fix != nil && fixGroup == g.Name {
+			g.Fixed = *fix
+		}
+	}
+	return groups
+}
+
+// nodesCard is how another node is chosen, while the core runs: a line that
+// names the group, over a list of its nodes, or of the groups.
+func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, px model.ProxySnapshot) ui.Element {
+	from := trayGroups{px, make(map[string]model.ProxyGroup, len(px.Groups)), p.h.hostAPI().ProxyChains()}
+	for _, g := range px.Groups {
+		from.byName[g.Name] = g
+	}
+
+	return p.card(c.Key("nodes")).Clip().Shrink(0).Transition(trayFadeIn(0)).Children(func() {
 		groups := visibleTrayGroups(px, st)
 		g, ok := p.activeGroup(groups, px, st)
 		if !ok {
-			ui.Column(c).Padding(16, 12).Gap(4).AlignItems(ui.Center).FillWidth().Children(func() {
-				env.Text(c, env.TextBody, i18n.T("暂无可用代理组")).TextColor(tk.Muted)
-			})
+			env.Text(c, env.TextCaption, i18n.T("暂无可用代理组")).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).Padding(16, 12)
 			return
 		}
-		if len(groups) <= 1 {
+		p.follow(c, st, g)
+		p.canSearch = true
+		if len(groups) == 1 {
 			p.groupView = false
 		}
 
-		if len(groups) > 1 {
-			p.groupStrip(c, groups, g.Name, px.MainGroup)
+		direct := st.Mode == model.ModeDirect && !p.groupView && !p.searching
+		large := env.TextScale(c) >= trayLarge
+		note := func() ui.Element {
+			return env.Text(c, env.TextCaption, i18n.T("直连时不生效")).TextColor(env.Tokens(c).WarnText).SingleLine()
 		}
-
-		maxRows := trayMaxVisibleRows(len(groups) > 1, capRow, consentRow, st.Mode == model.ModeDirect)
+		p.nodesHead(c, g, len(groups) > 1, from, func() {
+			if direct && !large {
+				note().Padding(0, 4).Shrink(0) // the name of the group gives way
+			}
+		})
+		if direct && large {
+			note().Padding(0, trayListPad+trayRowPad, trayRowPad)
+		}
+		ui.Box(c).Height(1).Background(env.Tokens(c).Hair).Shrink(0)
 		if p.groupView {
-			p.allGroupsBrowser(c, groups, g.Name, px, maxRows, pendingGroup, pendingNode)
+			p.rowList(c, &p.groupList, groupRows(groups, g.Name, from, p.query), len(groups), i18n.T("代理组"),
+				i18n.Tf("没有匹配“%s”的代理组", p.query), func(r *trayRow) {
+					p.focusList = p.searching
+					p.selectGroup(r.id)
+				})
 			return
 		}
-
-		now := g.Now
-		if pendingGroup == g.Name && pendingNode != "" {
-			now = pendingNode
+		all := nodeRows(g, from, "")
+		none := i18n.T("该代理组暂无节点")
+		rows := all
+		if strings.TrimSpace(p.query) != "" {
+			rows = nodeRows(g, from, p.query)
+			none = i18n.Tf("没有匹配“%s”的节点", p.query)
 		}
-		fixed := g.Fixed
-		if pendingFixGroup == g.Name && pendingFix != nil {
-			fixed = *pendingFix
-		}
-		nodes := filterTrayNodes(g, p.query)
-		groupNames := make(map[string]bool, len(px.Groups))
-		for _, gr := range px.Groups {
-			groupNames[gr.Name] = true
-		}
-		groupTesting := false
-		for _, n := range g.All {
-			if px.Proxies[n].Testing {
-				groupTesting = true
-				break
+		var choose func(r *trayRow)
+		switch {
+		case g.CanFix():
+			choose = func(r *trayRow) {
+				p.stay()
+				switch {
+				case r.id != "" && r.id != g.Fixed:
+					p.fixNode(g.Name, r.id)
+				case g.Fixed != "":
+					p.unfixGroup(g.Name)
+				}
+			}
+		case g.Type == model.GroupSelect:
+			choose = func(r *trayRow) {
+				p.stay()
+				p.selectNode(g.Name, r.id)
 			}
 		}
-
-		// Active group header row
-		ui.Row(c).Padding(8, 10, 6, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(2).Children(func() {
-				ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-					p.groupIcon(c, g.Icon, tk.Card)
-					env.Text(c, env.TextBodyStrong, g.Name).SingleLine().Shrink(1).MinWidth(0).Tooltip(g.Name)
-					env.Tag(c, env.GroupTypeName(g.Type), "gray")
-					if g.Name == px.MainGroup {
-						env.Tag(c, i18n.T("主"), "accent")
-					}
-					if g.CanFix() && fixed != "" {
-						// 标签本身可点：固定节点被删除或被搜索过滤时仍能取消固定。
-						fallback := now != "" && fixed != now
-						tagText, tagKind := i18n.T("已固定"), "accent"
-						tagTip := i18n.Tf("已固定到 %s，点击取消固定", fixed)
-						if fallback {
-							tagText, tagKind = i18n.T("固定不可用"), "orange"
-							tagTip = i18n.Tf("已固定节点「%s」不可用，点击取消固定", fixed)
-						}
-						tag := ui.ButtonBase(c.Key("tray-unfix")).Shrink(0).Label(i18n.Tf("取消固定（%s）", fixed)).
-							Tooltip(tagTip).Cursor(ui.CursorPointer)
-						tag.Children(func() { env.Tag(c, tagText, tagKind) })
-						if tag.Clicked() {
-							p.unfixGroup(g.Name)
-						}
-					}
-				})
-				if now == "" {
-					summary := i18n.Tn(len(g.All), "%d 个节点", len(g.All))
-					env.Text(c, env.TextMini, summary).TextColor(tk.Muted).SingleLine().Shrink(1).MinWidth(0).Tooltip(summary)
-					return
-				}
-				// The node gives way, not the count after it.
-				const cut = "\x00"
-				summary := i18n.Tn(len(g.All), "当前：%s · %d 个节点", now+cut, len(g.All))
-				node, count, _ := strings.Cut(summary, cut)
-				ui.Row(c).MinWidth(0).Tooltip(node + count).Children(func() {
-					env.NodeName(c, env.Text(c, env.TextMini, node).TextColor(tk.Muted).SingleLine()).Shrink(1).MinWidth(0)
-					env.Text(c, env.TextMini, count).TextColor(tk.Muted).SingleLine().Shrink(0).PreserveSpaces()
-				})
-			})
-
-			ui.Row(c).Gap(4).AlignItems(ui.Center).Shrink(0).Children(func() {
-				if now != "" {
-					loc := env.Button(c.Key("tray-locate"), env.Btn{Kind: env.Plain, Icon: "locate", IconOnly: true, Label: i18n.T("定位当前节点")})
-					if loc.Clicked() {
-						p.locateUntil = c.Now().Add(trayLocateTime)
-						p.locateShown = false
-					}
-				}
-
-				test := env.Button(c.Key("tray-test-group"), env.Btn{Kind: env.Plain, Icon: "bolt", IconOnly: true, Label: i18n.T("测试当前组延迟"), Busy: groupTesting})
-				if test.Clicked() && !groupTesting {
-					name := g.Name
-					p.h.runJob(func() error { return api.TestGroupDelay(name) }, "")
-				}
-			})
-		})
-
-		// Search field + optional direct mode notice
-		ui.Column(c).Padding(0, 10, 6, 10).Gap(4).Shrink(0).Children(func() {
-			trayPanelSearch(c.Key("tray-node-search"), &p.query, i18n.T("搜索节点…"), i18n.T("搜索节点"))
-			if st.Mode == model.ModeDirect {
-				env.Text(c, env.TextMini, i18n.T("当前为直连模式，节点选择不生效")).TextColor(tk.WarnText).SingleLine()
-			}
-		})
-
-		ui.Box(c).Height(1).Background(tk.Hair).Shrink(0)
-
-		if len(nodes) == 0 {
-			ui.Column(c).Height(68).Center().FillWidth().Children(func() {
-				msg := i18n.T("该代理组暂无节点")
-				if strings.TrimSpace(p.query) != "" {
-					msg = i18n.Tf("没有匹配“%s”的节点", p.query)
-				}
-				env.Text(c, env.TextCaption, msg).TextColor(tk.Muted)
-			})
-			return
-		}
-
-		// Scrollable virtualized node list
-		listH := float32(min(len(nodes), maxRows)) * trayNodeRowH
-		selectable := g.Type == model.GroupSelect
-
-		p.nodeList.Key = func(i int) any { return g.Name + "\x00" + nodes[i] }
-		if !p.locateUntil.IsZero() && !p.locateShown {
-			if idx := slices.Index(nodes, now); idx >= 0 {
-				p.nodeList.ScrollTo(idx, ui.Center)
-			}
-			p.locateShown = true
-		}
-
-		ui.List(c.Key("tray-nodes"), &p.nodeList, len(nodes), func(i int) {
-			p.nodeRow(c, g, nodes[i], now, fixed, selectable, px, groupNames)
-		}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayNodeRowH)).FillWidth().Label(g.Name)
+		p.rowList(c, &p.nodeList, rows, len(all), g.Name, none, choose)
 	})
 }
 
-// trayPanelSearch is a search field on one of the panel's cards.
-func trayPanelSearch(c *ui.Context, value *string, placeholder, label string) {
-	env.SearchBox(c, value, placeholder).Label(label).Background(env.Tokens(c).Track).NoShadow().FillWidth()
+// trayFollowFor is how long the nodes stay as they are until those of a
+// subscription just chosen, or of a core just started, are taken to be all there.
+const trayFollowFor = 3 * time.Second
+
+// follow has the list go to the node in use when it is of another group, and
+// while the nodes are still to come: those from before are there for a while,
+// then the core has the first one in use, and only then the one chosen last is.
+func (p *trayPanel) follow(c *ui.Context, st model.Status, g model.ProxyGroup) {
+	same := g.Name == p.listGroup && g.Now == p.listNow && slices.Equal(g.All, p.listAll)
+	if g.Name != p.listGroup {
+		p.locate = true
+	}
+	if p.listGroup != "" && st.CurrentSubscription != p.listSub {
+		p.following, p.followTo = true, time.Time{}
+	}
+	p.listSub, p.listGroup, p.listNow, p.listAll = st.CurrentSubscription, g.Name, g.Now, g.All
+	if p.searching {
+		p.stay()
+	}
+	if !p.following {
+		return
+	}
+	now := c.Now()
+	switch {
+	case !p.followTo.IsZero() && !now.Before(p.followTo):
+		p.following = false
+		return
+	case !same:
+		p.locate = p.locate || !p.groupView
+		p.followTo = now.Add(trayFollowFor)
+	case p.followTo.IsZero():
+		p.followTo = now.Add(trayFollowFor)
+	}
+	c.After(p.followTo.Sub(now))
 }
 
-func (p *trayPanel) groupStrip(c *ui.Context, groups []model.ProxyGroup, active, mainName string) {
+// stay ends follow: the user has the list of the nodes somewhere.
+func (p *trayPanel) stay() {
+	if !p.groupView {
+		p.following = false
+	}
+}
+
+// nodesHead is the line over the list: the group, 测速 and 搜索; the way back
+// from the groups; or the search field. note goes after the name of the group.
+func (p *trayPanel) nodesHead(c *ui.Context, g model.ProxyGroup, several bool, from trayGroups, note func()) {
 	tk := env.Tokens(c)
-	k := kit{}
-	ui.Column(c).Shrink(0).Children(func() {
-		ui.Row(c).Padding(6, 8).Gap(6).AlignItems(ui.Center).Children(func() {
-			ui.Box(c).Grow(1).Shrink(1).MinWidth(0).Children(func() {
-				sc := env.HorizontalWheel(ui.ScrollHorizontal(c.Key("tray-group-strip")).Scrollbars(false).FillWidth(), &p.groupScroll)
-				sc.Children(func() {
-					ui.Row(c).Gap(4).AlignItems(ui.Center).Children(func() {
-						for _, gr := range groups {
-							cur := gr.Name == active && !p.groupView
-							pill := ui.ButtonBase(c.Key("tg:"+gr.Name)).Height(25).Padding(0, 8).Gap(6).Radius(env.RadiusFull).
-								AlignItems(ui.Center).Shrink(0).Label(gr.Name).Cursor(ui.CursorPointer)
-							tip := gr.Name + " · " + env.GroupTypeName(gr.Type)
-							if gr.Now != "" {
-								tip += " · " + gr.Now
-							}
-							pill.Tooltip(tip)
-							under := tk.Track
-							switch {
-							case cur:
-								under = tk.AccentSoft.Over(tk.Card)
-								pill.Background(tk.AccentSoft)
-								if tk.OutlineWidth > 0 {
-									pill.Border(tk.OutlineWidth, tk.Outline)
-								}
-							case pill.Hovered():
-								under = tk.Hover.Over(tk.Track)
-								pill.Background(under)
-							default:
-								pill.Background(under)
-							}
-							pill.Children(func() {
-								p.groupIcon(c, gr.Icon, under)
-								lbl := env.Text(c, env.TextCaption, gr.Name).SingleLine().MaxWidth(112)
-								if cur {
-									lbl.TextColor(tk.AccentText)
-								}
-								if gr.Name == mainName && !cur {
-									ui.Box(c).Size(5, 5).Radius(env.RadiusFull).Background(tk.Accent).Shrink(0)
-								}
-							})
-							if cur && p.revealGroup {
-								pill.ScrollIntoView(ui.ScrollIntoViewOptions{Inline: ui.ScrollCenter})
-								p.revealGroup = false
-							}
-							if pill.Clicked() {
-								p.selectGroup(gr.Name)
-							}
-						}
-					})
-				})
-			})
-
-			btnLabel := i18n.T("全部代理组")
-			if p.groupView {
-				btnLabel = i18n.T("返回节点列表")
-			}
-			allBtn := ui.ButtonBase(c.Key("tray-groups-toggle")).Height(25).Padding(0, 8).Gap(4).Radius(env.RadiusFull).
-				AlignItems(ui.Center).Shrink(0).Label(btnLabel).Tooltip(btnLabel).Cursor(ui.CursorPointer)
-			switch {
-			case p.groupView:
-				allBtn.Background(tk.AccentSoft).TextColor(tk.AccentText)
-			case allBtn.Hovered():
-				allBtn.Background(tk.Hover.Over(tk.Track)).TextColor(tk.Text)
-			default:
-				allBtn.Background(tk.Track).TextColor(tk.Muted)
-			}
-			allBtn.Children(func() {
-				k.Icon(c, "layers", env.Sizes(c).IconInline)
-				env.Num(c, env.TextMini, fmt.Sprintf("%d", len(groups))).SingleLine()
-			})
-			if allBtn.Clicked() {
-				p.groupView = !p.groupView
+	find := i18n.T("搜索节点")
+	if p.groupView {
+		find = i18n.T("搜索代理组")
+	}
+	head := ui.Row(c.Key("head")).MinHeight(trayHeadH).Padding(0, trayListPad).Gap(2).AlignItems(ui.Center).Shrink(0)
+	if p.searching {
+		// The field takes an Escape while it holds text, to clear it: that one
+		// closes the search as well, or what is open over it, and the text stays.
+		head.ObserveInput(func(ev ui.InputEvent) {
+			if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape && ev.Mods == 0 {
+				p.searchEsc = true
 			}
 		})
-		ui.Box(c).Height(1).Background(tk.Hair).Shrink(0)
-	})
-}
-
-func (p *trayPanel) allGroupsBrowser(c *ui.Context, groups []model.ProxyGroup, active string, px model.ProxySnapshot, maxRows int, pendingGroup, pendingNode string) {
-	tk := env.Tokens(c)
-	k := kit{}
-	ui.Row(c).Padding(8, 10, 6, 10).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).TextColor(tk.AccentText).Shrink(0).Children(func() { k.Icon(c, "layers", env.Sizes(c).IconInline) })
-		env.Text(c, env.TextBodyStrong, i18n.T("全部代理组")).SingleLine()
-		env.Tag(c, fmt.Sprintf("%d", len(groups)), "gray")
-		ui.Spacer(c)
-		back := env.Button(c.Key("tray-groups-back"), env.Btn{Kind: env.Plain, Label: i18n.T("返回")}).Tooltip(i18n.T("返回节点列表"))
-		if back.Clicked() {
-			p.groupView = false
-		}
-	})
-
-	ui.Column(c).Padding(0, 10, 6, 10).Shrink(0).Children(func() {
-		trayPanelSearch(c.Key("tray-group-search"), &p.groupQuery, i18n.T("搜索代理组…"), i18n.T("搜索代理组"))
-	})
-	ui.Box(c).Height(1).Background(tk.Hair).Shrink(0)
-
-	filtered := filterTrayGroups(groups, p.groupQuery)
-	if len(filtered) == 0 {
-		ui.Column(c).Height(68).Center().FillWidth().Children(func() {
-			env.Text(c, env.TextCaption, i18n.Tf("没有匹配“%s”的代理组", p.groupQuery)).TextColor(tk.Muted)
+		text := p.query
+		head.Children(func() {
+			field := env.SearchBox(c.Key("field"), &p.query, find).Background(tk.Track).NoShadow().Grow(1).Shrink(1).MinWidth(0).AutoFocus().Bind(&p.field)
+			if p.focusField {
+				field.Focus()
+			}
+			if p.searchEsc && p.tunAsk != nil {
+				p.query = text
+			} else if field.Changed() {
+				p.keyed = false
+				p.nodeList.ScrollTo(0, ui.Start)
+				p.groupList.ScrollTo(0, ui.Start)
+			}
+			env.Button(c.Key("cancel"), env.Btn{Kind: env.Plain, Label: i18n.T("取消"), OnClick: p.closeSearch}).Padding(4, 10).Shrink(0)
 		})
+		p.focusField = false
 		return
 	}
 
-	budgetH := float32(maxRows)*trayNodeRowH + 6
-	shown := min(len(filtered), max(2, int(budgetH/trayGroupRowH)))
-	listH := float32(shown) * trayGroupRowH
-
-	p.groupList.Key = func(i int) any { return filtered[i].Name }
-	ui.List(c.Key("tray-groups-list"), &p.groupList, len(filtered), func(i int) {
-		p.groupBrowserRow(c, filtered[i], filtered[i].Name == active, px, pendingGroup, pendingNode)
-	}).Height(listH).Shrink(1).MinHeight(min(listH, 2*trayGroupRowH)).FillWidth().Label(i18n.T("全部代理组"))
-}
-
-func (p *trayPanel) groupBrowserRow(c *ui.Context, gr model.ProxyGroup, cur bool, px model.ProxySnapshot, pendingGroup, pendingNode string) {
-	tk := env.Tokens(c)
-	k := kit{}
-	now := gr.Now
-	if pendingGroup == gr.Name && pendingNode != "" {
-		now = pendingNode
-	}
-
-	row := ui.ButtonBase(c.Key("tgr:"+gr.Name)).Row().Height(trayGroupRowH).Padding(4, 10).Gap(8).
-		AlignItems(ui.Center).FillWidth().Label(gr.Name).Cursor(ui.CursorPointer)
-	under := tk.Card
-	if cur {
-		under = tk.AccentSoft.Over(tk.Card)
-		row.Background(tk.AccentSoft)
-		if tk.OutlineWidth > 0 {
-			row.Border(tk.OutlineWidth, tk.Outline)
+	head.Children(func() {
+		name := g.Name
+		if name == "GLOBAL" {
+			name = i18n.T("全局")
 		}
-	} else if row.Hovered() {
-		under = tk.Hover.Over(tk.Card)
-		row.Background(tk.Hover)
-	}
-	row.Children(func() {
-		if gr.Icon != "" && !p.iconFail[strings.TrimSpace(gr.Icon)] {
-			p.groupIcon(c, gr.Icon, under)
-		} else {
-			ui.Box(c).Size(trayGroupIconSz, trayGroupIconSz).Center().TextColor(tk.Muted).Shrink(0).Children(func() {
-				k.Icon(c, "proxies", env.Sizes(c).IconInline)
-			})
+		switch {
+		case p.groupView:
+			back := i18n.T("返回节点列表")
+			env.Button(c.Key("group"), env.Btn{Kind: env.Plain, Icon: "back", Label: i18n.T("代理组"), Tip: back, OnClick: func() { p.showGroups(false) }}).
+				Label(back).Padding(4, trayRowPad)
+		case several:
+			env.Button(c.Key("group"), env.Btn{Kind: env.Plain, Label: name, Tip: name, Chevron: true, Cut: true, OnClick: func() { p.showGroups(true) }}).
+				Label(i18n.Tf("切换代理组，当前 %s", name)).Padding(4, trayRowPad).Shrink(1).MinWidth(0)
+		default:
+			env.NodeName(c, env.Text(c, env.TextControl, name).SingleLine()).Tooltip(name).Padding(0, trayRowPad).Shrink(1).MinWidth(0)
 		}
-
-		ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(1).Children(func() {
-			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-				name := env.Text(c, env.TextCaption, gr.Name).SingleLine().Shrink(1).MinWidth(0).Tooltip(gr.Name)
-				if cur {
-					name.TextColor(tk.AccentText)
-				}
-				if gr.Name == px.MainGroup {
-					env.Tag(c, i18n.T("主"), "accent")
-				}
-			})
-			meta := i18n.Tn(len(gr.All), "%s · %d 个节点", env.GroupTypeName(gr.Type), len(gr.All))
-			env.Text(c, env.TextMini, meta).TextColor(tk.Muted).SingleLine().Shrink(1).MinWidth(0)
-		})
-
-		ui.Row(c).Gap(6).AlignItems(ui.Center).Shrink(0).Children(func() {
-			if now == "" {
-				env.Text(c, env.TextMini, "—").TextColor(tk.Muted).SingleLine()
-			} else {
-				nowCol := tk.Muted
-				if cur {
-					nowCol = tk.AccentText
-				}
-				env.NodeName(c, env.Text(c, env.TextMini, now).TextColor(nowCol).SingleLine()).MaxWidth(104).Tooltip(now)
-				if pr, ok := px.Proxies[now]; ok && pr.Delay != 0 {
-					kind := env.DelayKind(pr.Delay)
-					env.Tag(c, env.FmtDelay(pr.Delay, false), kind).FontFeatures("tnum")
-				}
-			}
-			ui.Box(c).TextColor(tk.Muted).Shrink(0).Children(func() { k.Icon(c, "chevron", env.Sizes(c).IconInline) })
-		})
+		note()
+		ui.Spacer(c)
+		if !p.groupView {
+			p.testButton(c, g, from)
+		}
+		find := env.Button(c.Key("search"), env.Btn{Kind: env.Plain, Icon: "search", IconOnly: true, Label: i18n.T("搜索"), Tip: p.work.e.KeyTip("F"),
+			OnClick: p.openSearch}).Shrink(0)
+		if p.focusSearch {
+			find.Focus()
+		}
 	})
-	if row.Clicked() {
-		p.selectGroup(gr.Name)
-	}
+	p.focusSearch = false
 }
 
-func trayMaxVisibleRows(multiGroup, capRow, consentRow, directMode bool) int {
-	maxRows := trayMaxNodeRows
-	if multiGroup || capRow || consentRow {
-		maxRows = 4
-	}
-	if capRow && consentRow {
-		maxRows = 3
-	}
-	if directMode && maxRows > 3 {
-		maxRows--
-	}
-	return maxRows
-}
-
-func filterTrayGroups(groups []model.ProxyGroup, query string) []model.ProxyGroup {
-	q := strings.ToLower(strings.TrimSpace(query))
-	if q == "" {
-		return groups
-	}
-	out := make([]model.ProxyGroup, 0, len(groups))
-	for _, g := range groups {
-		if strings.Contains(strings.ToLower(g.Name+" "+g.Now+" "+env.GroupTypeName(g.Type)), q) {
-			out = append(out, g)
-		}
-	}
-	return out
-}
-
-func (p *trayPanel) nodeRow(c *ui.Context, g model.ProxyGroup, n, now, fixed string, selectable bool, px model.ProxySnapshot, groupNames map[string]bool) {
+// testButton tests all nodes of g, or stops the tests under way. A member that is
+// a group is tested as long as any node of its own is.
+func (p *trayPanel) testButton(c *ui.Context, g model.ProxyGroup, from trayGroups) {
 	api := p.h.hostAPI()
-	pr := px.Proxies[n]
-	cur := n == now
-	isFixed := g.CanFix() && fixed != "" && n == fixed
-	tk := env.Tokens(c)
-	k := kit{}
+	testing := from.TestTotal > 1 && slices.ContainsFunc(g.All, func(n string) bool { return from.Proxies[n].Testing || from.Proxies[from.leaf(n)].Testing })
+	if testing {
+		env.Button(c.Key("test"), env.Btn{Kind: env.Plain, Busy: env.TextScale(c) < trayLarge, Cut: true, Label: i18n.Tf("停止 %d/%d", from.TestDone, from.TestTotal),
+			OnClick: func() { p.h.runJob(i18n.T("测速没有停止"), api.CancelDelayTests, "") }}).Padding(4, 10).Shrink(0)
+		return
+	}
+	env.Button(c.Key("test"), env.Btn{Kind: env.Plain, Icon: "bolt", IconOnly: true, Label: i18n.T("测试延迟"), OnClick: func() {
+		p.h.runJob(testFailed(g.Name), func() error { return api.TestGroupDelay(g.Name) }, i18n.Tf("「%s」测速完成", g.Name))
+	}}).Shrink(0)
+}
 
-	tint := false
-	if cur && !p.locateUntil.IsZero() {
-		if c.Now().Before(p.locateUntil) {
-			c.After(p.locateUntil.Sub(c.Now()))
-			tint = true
-		} else {
-			p.locateUntil = time.Time{}
-			p.locateShown = false
+func (p *trayPanel) showGroups(on bool) {
+	p.groupView, p.locate, p.keyed = on, true, false
+}
+
+func (p *trayPanel) openSearch() {
+	p.searching, p.focusField, p.keyed = true, true, false
+}
+
+func (p *trayPanel) closeSearch() {
+	if p.searching {
+		p.searching, p.query, p.keyed = false, "", false
+		p.focusSearch, p.locate = true, true
+	}
+}
+
+// nodeRows are the members of g that query is in, after 自动 where g chooses by
+// itself.
+func nodeRows(g model.ProxyGroup, from trayGroups, query string) []trayRow {
+	names := filterTrayNodes(g, query)
+	rows := make([]trayRow, 0, len(names)+1)
+	down := g.CanFix() && g.Fixed != "" && g.Now != "" && g.Now != g.Fixed
+	if g.CanFix() && strings.TrimSpace(query) == "" && len(names) > 0 {
+		auto := trayRow{name: i18n.T("自动"), cur: g.Fixed == ""}
+		if g.Fixed == "" || down {
+			auto.via = profile.DisplayName(from.leaf(g.Now), from.chains)
+		}
+		rows = append(rows, auto)
+	}
+	for _, n := range names {
+		r := trayRow{name: n, id: n, tip: n}
+		switch {
+		case g.CanFix():
+			r.pin, r.cur = true, n == g.Fixed
+			r.down = r.cur && down
+		case g.Type == model.GroupSelect:
+			r.cur = n == g.Now
+		}
+		_, group := from.byName[n]
+		if meta := trayNodeMeta(n, from.Proxies[n], group); meta != "" {
+			r.tip += "\n" + meta
+		}
+		r.measured(from)
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+// groupRows are the groups that query is in, or in the name of their node; the
+// list shows the nodes of active.
+func groupRows(groups []model.ProxyGroup, active string, from trayGroups, query string) []trayRow {
+	q := strings.ToLower(strings.TrimSpace(query))
+	rows := make([]trayRow, 0, len(groups))
+	for _, g := range groups {
+		r := trayRow{name: g.Name, id: g.Name, icon: g.Icon, tip: g.Name, main: g.Name == from.MainGroup, cur: g.Name == active}
+		if g.Name == "GLOBAL" {
+			r.name = i18n.T("全局")
+		}
+		r.measured(from)
+		if q == "" || strings.Contains(strings.ToLower(r.name+"\n"+r.via), q) {
+			rows = append(rows, r)
 		}
 	}
+	icons := slices.ContainsFunc(groups, func(g model.ProxyGroup) bool { return strings.TrimSpace(g.Icon) != "" })
+	for i := range rows {
+		rows[i].icons = icons
+	}
+	return rows
+}
 
-	row := ui.Row(c.Key("tn:"+n)).Height(trayNodeRowH).Padding(4, 10).Gap(8).AlignItems(ui.Center)
+// measured gives r the node it leads to, and the delay of that.
+func (r *trayRow) measured(from trayGroups) {
+	node := from.leaf(r.id)
+	pr := from.Proxies[node]
+	r.test, r.delay, r.busy = node, pr.Delay, pr.Testing
+	if node != r.id {
+		r.via = profile.DisplayName(node, from.chains)
+	}
+}
+
+// says is what a screen reader hears of r after its name.
+func (r *trayRow) says() string {
+	var words []string
+	if r.via != "" {
+		words = append(words, r.via)
+	}
 	switch {
-	case tint:
-		row.Background(tk.Accent.Alpha(env.FadeLocated))
-	case cur:
-		row.Background(tk.AccentSoft)
+	case r.cur && r.pin:
+		words = append(words, i18n.T("已固定"))
+	case r.cur:
+		words = append(words, i18n.T("已选中"))
+	}
+	switch {
+	case r.down:
+		words = append(words, i18n.T("不可用"))
+	case r.delay < 0:
+		words = append(words, env.FmtDelay(r.delay, false))
+	case r.delay > 0:
+		words = append(words, i18n.Tf("%s 毫秒", strconv.Itoa(r.delay)))
+	}
+	return strings.Join(words, ", ")
+}
+
+// trayRowH is the height of a row: that of a menu's item, more for larger text.
+func trayRowH(c *ui.Context) float32 {
+	size, _ := env.TextStyle(c, env.TextBody)
+	return float32(math.Ceil(float64(max(env.Sizes(c).MenuItem, size*trayRowLine+2*trayRowRoom))))
+}
+
+// rowList shows rows, of full there are without the search, or none in their
+// place. choose, where a row can be chosen, is told which was. The list is as
+// high as full need, whatever is searched for, in whole rows: at most
+// trayRowsMost, and as many as the panel has room for (fitRows).
+func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, full int, label, none string, choose func(r *trayRow)) {
+	p.rowH = trayRowH(c)
+	p.rowsWant = max(trayRowsMin, min(full, trayRowsMost))
+	n, before := p.rowsThatFit(p.rowsRoom), p.rowsShown
+	p.rowsShown = n
+	pad := trayListPad - p.rowsTight.list
+	h := float32(n) * p.rowH
+
+	if len(rows) == 0 {
+		ui.Column(c.Key("none")).Height(h).Margin(pad, trayListPad).Padding(0, trayRowPad).Center().Shrink(0).Children(func() {
+			env.Text(c, env.TextCaption, none).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).MaxLines(2).Role(ui.RoleStatus)
+		}).Bind(&p.rows)
+		p.focusList = false
+		return
+	}
+	cur := slices.IndexFunc(rows, func(r trayRow) bool { return r.cur })
+	at := -1 // where the keys are
+	if p.keyed {
+		at = slices.IndexFunc(rows, func(r trayRow) bool { return r.id == p.keyAt })
 	}
 
-	selHovered := false
-	selClicked := false
-	row.Children(func() {
-		var sel ui.Element
-		if selectable {
-			sel = ui.ButtonBase(c.Key("sel")).Label(n).Cursor(ui.CursorPointer)
-			selHovered = sel.Hovered()
-		} else {
-			sel = ui.Row(c.Key("sel"))
+	built := map[int]ui.Element{}
+	state.Key = func(i int) any { return rows[i].id }
+	state.Label = func(i int) string { return rows[i].name }
+	list := ui.List(c.Key("rows"), state, len(rows), func(i int) { built[i] = p.row(c, &rows[i], choose) }).
+		Height(h).Margin(pad, trayListPad).Shrink(0).Label(label).Focusable().FocusRing(false).
+		Scrollbars(false) // it would lie over the delays, and take their clicks
+	list.Bind(&p.rows)
+	list.HandleInput(func(ev ui.InputEvent) bool {
+		if ev.Kind == ui.InputScroll || ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown && ev.Key == ui.KeySpace {
+			p.stay()
 		}
-		sel.Row().Grow(1).Shrink(1).Gap(8).AlignItems(ui.Center).Children(func() {
-			if selectable {
-				radio := ui.Box(c).Size(10, 10).Radius(env.RadiusFull).Shrink(0)
-				if cur {
-					radio.Border(3, tk.Accent).Background(tk.Card)
-				} else {
-					radio.Border(1.5, tk.Off)
-				}
-			} else {
-				dotCol := tk.Off
-				if cur {
-					dotCol = tk.Accent
-				}
-				ui.Box(c).Size(6, 6).Radius(env.RadiusFull).Background(dotCol).Shrink(0)
-			}
-
-			ui.Column(c).Grow(1).Shrink(1).Gap(1).Children(func() {
-				name := env.NodeName(c, env.Text(c, env.TextCaption, n).SingleLine()).Shrink(1).Tooltip(n)
-				if cur {
-					name.TextColor(tk.AccentText)
-				}
-				meta := trayNodeMeta(n, pr, groupNames)
-				if meta != "" {
-					env.Text(c, env.TextMini, meta).TextColor(tk.Muted).SingleLine().Shrink(1)
-				}
+		return false // the list has it, too
+	})
+	if p.focusList {
+		p.focusList = false
+		list.Focus()
+	}
+	// shows reports whether most of row i was in sight in the last frame, and
+	// reveal brings it there, not where the last one fades.
+	shows := func(i int) bool {
+		el, ok := built[i]
+		if !ok {
+			return false
+		}
+		b, in := el.LayoutBounds(), list.LayoutBounds()
+		mid := b.Y + b.H/2
+		return b.H > 0 && mid > in.Y && mid < in.Y+in.H
+	}
+	first, last := state.Visible()
+	reveal := func(i int) {
+		if i >= first+n-1 && i < len(rows)-1 {
+			i++
+		}
+		state.ScrollIntoView(i)
+	}
+	located := p.locate
+	switch {
+	case p.locate:
+		if cur >= 0 {
+			state.ScrollTo(max(0, cur-(n-1)/2), ui.Start)
+		}
+		if list.LayoutBounds().H == h {
+			p.locate = false
+		} else { // it is laid out by then
+			c.Invalidate()
+		}
+	case n < before: // what it was at stays in sight
+		i := cur
+		if p.keysShow && at >= 0 {
+			i = at
+		}
+		if i >= 0 && shows(i) {
+			reveal(i)
+		}
+	}
+	if more := len(rows) > n && !state.AtEnd(); more {
+		tk := env.Tokens(c)
+		if tk.OutlineWidth > 0 {
+			list.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+				pt.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - tk.OutlineWidth, W: r.W, H: tk.OutlineWidth}, tk.Outline, 0)
 			})
-		})
-		if selectable && sel.Clicked() {
-			selClicked = true
+		} else {
+			list.MaskLinearGradient(ui.LinearGradient{Angle: 180, Stops: []ui.GradientStop{
+				{Color: tk.Text, At: 0}, {Color: tk.Text, At: 1 - trayFade/h}, {Color: tk.Text.Alpha(env.FadeListEnd), At: 1},
+			}})
 		}
+	}
 
-		// Delay pill button (click tests this single node)
-		delayBtn := ui.ButtonBase(c.Key("delay")).Padding(2, 8).Radius(env.RadiusFull).Center().Shrink(0).
-			Label(i18n.Tf("测试 %s 延迟", n)).Tooltip(i18n.T("测试该节点延迟")).Disabled(pr.Testing).Cursor(ui.CursorPointer)
-		face := tk.Track
-		if pr.Delay != 0 && !pr.Testing {
-			face = env.ToneOf(c, env.DelayKind(pr.Delay)).Soft
+	// The keys move in the list from the search field, too. They choose nothing
+	// but with Enter, and no row that is out of sight.
+	field := c.Resolve(p.field) // none without the search
+	goTo := func(i int) {
+		at = max(0, min(i, len(rows)-1))
+		p.keyed, p.keyAt, p.keyRow = true, rows[at].id, at
+	}
+	begin := cur
+	if begin < 0 {
+		begin = max(0, first)
+	}
+	in := list.FocusVisible()
+	switch {
+	case p.keyed && at < 0: // its row is gone
+		if located {
+			goTo(begin)
+		} else {
+			goTo(max(first, min(p.keyRow, last)))
+			reveal(at)
 		}
-		if delayBtn.Hovered() && !pr.Testing {
-			face = tk.Hover.Over(face)
+	case in && !p.keysIn || in && at < 0:
+		if at < 0 {
+			goTo(begin)
 		}
-		delayBtn.Background(face)
-		delayBtn.Children(func() { env.Delay(c, pr.Delay, pr.Testing) })
-		if delayBtn.Clicked() {
-			nodeName := n
-			p.h.runJob(func() error { return api.TestProxyDelay(nodeName) }, "")
+		if !located {
+			reveal(at)
 		}
+	case at >= 0:
+		p.keyRow = at
+	}
+	p.keysIn = in
+	moved := false
+	for _, k := range []struct {
+		key ui.Key
+		by  int
+		own bool // the field has another use for it
+	}{
+		{ui.KeyDown, 1, false}, {ui.KeyUp, -1, false}, {ui.KeyPageDown, n - 1, false}, {ui.KeyPageUp, 1 - n, false},
+		{ui.KeyHome, -len(rows), true}, {ui.KeyEnd, len(rows), true},
+	} {
+		if !list.Shortcut(0, k.key) && !(field.Valid() && !k.own && field.Shortcut(0, k.key)) {
+			continue
+		}
+		if at < 0 {
+			goTo(begin)
+		} else {
+			goTo(at + k.by)
+		}
+		p.stay()
+		reveal(at)
+		moved = true
+		c.Announce(strings.Join([]string{rows[at].name, rows[at].says()}, ", "))
+		c.Invalidate()
+	}
+	if (list.Shortcut(0, ui.KeyEnter) || field.Valid() && field.Submitted()) && at >= 0 && choose != nil && !c.ShortcutRepeated() {
+		if moved || shows(at) {
+			choose(&rows[at])
+		} else {
+			reveal(at)
+		}
+		c.Invalidate()
+	}
+	p.keysShow = in || field.Valid() && field.FocusWithin()
+}
 
-		// 非 selector 分组（url-test/fallback）右侧固定图标按钮：点击固定，再次点击取消固定。
-		if g.CanFix() {
-			fixLabel := i18n.Tf("固定选择 %s", n)
-			fixTip := i18n.T("固定选择此节点")
-			if isFixed {
-				fixLabel = i18n.Tf("取消固定 %s", n)
-				fixTip = i18n.T("取消固定，恢复自动选择")
-			}
-			fixBtn := ui.ButtonBase(c.Key("fix")).Size(24, 24).Radius(env.RadiusFull).Center().Shrink(0).
-				Label(fixLabel).Tooltip(fixTip).Cursor(ui.CursorPointer)
-			switch {
-			case isFixed:
-				fixBtn.Background(tk.AccentSoft).TextColor(tk.AccentText)
-			case fixBtn.Hovered():
-				fixBtn.Background(tk.Hover).TextColor(tk.Text)
-			default:
-				fixBtn.TextColor(tk.Muted)
-			}
-			fixBtn.Children(func() { k.Icon(c, "pin", env.Sizes(c).IconInline) })
-			if fixBtn.Clicked() {
-				if isFixed {
-					p.unfixGroup(g.Name)
-				} else {
-					p.fixNode(g.Name, n)
-				}
-			}
+// row is a row of the list: a click chooses it, and one on its end, where the
+// delay is, measures that again.
+func (p *trayPanel) row(c *ui.Context, r *trayRow, choose func(r *trayRow)) ui.Element {
+	tk, s := env.Tokens(c), env.Sizes(c)
+	radius := s.MenuRadius - trayListPad
+	el := ui.Row(c.Key("row")).Height(p.rowH).AlignItems(ui.Center)
+	el.Draw(func(pt *ui.Painter, b ui.Rect) {
+		at := p.keysShow && p.keyed && p.keyAt == r.id
+		if at {
+			pt.Fill(b, tk.Track, radius)
+		}
+		if choose != nil && el.Valid() && el.Hovered() {
+			pt.Fill(b, tk.Hover, radius)
+		}
+		if at {
+			pt.Stroke(b, tk.Focus, radius, 2)
 		}
 	})
+	el.Children(func() {
+		var main ui.Element
+		if choose != nil {
+			// The focus stays where the keys are.
+			main = ui.ButtonBase(c.Key("choose")).KeepFocus().TabStop(false).Cursor(ui.CursorPointer)
+		} else {
+			main = ui.Row(c.Key("choose")).Role(ui.RoleListItem)
+		}
+		right := float32(0)
+		if r.test == "" {
+			right = trayRowPad + 2 // as far in as the delays
+		}
+		main.Row().Grow(1).Shrink(1).Basis(0).MinWidth(0).FillHeight().Padding(0, right, 0, trayRowPad).Gap(trayRowPad).
+			Justify(ui.Start).AlignItems(ui.Center).Label(r.name).Value(r.says()).Tooltip(r.tip)
+		main.Children(func() { p.rowText(c, r, el, choose != nil) })
+		if choose != nil && main.Clicked() {
+			p.keyed = false
+			choose(r)
+			c.Invalidate() // the head shows it, too
+		}
+		if r.test != "" {
+			p.rowDelay(c, r)
+		}
+	})
+	return el
+}
 
-	if !tint && !cur && selHovered {
-		row.Background(tk.Hover)
+func (p *trayPanel) rowText(c *ui.Context, r *trayRow, row ui.Element, can bool) {
+	tk, s := env.Tokens(c), env.Sizes(c)
+	icon := s.IconInline
+	mark := ui.Box(c.Key("mark")).Size(icon, icon).Shrink(0).AccessHidden(true)
+	mark.Children(func() {
+		name, ink, shown := "check", tk.AccentText, float32(0)
+		if r.pin {
+			name = "pin"
+		}
+		switch {
+		case r.cur:
+			shown = 1
+		case r.pin && can && row.Hovered():
+			ink = tk.Muted
+			shown = 1
+		}
+		ui.Icon(c, env.Icon(name)).Size(icon, icon).TextColor(ink).Opacity(mark.AnimateTo("shown", shown, env.MotionCheck))
+	})
+	large := env.TextScale(c) >= trayLarge
+	if r.icons && !large {
+		ui.Row(c).Width(trayGroupIconSz).Shrink(0).Children(func() { p.groupIcon(c, r.icon, tk.Card) })
 	}
-	if selClicked {
-		groupName, nodeName := g.Name, n
-		p.mu.Lock()
-		p.pendingGroup, p.pendingNode = groupName, nodeName
-		p.mu.Unlock()
-		p.runWithClear(func() error {
-			return api.SelectProxy(groupName, nodeName)
-		}, func() {
-			p.mu.Lock()
-			if p.pendingGroup == groupName && p.pendingNode == nodeName {
-				p.pendingGroup, p.pendingNode = "", ""
+	title := ui.Row(c).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center)
+	if !large || r.via == "" {
+		title.Grow(1)
+	}
+	title.Children(func() {
+		level := env.TextBody
+		if r.cur {
+			level = env.TextBodyStrong
+		}
+		size, weight := env.TextStyle(c, level)
+		name := env.Highlight(c, r.name, strings.TrimSpace(p.query), tk.Text).FontSize(size).FontWeight(weight)
+		env.NodeName(c, name.SingleLine()).Shrink(1).MinWidth(0)
+		if r.main {
+			env.Tag(c, i18n.T("主"), "accent")
+		}
+	})
+	if r.via != "" {
+		via := env.NodeName(c, env.Text(c, env.TextCaption, r.via).TextColor(tk.Muted).SingleLine()).MaxWidth(trayViaMax).Shrink(0)
+		if large { // the name has its room first
+			via.MaxWidth(trayPanelWidth).Grow(1).Shrink(1).Basis(0).MinWidth(0).TextAlign(ui.End)
+		}
+	}
+}
+
+// rowDelay is the delay of r, or that it does not work, at the end of the row,
+// all of which takes the click.
+func (p *trayPanel) rowDelay(c *ui.Context, r *trayRow) {
+	tk := env.Tokens(c)
+	el := ui.ButtonBase(c.Key("delay")).KeepFocus().TabStop(false).FillHeight().AlignItems(ui.Center).
+		Padding(0, 4, 0, 2).Shrink(0).Cursor(ui.CursorPointer).Disabled(r.busy).DimDisabled(false).
+		Label(i18n.Tf("测试 %s 延迟", r.name)).Tooltip(i18n.T("测试该节点延迟"))
+	el.Children(func() {
+		pill := ui.Row(c).MinWidth(trayDelayMin).Justify(ui.End).AlignItems(ui.Center).Padding(2, 6).Radius(env.RadiusFull)
+		if el.Hovered() {
+			pill.Background(tk.Track)
+		}
+		pill.Children(func() {
+			switch {
+			case r.down && !r.busy:
+				env.Tag(c, i18n.T("不可用"), "orange")
+			case r.delay == 0 && !r.busy:
+				env.Text(c, env.TextCaption, i18n.T("未测")).TextColor(tk.Muted).SingleLine()
+			default:
+				env.Delay(c, r.delay, r.busy)
 			}
-			p.mu.Unlock()
 		})
+	})
+	if el.Clicked() {
+		node := r.test
+		p.h.runJob(testFailed(node), func() error { return p.h.hostAPI().TestProxyDelay(node) }, i18n.Tf("「%s」测速完成", node))
 	}
+}
+
+// rowsThatFit is how many rows of the list room has space for.
+func (p *trayPanel) rowsThatFit(room float32) int {
+	if room == 0 { // not known yet
+		return p.rowsWant
+	}
+	return max(trayRowsMin, min(p.rowsWant, int(room/p.rowH)))
+}
+
+// trayTight is how much less there is over and under the list, and in each gap
+// of the panel, for the least rows to be whole.
+type trayTight struct{ list, gap float32 }
+
+// tightFor is that with room for the rows, among gaps of the panel. What
+// closing up does not make up for is left to scroll.
+func (p *trayPanel) tightFor(room float32, gaps int) (t trayTight) {
+	lacks := trayRowsMin*p.rowH - room
+	if room == 0 || lacks <= 0 || lacks > 2*trayListPad+float32(gaps)*trayGap/2 {
+		return t
+	}
+	t.list = min(trayListPad, float32(math.Ceil(float64(lacks/2))))
+	if lacks -= 2 * t.list; lacks > 0 {
+		t.gap = float32(math.Ceil(float64(lacks) / float64(gaps)))
+	}
+	return t
+}
+
+// fitRows has the list give up the rows that top, what is over nodes, its card,
+// has too much, gaps included; then top scrolls. The next frame knows of what
+// this one laid out: el, the panel, asks for it as it is drawn.
+func (p *trayPanel) fitRows(c *ui.Context, el, top, nodes, foot ui.Element, gaps int) {
+	rows := c.Resolve(p.rows)
+	if !rows.Valid() {
+		return
+	}
+	line := env.Tokens(c).Hair
+	el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		if !rows.Valid() || !top.Valid() || !nodes.Valid() || !foot.Valid() {
+			return
+		}
+		others := top.LayoutBounds().H + nodes.LayoutBounds().H + trayGap - p.rowsTight.gap - rows.LayoutBounds().H +
+			2*p.rowsTight.list + float32(gaps)*p.rowsTight.gap
+		p.rowsRoom = p.maxH - trayPanelPad - foot.LayoutBounds().H + trayFootOver - others
+		tight := p.tightFor(p.rowsRoom, gaps)
+		if p.rowsThatFit(p.rowsRoom) != p.rowsShown || tight != p.rowsTight {
+			p.rowsTight = tight
+			pt.AnimationFrame()
+		}
+		// More of top lies below: the card does not look like the end of it.
+		if b, card := top.LayoutBounds(), nodes.LayoutBounds(); b.Y+b.H > card.Y+0.5 {
+			pt.Fill(ui.Rect{X: r.X, Y: card.Y - 1, W: r.W, H: 1}, line, 0)
+		}
+	})
+}
+
+// selectNode has the group go through nodeName, which shows at once.
+func (p *trayPanel) selectNode(groupName, nodeName string) {
+	p.mu.Lock()
+	p.pendingGroup, p.pendingNode = groupName, nodeName
+	p.mu.Unlock()
+	p.runWithClear(i18n.T("节点没有切换"), func() error {
+		return p.h.hostAPI().SelectProxy(groupName, nodeName)
+	}, i18n.Tf("已切换到 %s", nodeName), func() {
+		p.mu.Lock()
+		if p.pendingGroup == groupName && p.pendingNode == nodeName {
+			p.pendingGroup, p.pendingNode = "", ""
+		}
+		p.mu.Unlock()
+	})
+}
+
+// leaf follows the choices of the groups from name to a node, or to the
+// group that makes none.
+func (from trayGroups) leaf(name string) string {
+	for range 8 { // the way through them may be a circle
+		g, ok := from.byName[name]
+		if !ok || g.Now == "" {
+			break
+		}
+		name = g.Now
+	}
+	return name
 }
 
 func (p *trayPanel) activeGroup(groups []model.ProxyGroup, px model.ProxySnapshot, st model.Status) (model.ProxyGroup, bool) {
 	if p.lastMode != st.Mode {
 		if p.lastMode == model.ModeGlobal || st.Mode == model.ModeGlobal {
 			p.group = ""
-			p.revealGroup = true
+			p.locate = true
 		}
 		p.lastMode = st.Mode
 	}
@@ -602,20 +801,20 @@ func filterTrayNodes(g model.ProxyGroup, query string) []string {
 	return out
 }
 
-func trayNodeMeta(name string, pr model.Proxy, groupNames map[string]bool) string {
+func trayNodeMeta(name string, pr model.Proxy, group bool) string {
 	var parts []string
 	switch {
-	case groupNames[name]:
+	case group:
 		parts = append(parts, i18n.T("代理组|类型"))
 	case name == "DIRECT" || name == "REJECT":
 		parts = append(parts, i18n.T("内置"))
 	case pr.Type != "":
-		parts = append(parts, pr.Type)
+		parts = append(parts, env.ProtoName(pr.Type))
 	}
 	if pr.Provider != "" {
 		parts = append(parts, pr.Provider)
 	}
-	if pr.UDP && !groupNames[name] && name != "DIRECT" && name != "REJECT" {
+	if pr.UDP && !group && name != "DIRECT" && name != "REJECT" {
 		parts = append(parts, "UDP")
 	}
 	return strings.Join(parts, " · ")
@@ -629,9 +828,9 @@ func (p *trayPanel) fixNode(groupName, nodeName string) {
 	p.pendingGroup, p.pendingNode = groupName, nodeName
 	p.pendingFixGroup, p.pendingFix = groupName, &fixedCopy
 	p.mu.Unlock()
-	p.runWithClear(func() error {
+	p.runWithClear(i18n.T("节点没有固定"), func() error {
 		return api.SelectProxy(groupName, nodeName)
-	}, func() {
+	}, i18n.Tf("已固定到 %s", nodeName), func() {
 		p.mu.Lock()
 		if p.pendingGroup == groupName && p.pendingNode == nodeName {
 			p.pendingGroup, p.pendingNode = "", ""
@@ -654,9 +853,9 @@ func (p *trayPanel) unfixGroup(groupName string) {
 	}
 	p.pendingFixGroup, p.pendingFix = groupName, &empty
 	p.mu.Unlock()
-	p.runWithClear(func() error {
+	p.runWithClear(i18n.T("没能取消固定"), func() error {
 		return api.UnfixProxy(groupName)
-	}, func() {
+	}, i18n.T("已取消固定，恢复自动选择"), func() {
 		p.mu.Lock()
 		if p.pendingFixGroup == groupName && p.pendingFix == &empty {
 			p.pendingFixGroup, p.pendingFix = "", nil

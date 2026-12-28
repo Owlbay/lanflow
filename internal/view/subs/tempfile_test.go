@@ -37,7 +37,7 @@ func TestImportFileDropsCopy(t *testing.T) {
 		*toasts = nil
 		had := len(api.Subscriptions())
 		p.importFile()
-		if added := len(api.Subscriptions()) - had; (added == 1) == pick.Bad || (len(*toasts) == 1 && (*toasts)[0] == envtest.ErrBad.Error()) != pick.Bad {
+		if added := len(api.Subscriptions()) - had; (added == 1) == pick.Bad || (len(*toasts) == 1 && (*toasts)[0] == "文件没有导入") != pick.Bad {
 			t.Errorf("%s: added %d, said %q", pick.Where, added, *toasts)
 		}
 	})
@@ -63,5 +63,21 @@ func TestUpdateFromFileOnComputers(t *testing.T) {
 				t.Errorf("form %v, %s: 更新 %v in %q", form, name, got, menu)
 			}
 		}
+	}
+}
+
+// TestImportFileAsks: an import that needs the keychain asks, and reads the file
+// then.
+func TestImportFileAsks(t *testing.T) {
+	a := envtest.NewLocked()
+	e, _ := testEnv(a)
+	p := New(e)
+	p.SetAsync(func(fn func()) { fn() }, func() (string, bool) {
+		paths, err := e.Open(mygo.OpenDialogOptions{})
+		return paths[0], err == nil
+	})
+	envtest.CheckImportAsks(t, e, a, "sub.yaml", p.importFile)
+	if n := len(a.Subscriptions()); n != 4 {
+		t.Errorf("%d subscriptions", n)
 	}
 }

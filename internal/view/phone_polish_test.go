@@ -154,21 +154,21 @@ func TestPhoneStatsSearchLeftComposing(t *testing.T) {
 func TestPhoneToastSideways(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	for _, x := range []struct {
-		look                       mobile.Look
-		w, h                       int
-		top, right, down, left     float32
-		wantX, wantW, wantBarSides float32
+		look                   mobile.Look
+		w, h                   int
+		top, right, down, left float32
+		wantX, wantW, wantBar  float32
 	}{
-		{mobile.Cupertino, 844, 390, 0, 59, 21, 59, 75, 844 - 2*75, 0},
-		{mobile.Material, 780, 360, 24, 48, 0, 40, 56, 780 - 56 - 64, 0},
-		{mobile.Cupertino, 390, 844, 47, 0, 34, 0, 12, 390 - 24, 4},
+		{mobile.Cupertino, 844, 390, 0, 59, 21, 59, 202, 440, 75},
+		{mobile.Material, 780, 360, 24, 48, 0, 40, 170, 440, 0},
+		{mobile.Cupertino, 390, 844, 47, 0, 34, 0, 16, 390 - 32, 16},
 	} {
 		mobile.SetLook(x.look)
 		_, s, tt := newPhoneSketch(t)
 		tt.SetInsets(x.top, x.right, x.down, x.left)
 		tt.SetSize(x.w, x.h)
 		s.navigate(env.Subs, "")
-		showNote(s, tt, env.Note{Title: "已删除"})
+		showNote(s, tt, env.Note{Level: env.Attention, Title: "已删除"})
 		text := shownText(tt, "已删除")
 		if text == nil {
 			t.Fatalf("no notification: %q", tt.Texts())
@@ -181,7 +181,7 @@ func TestPhoneToastSideways(t *testing.T) {
 			t.Errorf("%dx%d: the notification is at %+v, want from %v, %v wide", x.w, x.h, b, x.wantX, x.wantW)
 		}
 		bar, _ := tt.AccessByRole(ui.RoleTabList, i18n.T("页面"))
-		if x.look == mobile.Cupertino && bar.Bounds.X != x.wantX+x.wantBarSides {
+		if x.look == mobile.Cupertino && bar.Bounds.X != x.wantBar {
 			t.Errorf("%dx%d: the bar starts at %v", x.w, x.h, bar.Bounds.X)
 		}
 	}

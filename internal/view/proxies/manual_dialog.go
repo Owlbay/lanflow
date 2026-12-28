@@ -2,6 +2,7 @@ package proxies
 
 import (
 	"errors"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -34,10 +35,11 @@ var protoOptions = []protoOption{
 	{typ: model.ProxyTypeAnyTLS, label: "AnyTLS", defaultPort: "443"},
 }
 
-var protoLabels = func() []string {
-	out := make([]string, len(protoOptions))
+// protoItems are the choices of the form's first row.
+var protoItems = func() []env.PickItem {
+	out := make([]env.PickItem, len(protoOptions))
 	for i, o := range protoOptions {
-		out[i] = o.label
+		out[i] = env.PickItem{Value: o.typ, Label: o.label}
 	}
 	return out
 }()
@@ -50,40 +52,20 @@ var (
 	ssOptsMethodChoice = []string{"aes-128-gcm", "aes-256-gcm", "chacha20-ietf-poly1305"}
 )
 
-// fieldError is what is wrong with one input of a form: it shows under that
-// input, which is scrolled to and given the focus, until something is typed
-// there. An error that no input answers for goes under the form instead.
+// fieldError is what is wrong with one row of a form, which shows it until its
+// value changes (env.RowInputOptions). An error that no row answers for goes
+// over the form's buttons instead.
 type fieldError struct {
-	field string // the input's key, "" for none
+	field string // the row's key, "" for none
 	msg   string
-	focus bool // the focus has yet to go there
 }
 
-// input is env.Input for the input of key, with its error.
-func (e *fieldError) input(c *ui.Context, key string, value *string) ui.Element {
-	msg := ""
+// of is what is wrong with the row of key, "" for nothing.
+func (e fieldError) of(key string) string {
 	if e.field == key {
-		msg = e.msg
+		return e.msg
 	}
-	in := env.Input(c.Key(key), value, msg)
-	if msg != "" && e.focus {
-		e.focus = false
-		in.Focus(ui.FocusOptions{PreventScroll: true})
-	}
-	if in.Changed() && e.field == key {
-		*e = fieldError{}
-		c.Invalidate() // the field is drawn with its error already
-	}
-	return in
-}
-
-// row is manualRow for a row that holds the inputs of keys: with an error
-// under one of them, the fields line up by their tops.
-func (e *fieldError) row(c *ui.Context, fn func(), keys ...string) {
-	row := manualRow(c, fn)
-	if slices.Contains(keys, e.field) {
-		row.AlignItems(ui.Start)
-	}
+	return ""
 }
 
 type manualNodeDialog struct {
@@ -92,16 +74,16 @@ type manualNodeDialog struct {
 	session int
 	saving  bool
 	err     string
-	shown   string            // the error drawn last (env.DialogError)
-	orig    *manualNodeDialog // fields as the dialog opened
+	orig    *manualNodeDialog     // fields as the dialog opened
+	node    *model.ManualNode     // the node it opened on, as it is stored
+	left    *map[string]protoLeft // the protocols looked at before, by type; a pointer has fields compare
 
-	id         string
-	typ        string
-	protoLabel string
-	name       string
-	server     string
-	port       string
-	udp        bool
+	id     string
+	typ    string
+	name   string
+	server string
+	port   string
+	udp    bool
 
 	username string
 	password string
@@ -164,15 +146,6 @@ func protoOptionForType(typ string) protoOption {
 	return protoOptions[0]
 }
 
-func protoOptionForLabel(label string) protoOption {
-	for _, o := range protoOptions {
-		if o.label == label {
-			return o
-		}
-	}
-	return protoOptions[0]
-}
-
 func defaultManualNodeForType(typ string) model.ManualNode {
 	opt := protoOptionForType(typ)
 	port, _ := strconv.Atoi(opt.defaultPort)
@@ -211,28 +184,27 @@ func (p *Page) importManualNodeFromClipboard(c *ui.Context) {
 	if err != nil {
 		switch {
 		case errors.Is(err, profile.ErrClipboardEmpty):
-			p.e.Toast(i18n.T("剪贴板为空"), true)
+			err = env.Explained(i18n.T("剪贴板为空"))
 		case errors.Is(err, profile.ErrUnsupportedNodeFormat):
-			p.e.Toast(i18n.T("剪贴板中没有可识别的节点信息"), true)
-		default:
-			p.e.Toast(i18n.Tf("无法解析剪贴板中的节点信息：%s", err.Error()), true)
+			err = env.Explained(i18n.T("剪贴板中没有可识别的节点信息"))
 		}
+		p.e.Failed(i18n.T("节点没有导入"), err) // from a menu: there is no field to say it under
 		return
 	}
 	p.openManualNode(node)
 }
 
 func (p *Page) addNodeMenu(c *ui.Context, m *ui.Menu) {
-	if env.Item(m, i18n.T("导入剪贴板")).Chosen() {
+	if env.Item(m, i18n.T("从剪贴板导入")).Chosen() {
 		p.importManualNodeFromClipboard(c)
 	}
-	m.Separator()
-	for _, opt := range protoOptions {
-		if env.Item(m, opt.label).Chosen() {
-			p.openAddManualNodeOfType(opt.typ)
-		}
+	if env.Item(m, i18n.T("手动填写…")).Chosen() {
+		p.addManualNode()
 	}
 }
+
+// addManualNode opens the form for a new node, whose first row is the protocol.
+func (p *Page) addManualNode() { p.openAddManualNodeOfType(protoOptions[0].typ) }
 
 func (p *Page) openManualNode(n model.ManualNode) {
 	// a node on its way out stays out: saving it would bring it back
@@ -243,11 +215,8 @@ func (p *Page) openManualNode(n model.ManualNode) {
 		n.Type = model.ProxyTypeSOCKS5
 	}
 	opt := protoOptionForType(n.Type)
-	port := ""
-	if n.Port > 0 {
-		port = strconv.Itoa(n.Port)
-	} else {
-		port = opt.defaultPort
+	if n.Port <= 0 {
+		n.Port, _ = strconv.Atoi(opt.defaultPort)
 	}
 	network := n.Network
 	if network == "" {
@@ -258,7 +227,7 @@ func (p *Page) openManualNode(n model.ManualNode) {
 		hyProto = "udp"
 	}
 	congestion := n.CongestionController
-	if congestion == "" {
+	if congestion == "" && n.ID == "" { // a stored node leaves it to the core
 		congestion = "bbr"
 	}
 	udpRelay := n.UDPRelayMode
@@ -308,12 +277,13 @@ func (p *Page) openManualNode(n model.ManualNode) {
 	p.manual = manualNodeDialog{
 		open:              true,
 		session:           p.manual.session + 1,
+		node:              &n,
+		left:              &map[string]protoLeft{},
 		id:                n.ID,
 		typ:               opt.typ,
-		protoLabel:        opt.label,
 		name:              n.Name,
 		server:            n.Server,
-		port:              port,
+		port:              strconv.Itoa(n.Port),
 		udp:               n.UDP,
 		username:          n.Username,
 		password:          n.Password,
@@ -364,7 +334,7 @@ func (p *Page) openManualNode(n model.ManualNode) {
 // the user changed anything.
 func (d manualNodeDialog) fields() manualNodeDialog {
 	d.open, d.saving, d.advanced = false, false, false
-	d.session, d.err, d.shown, d.orig = 0, "", "", nil
+	d.session, d.err, d.orig, d.node, d.left = 0, "", nil, nil, nil
 	d.bad = fieldError{}
 	return d
 }
@@ -382,11 +352,36 @@ func (p *Page) deleteManualNode(id, name string) {
 	})
 }
 
+// protoLeft is what the form had of a protocol as another one was chosen, in
+// the fields that start as the protocol does.
+type protoLeft struct {
+	port, cipher     string
+	congestion       string
+	udp, tls, ssOpts bool
+}
+
+// applyProtoSwitch goes on to the protocol opt: as it was left, if the form had
+// it before, so that one chosen by mistake costs nothing, or as it starts.
 func (d *manualNodeDialog) applyProtoSwitch(opt protoOption) {
-	prevOpt := protoOptionForType(d.typ)
+	if opt.typ == d.typ {
+		return
+	}
+	left := *d.left
+	left[d.typ] = protoLeft{port: d.port, cipher: d.cipher, congestion: d.congestion, udp: d.udp, tls: d.tls, ssOpts: d.ssOptsEnabled}
+	ownPort := d.port != "" && d.port != protoOptionForType(d.typ).defaultPort
 	d.typ = opt.typ
-	if d.port == "" || d.port == prevOpt.defaultPort {
-		d.port = opt.defaultPort
+	d.err, d.bad = "", fieldError{}
+	was, back := left[opt.typ]
+	if !back {
+		was.port = opt.defaultPort
+	}
+	if !ownPort {
+		d.port = was.port
+	}
+	if back {
+		d.cipher, d.congestion = was.cipher, was.congestion
+		d.udp, d.tls, d.ssOptsEnabled = was.udp, was.tls, was.ssOpts
+		return
 	}
 	switch opt.typ {
 	case model.ProxyTypeSS:
@@ -407,10 +402,19 @@ func (d *manualNodeDialog) applyProtoSwitch(opt protoOption) {
 	case model.ProxyTypeTrojanGo:
 		d.udp = true
 		d.ssOptsEnabled = true
+	case model.ProxyTypeTUIC:
+		if d.congestion == "" {
+			d.congestion = "bbr"
+		}
 	case model.ProxyTypeAnyTLS:
 		d.udp = true
 	}
-	d.err, d.bad = "", fieldError{}
+	if d.id == "" { // a new node starts as its protocol does, whichever came before
+		def := defaultManualNodeForType(opt.typ)
+		d.udp, d.tls, d.ssOptsEnabled = def.UDP, def.TLS, def.SSOptsEnabled
+	} else if opt.typ != model.ProxyTypeTrojanGo {
+		d.ssOptsEnabled = false // no other form shows it, and trojan would have it still
+	}
 }
 
 func (p *Page) manualDialogView(c *ui.Context) {
@@ -418,540 +422,332 @@ func (p *Page) manualDialogView(c *ui.Context) {
 	if !d.open {
 		return
 	}
-	k := env.Tokens(c)
 	title := i18n.T("添加节点")
 	if d.id != "" {
 		title = i18n.T("编辑节点")
 	}
-	var footer func()
-	if d.id != "" {
-		footer = func() {
-			del := env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("删除"), Disabled: d.saving})
-			if del.TextColor(k.BadText).Clicked() {
-				d.open = false
-				p.deleteManualNode(d.id, d.orig.name)
-			}
-		}
-	}
-
-	env.Dialog(c, &d.open, env.DialogOptions{
-		Title: title, Width: 480,
-		OK:      &env.Btn{Label: i18n.T("保存"), Busy: d.saving, OnClick: p.saveManualNode},
+	env.Dialog(c.Key("manual-node"), &d.open, env.DialogOptions{
+		Title: title,
+		OK: &env.Btn{Label: i18n.T("保存"), Busy: d.saving, OnClick: p.saveManualNode,
+			Disabled: strings.TrimSpace(d.name) == "" || strings.TrimSpace(d.server) == ""},
+		Enter:   true,
+		Err:     d.err,
 		Unsaved: d.orig != nil && d.fields() != *d.orig,
 	}, func() {
 		ui.Column(c.Key(d.session)).Gap(12).Children(func() {
-			manualField(c, i18n.T("协议"), func() {
-				sel := env.Select(c.Key("proto"), i18n.T("协议"), &d.protoLabel, protoLabels).Disabled(d.saving)
-				if sel.Changed() {
-					d.applyProtoSwitch(protoOptionForLabel(d.protoLabel))
-				}
-			})
+			var about env.RowGroupOptions
 			if d.typ == model.ProxyTypeTrojanGo {
-				env.Text(c, env.TextCaption, i18n.T("不支持 Trojan Go 原生 mux。")).TextColor(k.Muted)
+				about.Note = i18n.T("不支持 Trojan Go 原生 mux。")
 			}
-			manualField(c, i18n.T("节点名称"), func() {
-				in := d.bad.input(c, "name", &d.name).Label(i18n.T("节点名称")).ReadOnly(d.saving)
-				if d.id == "" {
-					in.AutoFocus()
+			env.RowGroup(c.Key("node"), func() {
+				typ := d.typ
+				if env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("协议"), Value: protoOptionForType(typ).label,
+					Pick: &env.PickOptions{Title: i18n.T("协议"), Items: protoItems, Value: &typ}}).Changed() {
+					d.applyProtoSwitch(protoOptionForType(typ))
+					c.Invalidate() // its row is drawn already
 				}
-				if in.Changed() {
-					d.err = ""
-				}
+				d.text(c, "name", i18n.T("节点名称"), "", &d.name)
+			}, about)
+			env.RowGroup(c.Key("server"), func() {
+				d.code(c, "server", i18n.T("服务器"), "example.com", &d.server)
+				d.number(c, "port", i18n.T("端口|节点"), "443", &d.port)
 			})
-			d.bad.row(c, func() {
-				manualCell(c, 0, func() {
-					manualField(c, i18n.T("服务器"), func() {
-						in := d.bad.input(c, "server", &d.server).Placeholder("example.com").
-							Label(i18n.T("服务器")).Font("monospace").ReadOnly(d.saving)
-						if in.Changed() {
-							d.err = ""
-						}
-					})
+			d.protocolRows(c)
+			if d.id != "" {
+				env.RowGroup(c.Key("delete"), func() {
+					env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("删除"), OnClick: func() {
+						d.open = false
+						p.deleteManualNode(d.id, d.orig.name)
+					}})
 				})
-				manualCell(c, 116, func() {
-					manualField(c, i18n.T("节点端口"), func() {
-						in := d.bad.input(c, "port", &d.port).Keyboard(ui.KeyboardNumber).Placeholder("443").
-							Label(i18n.T("节点端口")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
-						if in.Changed() {
-							d.err = ""
-						}
-					})
-				})
-			}, "server", "port")
-
-			p.manualProtocolFields(c, d)
-
-			env.DialogError(c, d.err, &d.shown)
+			}
 		})
-	}, footer)
+	}, nil)
 }
 
-func (p *Page) manualProtocolFields(c *ui.Context, d *manualNodeDialog) {
-	switch d.typ {
-	case model.ProxyTypeSOCKS5:
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("用户名（可选）"), func() {
-					env.Input(c.Key("user"), &d.username, "").Label(i18n.T("用户名")).ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("密码（可选）"), func() {
-					d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
-				})
-			})
-		})
-		ui.Column(c).Gap(8).Children(func() {
-			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
-			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
-			if d.tls {
-				manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
-			}
-		})
+// text is the row of a field. key names it to checkManualNode, "" for one that
+// is never wrong.
+func (d *manualNodeDialog) text(c *ui.Context, key, label, example string, value *string) ui.Element {
+	o := env.RowInputOptions{Label: label, Placeholder: example}
+	if key != "" {
+		o.Err = d.bad.of(key)
+	}
+	in := env.RowInput(c, value, o)
+	if in.Changed() && d.err != "" {
+		d.err = ""
+		c.Invalidate() // it is drawn already
+	}
+	return in
+}
 
-	case model.ProxyTypeHTTP:
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("用户名（可选）"), func() {
-					env.Input(c.Key("user"), &d.username, "").Label(i18n.T("用户名")).ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("密码（可选）"), func() {
-					d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
-				})
-			})
+// code is text for what is no word: an address, a key, the name of a method.
+func (d *manualNodeDialog) code(c *ui.Context, key, label, example string, value *string) ui.Element {
+	return d.text(c, key, label, example, value).Font("monospace").Autocorrect(false).Capitalize(ui.CapitalizeNone)
+}
+
+func (d *manualNodeDialog) number(c *ui.Context, key, label, example string, value *string) {
+	d.text(c, key, label, example, value).Font("monospace").FontFeatures("tnum").Keyboard(ui.KeyboardNumber)
+}
+
+func (d *manualNodeDialog) secret(c *ui.Context, key, label string, value *string) {
+	d.text(c, key, label, "", value).Password()
+}
+
+// choice is a row to choose one of a few options in. What a stored node leaves
+// to the core shows as the default.
+func choice(c *ui.Context, label string, value *string, options []string) {
+	env.RowChoice(c, env.RowChoiceOptions{Label: label, Value: *value, Empty: i18n.T("默认"), Options: options,
+		OnPick: func(i int) { *value = options[i] }})
+}
+
+// protocolRows are the blocks of what the protocol has of its own: what one
+// signs in with, how it connects, and, folded away, what few need. What two
+// protocols both have is the same row of the same block.
+func (d *manualNodeDialog) protocolRows(c *ui.Context) {
+	account := func(fn func()) { env.RowGroup(c.Key("account"), fn) }
+	link := func(fn func()) { env.RowGroup(c.Key("link"), fn) }
+	password := func() { d.secret(c, "pass", i18n.T("密码"), &d.password) }
+	udp := func() { env.RowSwitch(c, i18n.T("启用 UDP"), "", &d.udp) }
+	tls := func(label string) { env.RowSwitch(c, label, "", &d.tls) }
+	skipVerify := func() { env.RowSwitch(c, i18n.T("跳过证书验证"), "", &d.skipCertVerify) }
+	sni := func(label string) { d.code(c, "", label, "example.com", &d.sni) }
+	fingerprint := func() { d.code(c, "", i18n.T("客户端指纹（可选）"), "chrome", &d.clientFingerprint) }
+	alpn := func(example string) { d.code(c, "", i18n.T("ALPN（逗号分隔，可选）"), example, &d.alpn) }
+
+	switch d.typ {
+	case model.ProxyTypeSOCKS5, model.ProxyTypeHTTP:
+		account(func() {
+			d.text(c, "", i18n.T("用户名（可选）"), "", &d.username).Autocorrect(false).Capitalize(ui.CapitalizeNone)
+			d.secret(c, "", i18n.T("密码（可选）"), &d.password)
 		})
-		ui.Column(c).Gap(8).Children(func() {
-			manualOption(c, &d.tls, i18n.T("HTTPS（TLS）"), d.saving)
+		link(func() {
+			http := d.typ == model.ProxyTypeHTTP
+			if http {
+				tls(i18n.T("HTTPS（TLS）"))
+			} else {
+				udp()
+				tls(i18n.T("启用 TLS"))
+			}
 			if d.tls {
-				manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
+				skipVerify()
+				if http {
+					sni("SNI")
+				}
 			}
 		})
-		if d.tls {
-			manualField(c, "SNI", func() {
-				env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
-			})
-		}
 
 	case model.ProxyTypeSS:
-		manualField(c, i18n.T("加密方式（Cipher）"), func() {
-			d.bad.input(c, "cipher", &d.cipher).Placeholder("aes-128-gcm / chacha20-ietf-poly1305").
-				Label(i18n.T("加密方式")).Font("monospace").ReadOnly(d.saving)
+		account(func() {
+			d.code(c, "cipher", i18n.T("加密方式"), "aes-128-gcm", &d.cipher)
+			password()
 		})
-		manualField(c, i18n.T("密码"), func() {
-			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
-		})
-		manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
-		manualAdvanced(c, i18n.T("高级：插件（obfs / v2ray-plugin）"), &d.advanced, func() {
-			ui.Column(c).Gap(12).Children(func() {
-				manualField(c, i18n.T("插件名称（可选）"), func() {
-					env.Input(c.Key("plugin"), &d.plugin, "").Placeholder("obfs").Label(i18n.T("插件名称")).Font("monospace").ReadOnly(d.saving)
-				})
-				if strings.TrimSpace(d.plugin) != "" {
-					manualRow(c, func() {
-						manualCell(c, 0, func() {
-							manualField(c, i18n.T("插件模式"), func() {
-								env.Input(c.Key("pmode"), &d.pluginMode, "").Placeholder("tls / websocket").Label(i18n.T("插件模式")).Font("monospace").ReadOnly(d.saving)
-							})
-						})
-						manualCell(c, 0, func() {
-							manualField(c, i18n.T("插件 Host"), func() {
-								env.Input(c.Key("phost"), &d.pluginHost, "").Placeholder("example.com").Label(i18n.T("插件 Host")).Font("monospace").ReadOnly(d.saving)
-							})
-						})
-					})
-				}
-			})
+		link(udp)
+		d.advancedRows(c, i18n.T("高级：插件（obfs / v2ray-plugin）"), func() {
+			d.code(c, "", i18n.T("插件名称（可选）"), "obfs", &d.plugin)
+			if strings.TrimSpace(d.plugin) != "" {
+				d.code(c, "", i18n.T("插件模式"), "tls / websocket", &d.pluginMode)
+				d.code(c, "", i18n.T("插件 Host"), "example.com", &d.pluginHost)
+			}
 		})
 
 	case model.ProxyTypeVMess:
-		manualField(c, "UUID", func() {
-			d.bad.input(c, "uuid", &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
-				Label("UUID").Font("monospace").ReadOnly(d.saving)
+		account(func() {
+			d.code(c, "uuid", "UUID", "", &d.uuid)
+			d.code(c, "cipher", i18n.T("加密方式"), "auto", &d.cipher)
+			d.number(c, "", "AlterID", "0", &d.alterID)
 		})
-		d.bad.row(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("加密方式（Cipher）"), func() {
-					d.bad.input(c, "cipher", &d.cipher).Placeholder("auto").Label(i18n.T("加密方式")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 100, func() {
-				manualField(c, "AlterID", func() {
-					env.Input(c.Key("aid"), &d.alterID, "").Keyboard(ui.KeyboardNumber).Placeholder("0").Label("AlterID").Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
-				})
-			})
-		}, "cipher")
-		ui.Column(c).Gap(8).Children(func() {
-			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
-			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
+		link(func() {
+			udp()
+			tls(i18n.T("启用 TLS"))
 			if d.tls {
-				manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
+				skipVerify()
+				sni("SNI / ServerName")
+				fingerprint()
 			}
+			d.transportRows(c)
 		})
-		if d.tls {
-			manualRow(c, func() {
-				manualCell(c, 0, func() {
-					manualField(c, "SNI / ServerName", func() {
-						env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
-					})
-				})
-				manualCell(c, 0, func() {
-					manualField(c, i18n.T("客户端指纹（可选）"), func() {
-						env.Input(c.Key("fp"), &d.clientFingerprint, "").Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").ReadOnly(d.saving)
-					})
-				})
-			})
-		}
-		manualTransportFields(c, d)
 
 	case model.ProxyTypeVLESS:
-		manualField(c, "UUID", func() {
-			d.bad.input(c, "uuid", &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
-				Label("UUID").Font("monospace").ReadOnly(d.saving)
+		account(func() {
+			d.code(c, "uuid", "UUID", "", &d.uuid)
+			d.code(c, "", i18n.T("流控（Flow，可选）"), "xtls-rprx-vision", &d.flow)
+			d.code(c, "", i18n.T("数据包编码（可选）"), "xudp", &d.packetEncoding)
 		})
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("流控（Flow，可选）"), func() {
-					env.Input(c.Key("flow"), &d.flow, "").Placeholder("xtls-rprx-vision").Label("Flow").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("数据包编码（可选）"), func() {
-					env.Input(c.Key("pkt"), &d.packetEncoding, "").Placeholder("xudp").Label(i18n.T("数据包编码")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
+		link(func() { // TLS or not: Reality has it on by itself
+			udp()
+			tls(i18n.T("启用 TLS"))
+			skipVerify()
+			sni("SNI / ServerName")
+			fingerprint()
+			d.transportRows(c)
 		})
-		ui.Column(c).Gap(8).Children(func() {
-			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
-			manualOption(c, &d.tls, i18n.T("启用 TLS"), d.saving)
-			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
-		})
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, "SNI / ServerName", func() {
-					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("客户端指纹（可选）"), func() {
-					env.Input(c.Key("fp"), &d.clientFingerprint, "").Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
-		})
-		manualTransportFields(c, d)
-		manualAdvanced(c, i18n.T("高级：Reality"), &d.advanced, func() {
-			manualRow(c, func() {
-				manualCell(c, 0, func() {
-					manualField(c, "Public Key", func() {
-						env.Input(c.Key("rpub"), &d.realityPublicKey, "").Label("Public Key").Font("monospace").ReadOnly(d.saving)
-					})
-				})
-				manualCell(c, 140, func() {
-					manualField(c, "Short ID", func() {
-						env.Input(c.Key("rsid"), &d.realityShortID, "").Label("Short ID").Font("monospace").ReadOnly(d.saving)
-					})
-				})
-			})
+		d.advancedRows(c, i18n.T("高级：Reality"), func() {
+			d.code(c, "", "Public Key", "", &d.realityPublicKey)
+			d.code(c, "", "Short ID", "", &d.realityShortID)
 		})
 
 	case model.ProxyTypeTrojan, model.ProxyTypeTrojanGo:
-		manualField(c, i18n.T("密码"), func() {
-			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
+		account(password)
+		link(func() {
+			udp()
+			skipVerify()
+			sni("SNI")
+			fingerprint()
+			alpn("h2, http/1.1")
+			d.transportRows(c)
 		})
-		ui.Column(c).Gap(8).Children(func() {
-			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
-			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
-		})
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, "SNI", func() {
-					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("客户端指纹（可选）"), func() {
-					env.Input(c.Key("fp"), &d.clientFingerprint, "").Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
-		})
-		manualField(c, i18n.T("ALPN（逗号分隔，可选）"), func() {
-			env.Input(c.Key("alpn"), &d.alpn, "").Placeholder("h2, http/1.1").Label("ALPN").Font("monospace").ReadOnly(d.saving)
-		})
-		manualTransportFields(c, d)
 		if d.typ == model.ProxyTypeTrojanGo {
-			manualOption(c, &d.ssOptsEnabled, i18n.T("启用 Shadowsocks 二次加密（ss-opts）"), d.saving)
-			if d.ssOptsEnabled {
-				d.bad.row(c, func() {
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("SS 加密方式"), func() {
-							env.Select(c.Key("ssmethod"), i18n.T("SS 加密方式"), &d.ssOptsMethod, ssOptsMethodChoice).Disabled(d.saving)
-						})
-					})
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("SS 密码"), func() {
-							d.bad.input(c, "sspass", &d.ssOptsPassword).Label(i18n.T("SS 密码")).Password().ReadOnly(d.saving)
-						})
-					})
-				}, "sspass")
-			}
+			env.RowGroup(c.Key("ss"), func() {
+				env.RowSwitch(c, i18n.T("启用 Shadowsocks 二次加密（ss-opts）"), "", &d.ssOptsEnabled)
+				if d.ssOptsEnabled {
+					choice(c, i18n.T("SS 加密方式"), &d.ssOptsMethod, ssOptsMethodChoice)
+					d.secret(c, "sspass", i18n.T("SS 密码"), &d.ssOptsPassword)
+				}
+			})
 		}
 
 	case model.ProxyTypeHysteria:
-		d.bad.row(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("上行带宽（必填）"), func() {
-					d.bad.input(c, "up", &d.up).Placeholder("50 Mbps").Label(i18n.T("上行带宽")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("下行带宽（必填）"), func() {
-					d.bad.input(c, "down", &d.down).Placeholder("200 Mbps").Label(i18n.T("下行带宽")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
-		}, "up", "down")
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("认证密钥（auth-str）"), func() {
-					env.Input(c.Key("auth"), &d.authStr, "").Label(i18n.T("认证密钥")).Password().ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 150, func() {
-				manualField(c, i18n.T("传输协议"), func() {
-					env.Select(c.Key("hyproto"), i18n.T("传输协议"), &d.hyProtocol, hysteriaProtoOpts).Disabled(d.saving)
-				})
-			})
+		env.RowGroup(c.Key("speed"), func() {
+			d.code(c, "up", i18n.T("上行带宽（必填）"), "50 Mbps", &d.up)
+			d.code(c, "down", i18n.T("下行带宽（必填）"), "200 Mbps", &d.down)
 		})
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, "SNI", func() {
-					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("混淆密钥（obfs，可选）"), func() {
-					env.Input(c.Key("obfs"), &d.obfs, "").Label(i18n.T("混淆密钥")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
+		account(func() {
+			d.secret(c, "", i18n.T("认证密钥（auth-str）"), &d.authStr)
+			d.code(c, "", i18n.T("混淆密钥（obfs，可选）"), "", &d.obfs)
+			choice(c, i18n.T("传输协议"), &d.hyProtocol, hysteriaProtoOpts)
 		})
-		manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
+		link(func() {
+			skipVerify()
+			sni("SNI")
+		})
 
 	case model.ProxyTypeHysteria2:
-		manualField(c, i18n.T("密码"), func() {
-			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
+		account(password)
+		link(func() {
+			d.code(c, "", i18n.T("跳跃端口（可选）"), "443-8443", &d.ports)
+			skipVerify()
+			sni("SNI")
 		})
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, "SNI", func() {
-					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 150, func() {
-				manualField(c, i18n.T("跳跃端口（可选）"), func() {
-					env.Input(c.Key("ports"), &d.ports, "").Placeholder("443-8443").Label(i18n.T("跳跃端口")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
-		})
-		manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
-		manualAdvanced(c, i18n.T("高级：带宽限制、混淆（obfs）、ALPN"), &d.advanced, func() {
-			ui.Column(c).Gap(12).Children(func() {
-				manualRow(c, func() {
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("上行带宽（可选）"), func() {
-							d.bad.input(c, "up", &d.up).Placeholder("50 Mbps").Label(i18n.T("上行带宽")).Font("monospace").ReadOnly(d.saving)
-						})
-					})
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("下行带宽（可选）"), func() {
-							d.bad.input(c, "down", &d.down).Placeholder("200 Mbps").Label(i18n.T("下行带宽")).Font("monospace").ReadOnly(d.saving)
-						})
-					})
-				})
-				manualRow(c, func() {
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("混淆类型（可选）"), func() {
-							env.Input(c.Key("obfs"), &d.obfs, "").Placeholder("salamander").Label(i18n.T("混淆类型")).Font("monospace").ReadOnly(d.saving)
-						})
-					})
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("混淆密码（可选）"), func() {
-							env.Input(c.Key("obfspw"), &d.obfsPassword, "").Label(i18n.T("混淆密码")).Password().ReadOnly(d.saving)
-						})
-					})
-				})
-				manualField(c, i18n.T("ALPN（逗号分隔，可选）"), func() {
-					env.Input(c.Key("alpn"), &d.alpn, "").Placeholder("h3").Label("ALPN").Font("monospace").ReadOnly(d.saving)
-				})
-			})
+		d.advancedRows(c, i18n.T("高级：带宽限制、混淆（obfs）、ALPN"), func() {
+			d.code(c, "", i18n.T("上行带宽（可选）"), "50 Mbps", &d.up)
+			d.code(c, "", i18n.T("下行带宽（可选）"), "200 Mbps", &d.down)
+			d.code(c, "", i18n.T("混淆类型（可选）"), "salamander", &d.obfs)
+			d.secret(c, "", i18n.T("混淆密码（可选）"), &d.obfsPassword)
+			alpn("h3")
 		})
 
 	case model.ProxyTypeTUIC:
-		manualField(c, i18n.T("UUID（TUIC v5）"), func() {
-			d.bad.input(c, "uuid", &d.uuid).Placeholder("00000000-0000-0000-0000-000000000000").
-				Label("UUID").Font("monospace").ReadOnly(d.saving)
+		account(func() {
+			d.code(c, "", i18n.T("UUID（TUIC v5）"), "", &d.uuid)
+			d.secret(c, "", i18n.T("密码（TUIC v5）"), &d.password)
+			d.secret(c, "", i18n.T("Token（仅 TUIC v4，可选）"), &d.token)
 		})
-		manualField(c, i18n.T("密码（TUIC v5）"), func() {
-			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
+		env.RowGroup(c.Key("quic"), func() {
+			choice(c, i18n.T("拥塞控制"), &d.congestion, congestionOptions)
+			choice(c, i18n.T("UDP 转发模式"), &d.udpRelayMode, udpRelayOptions)
+			env.RowSwitch(c, "Reduce RTT", "", &d.reduceRTT)
 		})
-		manualField(c, i18n.T("Token（仅 TUIC v4，可选）"), func() {
-			env.Input(c.Key("token"), &d.token, "").Label("Token").Password().ReadOnly(d.saving)
-		})
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("拥塞控制"), func() {
-					env.Select(c.Key("cc"), i18n.T("拥塞控制"), &d.congestion, congestionOptions).Disabled(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("UDP 转发模式"), func() {
-					env.Select(c.Key("udpmode"), i18n.T("UDP 转发模式"), &d.udpRelayMode, udpRelayOptions).Disabled(d.saving)
-				})
-			})
-		})
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, "SNI", func() {
-					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("ALPN（逗号分隔，可选）"), func() {
-					env.Input(c.Key("alpn"), &d.alpn, "").Placeholder("h3").Label("ALPN").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-		})
-		ui.Column(c).Gap(8).Children(func() {
-			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
-			manualOption(c, &d.reduceRTT, "Reduce RTT", d.saving)
-			manualOption(c, &d.disableSNI, i18n.T("禁用 SNI"), d.saving)
+		link(func() {
+			skipVerify()
+			env.RowSwitch(c, i18n.T("禁用 SNI"), "", &d.disableSNI)
+			sni("SNI")
+			alpn("h3")
 		})
 
 	case model.ProxyTypeAnyTLS:
-		manualField(c, i18n.T("密码"), func() {
-			d.bad.input(c, "pass", &d.password).Label(i18n.T("密码")).Password().ReadOnly(d.saving)
+		account(password)
+		link(func() {
+			udp()
+			skipVerify()
+			sni("SNI")
+			fingerprint()
 		})
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, "SNI", func() {
-					env.Input(c.Key("sni"), &d.sni, "").Placeholder("example.com").Label("SNI").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("客户端指纹（可选）"), func() {
-					env.Input(c.Key("fp"), &d.clientFingerprint, "").Placeholder("chrome").Label(i18n.T("客户端指纹")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
-		})
-		ui.Column(c).Gap(8).Children(func() {
-			manualOption(c, &d.udp, i18n.T("启用 UDP"), d.saving)
-			manualOption(c, &d.skipCertVerify, i18n.T("跳过证书验证"), d.saving)
-		})
-		manualAdvanced(c, i18n.T("高级：ALPN、会话保活"), &d.advanced, func() {
-			ui.Column(c).Gap(12).Children(func() {
-				manualField(c, i18n.T("ALPN（逗号分隔，可选）"), func() {
-					env.Input(c.Key("alpn"), &d.alpn, "").Placeholder("h2, http/1.1").Label("ALPN").Font("monospace").ReadOnly(d.saving)
-				})
-				manualRow(c, func() {
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("检测间隔（秒）"), func() {
-							env.Input(c.Key("ichk"), &d.idleCheck, "").Keyboard(ui.KeyboardNumber).Placeholder("30").Label(i18n.T("检测间隔")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
-						})
-					})
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("空闲超时（秒）"), func() {
-							env.Input(c.Key("ito"), &d.idleTimeout, "").Keyboard(ui.KeyboardNumber).Placeholder("30").Label(i18n.T("空闲超时")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
-						})
-					})
-					manualCell(c, 0, func() {
-						manualField(c, i18n.T("最小空闲会话"), func() {
-							env.Input(c.Key("imin"), &d.minIdle, "").Keyboard(ui.KeyboardNumber).Placeholder("0").Label(i18n.T("最小空闲会话")).Font("monospace").FontFeatures("tnum").ReadOnly(d.saving)
-						})
-					})
-				})
-			})
+		d.advancedRows(c, i18n.T("高级：ALPN、会话保活"), func() {
+			alpn("h2, http/1.1")
+			d.number(c, "", i18n.T("检测间隔（秒）"), "30", &d.idleCheck)
+			d.number(c, "", i18n.T("空闲超时（秒）"), "30", &d.idleTimeout)
+			d.number(c, "", i18n.T("最小空闲会话"), "0", &d.minIdle)
 		})
 	}
 }
 
-func manualTransportFields(c *ui.Context, d *manualNodeDialog) {
-	manualField(c, i18n.T("传输方式（Network）"), func() {
-		env.Select(c.Key("net"), i18n.T("传输方式"), &d.network, networkOptions).Disabled(d.saving)
-	})
+func (d *manualNodeDialog) transportRows(c *ui.Context) {
+	choice(c, i18n.T("传输方式"), &d.network, networkOptions)
 	switch d.network {
 	case "ws":
-		manualRow(c, func() {
-			manualCell(c, 0, func() {
-				manualField(c, i18n.T("WS 路径（可选）"), func() {
-					env.Input(c.Key("wspath"), &d.wsPath, "").Placeholder("/ws").Label(i18n.T("WS 路径")).Font("monospace").ReadOnly(d.saving)
-				})
-			})
-			manualCell(c, 0, func() {
-				manualField(c, "WS Host", func() {
-					env.Input(c.Key("wshost"), &d.wsHost, "").Placeholder("example.com").Label("WS Host").Font("monospace").ReadOnly(d.saving)
-				})
-			})
-		})
+		d.code(c, "", i18n.T("WS 路径（可选）"), "/ws", &d.wsPath)
+		d.code(c, "", "WS Host", "example.com", &d.wsHost)
 	case "grpc":
-		manualField(c, "gRPC Service Name", func() {
-			env.Input(c.Key("grpc"), &d.grpcServiceName, "").Placeholder("GunService").Label("gRPC Service Name").Font("monospace").ReadOnly(d.saving)
-		})
+		d.code(c, "", "gRPC Service Name", "GunService", &d.grpcServiceName)
 	}
 }
 
-func manualField(c *ui.Context, label string, control func()) {
-	ui.Column(c).Gap(4).Children(func() {
-		env.Text(c, env.TextCaption, label).TextColor(env.Tokens(c).Muted)
-		control()
+// advancedRows is a block whose first row, title, opens and closes the rows fn
+// builds under it.
+func (d *manualNodeDialog) advancedRows(c *ui.Context, title string, fn func()) {
+	env.RowGroup(c.Key("advanced"), func() {
+		row := env.Clickable(env.RowOf(c, title), title).Role(ui.RoleDisclosure)
+		if row.Clicked() {
+			d.advanced = !d.advanced
+		}
+		row.Expanded(d.advanced)
+		pressedRow(c, row, row)
+		turned := float32(0)
+		if d.advanced {
+			turned = 1
+		}
+		turned = row.Animate("open", turned, env.MotionMenu.Duration)
+		row.Children(func() {
+			env.Text(c, env.TextBody, title).Grow(1).Shrink(1).MinWidth(0)
+			ui.Icon(c, env.Icon("chevron")).Size(env.Sizes(c).IconInline, env.Sizes(c).IconInline).Shrink(0).
+				Rotate(90 + 180*turned).TextColor(env.Tokens(c).Muted)
+		})
+		if d.advanced {
+			fn()
+		}
 	})
 }
 
-// manualRow sets fields side by side, their controls in one line whatever
-// the labels take.
-func manualRow(c *ui.Context, fn func()) ui.Element {
-	return ui.Row(c).Gap(8).FillWidth().AlignItems(ui.End).Children(fn)
-}
+// rowRing is the room between the edge of a row and the ring of the focus in it.
+const rowRing = 3
 
-// manualCell is a field's place in a manualRow: width wide, or, 0, a share
-// of what is left.
-func manualCell(c *ui.Context, width float32, fn func()) {
-	col := ui.Column(c)
-	if width > 0 {
-		col.Width(width).Shrink(0)
-	} else {
-		col.Grow(1).Shrink(1).Basis(0).MinWidth(0)
+// pressedRow has row, one of env.RowOf, show the pointer over button, which is
+// the row itself or lies under all that is in it.
+func pressedRow(c *ui.Context, row, button ui.Element) {
+	hover := env.Tokens(c).Hover
+	button.Radius(env.SunkRadius - rowRing).FocusRingOffset(-rowRing - 2)
+	if env.FormOf(c) != env.FormDesktop {
+		button.KeepFocus() // the keyboard's going would move the row from under the finger
 	}
-	col.Children(fn)
-}
-
-// manualOption is a form's yes or no: what it is on the left and its switch on
-// the right. A press on the words flips it too.
-func manualOption(c *ui.Context, on *bool, label string, disabled bool) {
-	ui.Row(c.Key(label)).Gap(8).AlignItems(ui.Center).FillWidth().Children(func() {
-		flip := func() { *on = !*on }
-		// the switch says the label to screen readers
-		words := ui.Column(c).Grow(1).Shrink(1).MinWidth(0).AlignSelf(ui.Stretch).Justify(ui.Center).
-			AccessHidden(true).Disabled(disabled).Cursor(ui.CursorPointer).KeepFocus().OnClick(flip)
-		words.Children(func() { env.Text(c, env.TextBody, label) })
-		env.Switch(c, env.SwitchRow, env.SwitchOf(*on), label, flip).Disabled(disabled).Shrink(0)
+	row.Draw(func(p *ui.Painter, r ui.Rect) {
+		if button.Valid() && (button.Hovered() || button.Pressed()) {
+			p.Fill(r, hover, 0)
+		}
 	})
 }
 
-// manualAdvanced shows fn's fields under a title that opens and closes them.
-func manualAdvanced(c *ui.Context, title string, open *bool, fn func()) {
-	ui.Column(c.Key("advanced")).Gap(8).Children(func() {
-		parts := ui.CollapsibleBase(c, open)
-		parts.Trigger.Gap(6).MinHeight(env.Sizes(c).Control).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		parts.Trigger.Children(func() {
-			ui.Icon(c, env.Icon("chevron")).Size(10, 10).Rotate(90 * parts.Progress()).TextColor(env.Tokens(c).Muted)
-			env.Text(c, env.TextControl, title).Shrink(1)
-		})
-		parts.Panel(func() {
-			ui.Column(c).Gap(12).Children(fn)
-		})
-	})
-}
-
+// toModel is the node to store. A stored one keeps all that the user left as it
+// was, also what the form does not show, or shows as the default it stands for.
 func (d *manualNodeDialog) toModel() (model.ManualNode, error) {
+	n, err := d.filled()
+	if err != nil || d.id == "" {
+		return n, err
+	}
+	was, err := d.orig.filled()
+	if err != nil {
+		return n, err
+	}
+	now, old, stored := reflect.ValueOf(&n).Elem(), reflect.ValueOf(was), reflect.ValueOf(model.CloneManualNode(*d.node))
+	for i := range now.NumField() {
+		if reflect.DeepEqual(now.Field(i).Interface(), old.Field(i).Interface()) {
+			now.Field(i).Set(stored.Field(i))
+		}
+	}
+	return n, nil
+}
+
+// filled is the node as the form shows it.
+func (d *manualNodeDialog) filled() (model.ManualNode, error) {
 	port, err := strconv.Atoi(strings.TrimSpace(d.port))
 	if err != nil {
 		return model.ManualNode{}, err
@@ -1025,7 +821,7 @@ func (d *manualNodeDialog) toModel() (model.ManualNode, error) {
 // the service would refuse. What no one input answers for (TUIC's password
 // or token) is left to them.
 func (p *Page) checkManualNode(d *manualNodeDialog) fieldError {
-	bad := func(key, msg string) fieldError { return fieldError{field: key, msg: msg, focus: true} }
+	bad := func(key, msg string) fieldError { return fieldError{field: key, msg: msg} }
 	missing := func(key, value, label string) (fieldError, bool) {
 		if strings.TrimSpace(value) != "" {
 			return fieldError{}, false
@@ -1088,17 +884,15 @@ func (p *Page) saveManualNode() {
 		d.err = err.Error()
 		return
 	}
-	d.saving = true
 	p.e.FlushUndo()
-	p.e.Then(func() error {
+	p.e.WithKey(env.KeyWork{Name: "save-node", Do: func() error {
 		_, err := p.e.API.SaveManualNode(n)
 		return err
-	}, func(err error) {
-		d.saving = false
+	}, Busy: func(on bool) { d.saving = on }, Done: func(err error) {
 		if err != nil {
 			d.err = err.Error()
 			return
 		}
 		d.open = false
-	})
+	}})
 }

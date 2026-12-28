@@ -41,10 +41,46 @@ func TestKnownErrorKeepsDetails(t *testing.T) {
 	if !errors.As(err, &e) || e.Code != rpc.CodeApp {
 		t.Fatalf("code lost: %v", err)
 	}
-	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: "x", Data: &rpc.ErrorData{Kind: "helper-required"}}); !errors.Is(got, app.ErrHelperRequired) {
-		t.Fatalf("helper-required: %v", got)
+	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: "x", Data: &rpc.ErrorData{Kind: "tun-changing"}}); !errors.Is(got, app.ErrTUNChanging) {
+		t.Fatalf("tun-changing: %v", got)
 	}
-	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: app.ErrHelperRequired.Error(), Data: &rpc.ErrorData{Kind: "helper-required"}}); got != app.ErrHelperRequired {
-		t.Fatalf("helper-required not the sentinel itself: %v", got)
+	// 抓包 offers 重试 for this one alone.
+	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: app.ErrCaptureKeyLocked.Error(), Data: &rpc.ErrorData{Kind: "capture-key-locked"}}); got != app.ErrCaptureKeyLocked {
+		t.Fatalf("%v (%T)", got, got)
+	}
+	if got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: app.ErrTUNChanging.Error(), Data: &rpc.ErrorData{Kind: "tun-changing"}}); got != app.ErrTUNChanging {
+		t.Fatalf("tun-changing not the sentinel itself: %v", got)
+	}
+}
+
+// TestToldCrossesTheWire: an error that a notice told the user of must not be
+// shown again by the window, which needs to know that; and what it comes down
+// to in a sentence is read where the error's types are still known.
+func TestToldCrossesTheWire(t *testing.T) {
+	h := start(t, nil)
+	w := h.dial(t, "ui", false)
+	err := w.UseSubscription("s2") // the fake's content that does not work
+	if err == nil || !app.Told(err) {
+		t.Fatalf("error %v, told %v", err, app.Told(err))
+	}
+	if err := w.UseSubscription("nope"); err == nil || app.Told(err) {
+		t.Fatalf("error %v, told %v: no notice says it", err, app.Told(err))
+	}
+	got := rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: "x: 1", Data: &rpc.ErrorData{Kind: "invalid-config", Told: true}})
+	if !app.Told(got) || !errors.Is(got, app.ErrInvalidConfig) || got.Error() != "x: 1" {
+		t.Fatalf("told and of a known kind: %v", got)
+	}
+	got = rpc.KnownError(&rpc.Error{Code: rpc.CodeApp, Message: "dial tcp: boom", Data: &rpc.ErrorData{Reason: "连接超时。"}})
+	if app.Reason(got) != "连接超时。" || got.Error() != "dial tcp: boom" {
+		t.Fatalf("reason %q of %v", app.Reason(got), got)
+	}
+}
+
+// TestProtocolVersionCoversNotices: a Notice names its event and may withdraw
+// an earlier one. A process that expects a Kind would show both as empty
+// messages, so the two must not meet.
+func TestProtocolVersionCoversNotices(t *testing.T) {
+	if rpc.ProtocolVersion < 6 {
+		t.Fatalf("protocol version %d (5 had Notice.Kind)", rpc.ProtocolVersion)
 	}
 }

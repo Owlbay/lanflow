@@ -243,6 +243,7 @@ func (p *Page) setMirror(s model.Settings, m string) {
 func (p *Page) testMirrors() {
 	e := p.e
 	p.f2.mirrorTesting = true
+	away := p.away()
 	var res []model.MirrorTest
 	e.Then(func() error {
 		res = e.API.TestMirrors()
@@ -257,7 +258,7 @@ func (p *Page) testMirrors() {
 		}
 		if best == "" {
 			e.Note(env.Note{Level: env.Attention, Title: i18n.T("所有镜像站都无法访问")})
-		} else {
+		} else if away() {
 			e.Toast(i18n.Tf("最快的镜像：%s", mirrorLabel(best)), false)
 		}
 	})

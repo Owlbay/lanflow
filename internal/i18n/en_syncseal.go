@@ -27,6 +27,7 @@ func init() {
 			"同步文件无效：%v":                 "The sync file is invalid: %v",
 			"本机没有可用的钥匙串，无法保存同步口令派生的密钥。": "This machine has no keychain to keep the key derived from the sync passphrase.",
 			"请先输入当前的同步口令解锁，再修改口令。":      "Enter the current sync passphrase to unlock first, then change it.",
+			"现在读不到同步文件，不能设置或修改同步口令。请等同步文件夹可用，或立即同步一次后再试。": "The sync file can't be read right now, so the sync passphrase can't be set or changed. Try again once the sync folder is available, or after you sync now.",
 			// internal/view/settings/syncpass.go, configsync.go; overview
 			"用口令加密链接":             "Encrypt links with a passphrase",
 			"关闭口令加密？":             "Turn off passphrase encryption?",

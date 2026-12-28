@@ -113,6 +113,11 @@ func TestCutMiddle(t *testing.T) {
 			t.Errorf("%q in %d is %q, want %q", x.s, x.n, got, x.want)
 		}
 	}
+	// Where the … alone makes room, as for a line to end after it, it is not put
+	// in for nothing.
+	if got := env.CutMiddle("abc.def", func(s string) bool { return s != "abc.def" }); got != "abc…def" {
+		t.Errorf("nothing is left out of %q", got)
+	}
 	// In any room.
 	for n := 1; n < 13; n++ {
 		got := env.CutMiddle(flags, upTo(n))
@@ -122,6 +127,69 @@ func TestCutMiddle(t *testing.T) {
 		head, tail, ok := strings.Cut(got, "…")
 		if !ok || len(head)%8 != 0 || len(tail)%8 != 0 || !strings.HasPrefix(flags, head) || !strings.HasSuffix(flags, tail) {
 			t.Errorf("in %d a flag is taken apart: %q", n, got)
+		}
+	}
+}
+
+// TestFitNodeName: a title gets smaller, a step at a time, before it loses its
+// middle, and never less than the smallest. Enlarged text wraps before, into two
+// lines as close as its size asks.
+func TestFitNodeName(t *testing.T) {
+	const room, line = 200, 1.25
+	for _, scale := range []float32{1, 1.5} {
+		// What is drawn of a title, and whether it is cut.
+		draw := func(build func(c *ui.Context) ui.Element) (pix []uint8, cut bool) {
+			view := func(c *ui.Context) {
+				ui.Column(c).Width(room).AlignItems(ui.Start).Children(func() {
+					el := build(c).MaxWidthPercent(100)
+					cut = el.Truncated()
+				})
+			}
+			tt := frame(env.FormDesktop, false, ui.Preferences{TextScale: scale}, view)
+			tt.Frame()
+			return tt.Image().Pix, cut
+		}
+		sizes := map[float32]bool{}
+		var most, least float32
+		for n := 4; n < 40; n++ {
+			name := strings.Repeat("n", n)
+			var want, wide, high float32
+			plain, _ := draw(func(c *ui.Context) ui.Element {
+				size, weight := env.TextStyle(c, env.TextHero)
+				low, _ := env.TextStyle(c, env.TextDialog)
+				most, least = size, low
+				for want = size; ; want -= scale { // the largest it fits at
+					want = max(want, low)
+					var h float32
+					wide, h = c.MeasureText(0, ui.Span{Text: name, Size: want, Weight: weight})
+					high = max(high, h) // what the font takes, at the size it begins with
+					if wide <= room || want == low {
+						break
+					}
+				}
+				el := env.NodeName(c, ui.Text(c, name).FontSize(want).FontWeight(weight))
+				if scale > 1 && wide > room {
+					return el.LineHeight(line).MaxLines(2)
+				}
+				return el.FixedLineHeight(max(size*line, high))
+			})
+			sizes[want] = true
+			got, cut := draw(func(c *ui.Context) ui.Element {
+				return env.FitNodeName(c, env.TextHero, env.TextDialog, room, line, name)
+			})
+			if !slices.Equal(got, plain) {
+				t.Errorf("at %v, %d letters are not drawn at %v", scale, n, want)
+			}
+			has := float32(room)
+			if scale > 1 { // on two lines, each with room left for less than a letter
+				has = 2*room - 30
+			}
+			if cut && wide <= has || !cut && wide > has+30 {
+				t.Errorf("at %v, %d letters %.0f wide at %v: cut %v", scale, n, wide, want, cut)
+			}
+		}
+		if !sizes[most] || !sizes[least] || len(sizes) < 5 {
+			t.Errorf("at %v the sizes seen are %v, from %v to %v", scale, sizes, most, least)
 		}
 	}
 }

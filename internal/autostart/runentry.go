@@ -52,3 +52,6 @@ func applyRun(st runStore, want string, on bool) (bool, error) {
 	}
 	return false, nil
 }
+
+// approvalOff reports whether a StartupApproved record turns its entry off.
+func approvalOff(state []byte) bool { return len(state) > 0 && state[0]&1 != 0 }

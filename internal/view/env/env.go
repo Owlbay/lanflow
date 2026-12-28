@@ -18,6 +18,7 @@ package env
 
 import (
 	"strings"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -46,6 +47,8 @@ const (
 	// (docs/aggregate.md); its arg is "new" or a subscription ID.
 	Aggregate Page = "aggregate"
 	Settings  Page = "settings"
+	// SettingsTUN is a section of 设置, for Shows alone.
+	SettingsTUN Page = Settings + "#tun"
 )
 
 // Order is the sidebar order (⌘1…⌘9 map to the first nine).
@@ -159,7 +162,9 @@ type Env struct {
 	ToastDetail func(msg, detail string, isError bool)
 
 	// Run runs job off the UI thread; on error it toasts the error text,
-	// on success it toasts okMsg (if non-empty); it always redraws.
+	// on success it toasts okMsg (if non-empty); it always redraws. A job
+	// that lacks the key of the stored links and passwords (AsksFirst) runs
+	// again once the user has said yes.
 	Run func(job func() error, okMsg string)
 
 	// RunThen runs job off the UI thread and then done, with job's error,
@@ -178,9 +183,25 @@ type Env struct {
 
 	// Confirm shows a modal confirmation; onOK runs on the UI thread.
 	Confirm func(title, body, okLabel string, danger bool, onOK func())
+	// Shows reports whether p, a page or a section of 设置 (SettingsTUN), is what
+	// the user is on; nil: it is. Safe from any goroutine.
+	Shows func(p Page) bool
+	// AskKeychain, where the keychain cannot be asked about, does so elsewhere
+	// for TUN, which is to be turned on, or off: that is called off here
+	// (PermissionWork.AskKeychain). nil asks as for any permission.
+	AskKeychain func(on bool)
 	// ConfirmOnce is Confirm for a question that is asked once however often
 	// it comes up while it waits, told by key; nil uses Confirm.
 	ConfirmOnce func(key, title, body, okLabel string, onOK func())
+	// AskDiscard shows DiscardAlert; pages call ConfirmDiscard.
+	AskDiscard func(title, body string, onDiscard func())
+	// AskNamed shows a confirmation with AlertOptions.Name; pages call
+	// ConfirmNamed.
+	AskNamed func(title, name, body, okLabel string, onOK func())
+
+	// InFront reports whether the user has the window in front, for what may
+	// only be done then (ResumePermitted); nil: they have.
+	InFront func() bool
 
 	// Redraw requests a new frame (safe from any goroutine).
 	Redraw func()
@@ -198,8 +219,6 @@ type Env struct {
 	// Linux is true on Linux desktops (file manager, keyring and Wi-Fi
 	// wording; no tray accelerators).
 	Linux bool
-	// Elevated is true when the current process runs elevated on Windows.
-	Elevated bool
 	// Phone, Mobile and Touch say what the window is (SetForm): all false
 	// on a desktop, Mobile and Touch on a tablet, all three on a phone.
 	// On iOS and Android the shell sets them again whenever the window's
@@ -259,9 +278,14 @@ type Env struct {
 	// panes holds each PaneSize key's last loaded or saved size.
 	panes map[string]float32
 
-	undo   undos     // undo.go
-	looks  lookStore // lookstore.go
-	shared shared    // tempfile.go
+	undo        undos       // undo.go
+	looks       lookStore   // lookstore.go
+	shared      shared      // tempfile.go
+	permissions permissions // permission.go
+	notifyAsked *notifyAsk  // notify_switches.go; nil for none
+	notifyOver  bool        // nobody is asked about them any more
+	// fronts counts CameToFront (Fronts).
+	fronts atomic.Uint32
 }
 
 // Then is RunThen: job off the UI thread, then done(err) on the UI

@@ -154,3 +154,30 @@ keep-alive-idle: 120
 		t.Errorf("keep-alive-interval should not be injected when user set keep-alive-idle: %+v", got2)
 	}
 }
+
+func TestKeepsFD(t *testing.T) {
+	const runs = "ipv6: true\ntun: {enable: false, inet6-address: ['fdfe:dcba:9876::1/126'], route-exclude-address: [192.168.0.0/16]}\n"
+	tun := func(more string) string {
+		return "ipv6: true\ntun: {inet6-address: ['fdfe:dcba:9876::1/126'], route-exclude-address: [192.168.0.0/16]" + more + "}\n"
+	}
+	for name, c := range map[string]struct {
+		runs, next string
+		want       bool
+	}{
+		"nothing of the TUN": {runs, "mode: global\n" + runs, true},
+		"what fdConfig sets": {runs, tun(", enable: true, stack: mixed, device: x, auto-route: true"), true},
+		"another key":        {runs, tun(", endpoint-independent-nat: true"), false},
+		"dns-hijack":         {runs, tun(", dns-hijack: ['any:53']"), false},
+		"MTU":                {runs, tun(", mtu: 1400"), false},
+		"range":              {runs + "dns: {enable: true}\n", runs + "dns: {enable: true, fake-ip-range: 10.7.0.1/16}\n", false},
+		"IPv6 off":           {runs, "ipv6: false\n" + runs[len("ipv6: true\n"):], false},
+		// A route of the VPN, which has them from its start.
+		"route left out":   {runs, "ipv6: true\ntun: {inet6-address: ['fdfe:dcba:9876::1/126']}\n", false},
+		"not known":        {"", runs, false},
+		"no tunnel for it": {runs, "][", true},
+	} {
+		if got := keepsFD([]byte(c.runs), []byte(c.next)); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}

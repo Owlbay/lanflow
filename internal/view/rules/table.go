@@ -2,7 +2,6 @@ package rules
 
 import (
 	"cmp"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -15,6 +14,7 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/view/colwidth"
 	"lanflow/internal/view/env"
+	"lanflow/internal/view/rules/ruleform"
 )
 
 // The rows of the page, their menu, and the desktop's tables of them.
@@ -63,6 +63,17 @@ func typeName(t string) string {
 		return i18n.T("规则集|类型")
 	}
 	return cmp.Or(env.RuleTypeName(t), t)
+}
+
+// widestType is the widest name of a type (typeName) in the language shown.
+func widestType(c *ui.Context, size float32) (name string) {
+	var widest float32
+	for _, t := range append([]string{"RULE-SET"}, ruleform.Types...) {
+		if w := colwidth.Text(c, "", size, 0, typeName(t)); w > widest {
+			name, widest = typeName(t), w
+		}
+	}
+	return name
 }
 
 // rowMenu is a row's, from its ⋯ as from a secondary click or a long press.
@@ -125,7 +136,7 @@ func (p *Page) deleteRule(r model.CustomRule) {
 func (p *Page) move(id string, delta int) {
 	api := p.e.API
 	p.e.FlushUndo()
-	p.e.Run(func() error { return api.MoveCustomRule(id, delta) }, "")
+	p.e.Try(i18n.T("规则没有移动"), func() error { return api.MoveCustomRule(id, delta) }, nil)
 }
 
 // setDisabled disables r in the core, or restores it. The core knows a rule
@@ -133,17 +144,21 @@ func (p *Page) move(id string, delta int) {
 func (p *Page) setDisabled(r model.Rule, disabled bool) {
 	api := p.e.API
 	p.e.FlushUndo()
-	p.e.Run(func() error {
+	failed := i18n.T("规则没有恢复")
+	if disabled {
+		failed = i18n.T("规则没有停用")
+	}
+	p.e.Try(failed, func() error {
 		rules, err := readRules(api)
 		if err != nil {
 			return err
 		}
 		index, ok := findRule(rules, r)
 		if !ok {
-			return errors.New(i18n.T("规则已变化，请重试。"))
+			return env.Explained(i18n.T("规则已变化，请重试。"))
 		}
 		return api.SetRuleDisabled(index, disabled)
-	}, "")
+	}, nil)
 }
 
 // readRules returns the core's rules. A running core has some: an empty list
@@ -151,7 +166,7 @@ func (p *Page) setDisabled(r model.Rule, disabled bool) {
 func readRules(api app.API) ([]model.Rule, error) {
 	rules := api.Rules()
 	if len(rules) == 0 {
-		return nil, errors.New(i18n.T("没有读到规则，请重试。"))
+		return nil, env.Explained(i18n.T("没有读到规则，请重试。"))
 	}
 	return rules, nil
 }
@@ -229,6 +244,7 @@ func (p *Page) tableColumns(c *ui.Context, room float32) []ui.TableColumn {
 		col.Width *= size / 13
 	}
 	cols = colwidth.Figures(c, colwidth.Fit(c, cols), map[string]string{
+		"type": widestType(c, size),
 		"hits": env.FmtInt(888888), "at": env.FmtDate(time.Date(2028, 11, 28, 0, 0, 0, 0, time.Local))})
 	var need float32
 	for _, col := range cols {

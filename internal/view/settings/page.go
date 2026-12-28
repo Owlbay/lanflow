@@ -6,10 +6,12 @@
 package settings
 
 import (
+	"errors"
 	"runtime"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -34,14 +36,15 @@ const (
 	tabKernel
 	tabAdvanced
 	tabSync
+	tabPermissions
 	tabAgent
 	tabAbout
 )
 
 var (
-	tabNames = []string{"常规", "主题配置", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "Agent", "关于"}
-	tabKeys  = []string{"general", "theme", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", "agent", "about"}
-	tabIcons = []string{"settings", "palette", "proxies", "tun", "net", "search", "doc", "power", "sliders", "refresh", "apps", "info"}
+	tabNames = []string{"常规", "主题配置", "代理|设置", "TUN", "DNS", "嗅探", "覆写", "内核", "高级", "同步", "授权", "Agent", "关于"}
+	tabKeys  = []string{"general", "theme", "proxy", "tun", "dns", "sniffer", "override", "kernel", "advanced", "sync", env.OpenPermissions, "agent", "about"}
+	tabIcons = []string{"settings", "palette", "proxies", "tun", "net", "search", "doc", "power", "sliders", "refresh", "key", "apps", "info"}
 )
 
 // Page holds page-local UI state.
@@ -56,6 +59,7 @@ type Page struct {
 	// onScreen is what the main scroll container has, a section or what the
 	// search finds; another starts from the top.
 	onScreen string
+	drawn    atomic.Value // onScreen, for Shown
 
 	// query is what the search field holds: while it is not empty, what it
 	// finds shows in place of the section (search.go). searching has a phone
@@ -130,6 +134,8 @@ type Page struct {
 	f2 feat2UI
 	// 配置同步 (configsync.go)
 	sync syncUI
+	// 授权 (permissions.go)
+	perms permissionsUI
 	// Android 分应用代理状态 (phone_android_ui.go)
 	androidApps androidAppsUI
 
@@ -137,11 +143,11 @@ type Page struct {
 	fbk feedbackUI
 
 	// 应用更新 (update.go)
-	upd              Updater
-	relaunch         func()
-	relaunchElevated func()
-	showNotes        func() // 查看更新内容: the shell's update notes dialog (SetShowUpdateNotes)
-	onUpToDate       func() // a check found no newer version (SetOnUpToDate); read under mu
+	upd        Updater
+	pickFolder func() // in place of the folder dialog, for tests
+	relaunch   func()
+	showNotes  func() // 查看更新内容: the shell's update notes dialog (SetShowUpdateNotes)
+	onUpToDate func() // a check found no newer version (SetOnUpToDate); read under mu
 
 	// Settings saves run one at a time, in order (save): saveQ holds the
 	// ones not finished, oldest first, saveBusy says the first is running,
@@ -170,6 +176,9 @@ type Page struct {
 type field struct {
 	text    string
 	editing bool
+	// savingFields: why text could not be saved, and the same once more, to show
+	// in the next build.
+	err, again string
 }
 
 // dialogText is a dialog editing one multi-line text.
@@ -197,10 +206,6 @@ func New(e *env.Env) *Page {
 	}
 	return p
 }
-
-// SetRelaunchElevated sets the callback that restarts Lanflow with
-// administrator privileges on Windows.
-func (p *Page) SetRelaunchElevated(fn func()) { p.relaunchElevated = fn }
 
 // View draws the whole content area including the header.
 func (p *Page) View(c *ui.Context) {
@@ -230,6 +235,7 @@ func (p *Page) View(c *ui.Context) {
 	}
 	if shown != p.onScreen {
 		p.onScreen = shown
+		p.drawn.Store(shown)
 		p.scrollTop()
 	}
 
@@ -259,6 +265,8 @@ func (p *Page) View(c *ui.Context) {
 			p.advancedTab(c, t, s, st)
 		case tabSync:
 			p.syncTab(c, t, s)
+		case tabPermissions:
+			p.permissionsTab(c)
 		case tabAgent:
 			p.agentSection(c, s)
 		case tabAbout:
@@ -361,6 +369,7 @@ func (p *Page) sectionDialogs(c *ui.Context, t *ui.Theme, s model.Settings, st m
 		p.feedbackConfigDialog(c, t, s, p.e.API.FeedbackInfo())
 	case tabProxy:
 		p.bypassDialog(c, s)
+		p.wifiDialog(c)
 		if env.PhoneUI {
 			p.appProxyDialog(c)
 		}
@@ -440,7 +449,7 @@ func (p *Page) requestTabThen(tab int, then func()) {
 		return
 	}
 	from := p.tab
-	p.e.Confirm(i18n.T("放弃未应用的更改？"), i18n.Tf("「%s」中的修改会丢失。", i18n.T(tabNames[from])), i18n.T("放弃"), true, func() {
+	p.e.ConfirmDiscard(i18n.T("放弃未应用的更改？"), i18n.Tf("「%s」中的修改会丢失。", i18n.T(tabNames[from])), func() {
 		switch from {
 		case tabDNS:
 			p.discardDNS()
@@ -454,8 +463,33 @@ func (p *Page) requestTabThen(tab int, then func()) {
 	})
 }
 
-// Tab returns the current tab's key (for tests).
+// Tab returns the current tab's key.
 func (p *Page) Tab() string { return tabKeys[p.tab] }
+
+// Shown is the key of the section last drawn, "found" for what a search finds.
+// Safe from any goroutine.
+func (p *Page) Shown() string { shown, _ := p.drawn.Load().(string); return shown }
+
+// away reports, once what starts now is through, whether the user has left the
+// section they are in, which shows what was done, or, on a phone, pushed a page
+// over it. Going back to it from such a page is not leaving.
+func (p *Page) away() func() bool {
+	from, sub := p.onScreen, p.sub
+	return func() bool {
+		return p.onScreen != from || p.sub != nil && p.sub != sub || p.e.Unseen(env.Settings)
+	}
+}
+
+// sayAway is a done for Env.Try: msg in a capsule if they have (away), "" for
+// nothing to say.
+func (p *Page) sayAway(msg string) func() {
+	away := p.away()
+	return func() {
+		if msg != "" && away() {
+			p.e.Toast(msg, false)
+		}
+	}
+}
 
 // TabTitle is the name of the section shown, translated: what a page pushed
 // from it goes back to (PhoneSub).
@@ -500,22 +534,21 @@ type saveReq struct {
 	s    model.Settings
 	base model.Settings
 	done func(err error)
+	late func(err error) // done, of what the user was asked about first
 }
 
-// save applies s at once. The error is toasted unless onErr takes it;
-// onErr runs on the UI thread.
+// save applies s at once; ok is said if the user has left by then (sayAway). A
+// failure is notified unless onErr takes it; onErr runs on the UI thread. Of a
+// save that the user is asked about first (env.AsksFirst) neither hears until
+// then.
 func (p *Page) save(s model.Settings, ok string, onErr func(error)) {
+	ended := p.e.Ended(i18n.T("设置的更改没有完成"), p.sayAway(ok)) // all but the system proxy may be in force
 	p.saveThen(s, func(err error) {
-		switch {
-		case err == nil:
-			if ok != "" {
-				p.e.Toast(ok, false)
-			}
-		case onErr != nil:
+		if err != nil && onErr != nil && !errors.Is(err, app.ErrAuthCanceled) {
 			onErr(err)
-		default:
-			p.e.Toast(err.Error(), true)
+			return
 		}
+		ended(err)
 	})
 }
 
@@ -529,6 +562,10 @@ func (p *Page) save(s model.Settings, ok string, onErr func(error)) {
 // s becomes the draft, which the controls show and build their next
 // snapshot on; the draft goes only when no save is left, as the API's
 // settings then hold all of them.
+//
+// Where the user is asked first, the save leaves the queue undone, with
+// app.ErrAuthCanceled: nobody tells of a no. Upon a yes it is made after all,
+// and done called once more.
 func (p *Page) saveThen(s model.Settings, done func(err error)) {
 	cp := s
 	if !p.hasShown {
@@ -539,7 +576,7 @@ func (p *Page) saveThen(s model.Settings, done func(err error)) {
 	// difference would count as this control's change.
 	base := p.shown
 	p.draft = &cp
-	p.saveQ = append(p.saveQ, saveReq{s: cp, base: base, done: done})
+	p.saveQ = append(p.saveQ, saveReq{s: cp, base: base, done: done, late: done})
 	p.pumpSaves()
 }
 
@@ -570,11 +607,31 @@ func (p *Page) pumpSaves() {
 		} else if err != nil {
 			p.redraft()
 		}
+		if env.AsksFirst(err) {
+			p.saveAsked(req, err)
+			err = app.ErrAuthCanceled
+		}
 		if done != nil {
 			done(err)
 		}
 		p.pumpSaves()
 	})
+}
+
+// saveAsked has the user asked for req, which ended with err, and saves it upon
+// a yes: only its own change, whatever was saved meanwhile.
+func (p *Page) saveAsked(req saveReq, err error) {
+	p.e.WithKey(env.KeyWork{Do: func() error {
+		if was := err; was != nil {
+			err = nil
+			return was
+		}
+		return p.e.API.UpdateSettings(req.base, req.s)
+	}, Done: func(err error) {
+		if req.late != nil {
+			req.late(err)
+		}
+	}})
 }
 
 // afterSaves calls then on the UI thread once every save queued now is
@@ -685,7 +742,7 @@ func rowInput(c *ui.Context, key string, value *string, width float32, err strin
 	k, z := env.Tokens(c), env.Sizes(c)
 	size, _ := env.TextStyle(c, env.TextBody)
 	in := env.Typed(c, ui.TextInput(c.Key(key), value), value).Width(width*env.TextScale(c)).MaxWidthPercent(100).FontSize(size).MinHeight(z.Control).
-		Padding(4, 12).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(k.Track).PlaceholderColor(k.Placeholder).Error(err)
+		Padding(4, 12).Radius(z.FieldRadius).Border(0, ui.Transparent).Background(env.Groove(c)).PlaceholderColor(k.Placeholder).Error(err)
 	return env.FieldRing(c, in, err != "")
 }
 
@@ -848,13 +905,14 @@ var yaml = env.YAMLLanguage()
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicCoreDownload, app.TopicCores, app.TopicNet}
+	return []app.Topic{app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicCoreDownload, app.TopicCores, app.TopicNet, app.TopicPerms}
 }
 
 // sectionBanner is a banner among the rows of a Kit.Section: set in from
-// the card's edge.
-func (p *Page) sectionBanner(c *ui.Context, kind, msg string, actions func()) {
-	ui.Box(c).Padding(10, 12).Children(func() { p.e.Kit.Banner(c, kind, msg, actions) })
+// the card's edge. It is built whether shown or not, with a key of its own
+// (env.BannerSlot).
+func (p *Page) sectionBanner(c *ui.Context, show bool, kind, msg string, actions func()) {
+	env.BannerSlot(c, show, env.BannerPlace{Top: 10, Side: 12, Bottom: 10}, kind, msg, actions)
 }
 
 // stackedRow is a settings row whose control (a URL input, say) takes the

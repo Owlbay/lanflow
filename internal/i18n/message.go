@@ -226,3 +226,66 @@ func Foreign(err error) error {
 	}
 	return foreignError{err}
 }
+
+// Ours is text on one line if it is a message of the catalog in the language
+// shown, formatted or not: written for the user, unlike what the system or the
+// core says of an error. Of what such text has in it only the first line stays,
+// and the message goes on after it. "" is a text that is not; a message with next
+// to no words of its own does not tell.
+func Ours(text string) string {
+	c := active()
+	ours, end := false, "" // the message's own words after all else; the longest that fit
+	for key := range english.table() {
+		if last, ok := formattedFrom(c.text(key), text); ok {
+			ours = true
+			if len(last) > len(end) {
+				end = last
+			}
+		}
+	}
+	if !ours {
+		return ""
+	}
+	first, _, more := strings.Cut(strings.TrimSuffix(text, end), "\n")
+	if !more {
+		return text
+	}
+	return first + end
+}
+
+// fixedText is how many bytes of a format's own text tell what it wrote from
+// other texts.
+const fixedText = 8
+
+// formattedFrom reports whether text may have been formatted from format, and
+// what of format stands after its last verb.
+func formattedFrom(format, text string) (last string, ok bool) {
+	if format == text {
+		return "", true
+	}
+	verbs := verbRe.FindAllStringIndex(format, -1)
+	if len(verbs) == 0 {
+		return "", false
+	}
+	var parts []string // the fixed text around the verbs
+	at, lit := 0, 0
+	for _, m := range verbs {
+		parts = append(parts, format[at:m[0]])
+		lit += m[0] - at
+		at = m[1]
+	}
+	last = format[at:]
+	if lit+len(last) < fixedText {
+		return "", false
+	}
+	rest, ok := strings.CutPrefix(text, parts[0])
+	if !ok {
+		return "", false
+	}
+	for _, p := range parts[1:] {
+		if _, rest, ok = strings.Cut(rest, p); !ok {
+			return "", false
+		}
+	}
+	return last, strings.HasSuffix(rest, last)
+}

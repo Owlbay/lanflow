@@ -18,10 +18,11 @@ import (
 
 // ruleOptions are the service's rule operations outside app.API that
 // internal/rpc looks for: current hit counts for a client that reads once,
-// and undo that puts the rules back as they were.
+// and undo that puts the rules and the settings back as they were.
 type ruleOptions interface {
 	FreshRules() []model.Rule
 	RestoreCustomRules([]model.CustomRule) error
+	RestoreSettings(base, next model.Settings) (bool, error)
 }
 
 var _ ruleOptions = (*app.Service)(nil)
@@ -30,6 +31,12 @@ var _ ruleOptions = (*app.Service)(nil)
 type optionsAPI struct {
 	*fake.Fake
 	restored [][]model.CustomRule
+	auths    []string // of the settings restored
+}
+
+func (a *optionsAPI) RestoreSettings(base, next model.Settings) (bool, error) {
+	a.auths = append(a.auths, base.Advanced.Authentication...)
+	return false, a.UpdateSettings(base, next)
 }
 
 func (*optionsAPI) FreshRules() []model.Rule {
@@ -89,5 +96,17 @@ func TestNoticesPassRuleOptions(t *testing.T) {
 	}
 	if len(svc.restored) != 1 || !slices.Equal(svc.restored[0], old) {
 		t.Errorf("undo restored %+v, want once %+v", svc.restored, old)
+	}
+
+	svc.SetUnreadable(model.Unreadable{Reason: model.UnreadableMissing, Auth: true}, 0)
+	patch := map[string]any{"Advanced": map[string]any{"authentication": []string{"n:pw"}}}
+	if err := c.Conn().CallAPI(context.Background(), "PatchSettings", []any{patch, false}, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Conn().CallAPI(context.Background(), "Undo", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(svc.auths, []string{"n:pw"}) {
+		t.Errorf("undo restored the settings over %q", svc.auths)
 	}
 }

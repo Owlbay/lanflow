@@ -1,33 +1,42 @@
 package view
 
 import (
-	"context"
-	"log"
 	"sync"
 
 	"lanflow/internal/platform/tunnel/android"
 )
 
-// noticeHost posts nativeNotify's notifications. It is kept, as their
-// onClick lives as long as it does.
+// Android's notifications are Lanflow's own (LanflowNotices.kt): MyGo's take
+// the app's icon, which the status bar fills into a solid block, know one
+// channel, and ask for the permission when it is missing. So none is left to
+// MyGo, whatever comes of it here.
+
 var noticeHost = sync.OnceValues(android.NewVPN)
 
-// nativeNotify shows systemNotify's notification under Lanflow's own small
-// icon: MyGo's takes the app's icon, which the status bar fills into a
-// solid block. It reports false when it cannot, which leaves the
-// notification to MyGo; a refused permission is only logged, as there.
-func nativeNotify(title, body string, onClick func()) bool {
+// nativeShow gives n to the system. n.Click is not for Android: only the
+// desktop shows notifications without a Key.
+func nativeShow(n sysNote) (done bool, err error) {
 	host, err := noticeHost()
 	if err != nil {
-		return false
+		return true, err
 	}
-	if onClick == nil {
-		onClick = func() {}
+	channel := android.ChannelConn
+	subs, locked := androidFiling(n)
+	if subs {
+		channel = android.ChannelSubs
 	}
-	go func() {
-		if err := host.Notify(context.Background(), title, body, onClick); err != nil {
-			log.Printf("lanflow: notification %q: %v", title, err)
-		}
-	}()
+	return true, host.Notify(android.Notice{Key: n.Key, Channel: channel, Title: n.Title, Body: n.Body, Locked: locked, Silent: n.Silent})
+}
+
+// nativeRemove takes away the notification key, one of an earlier run too.
+func nativeRemove(key string) (done bool) {
+	if host, err := noticeHost(); err == nil {
+		_ = host.RemoveNotice(key)
+	}
 	return true
 }
+
+// nativeOnClick has nothing to do: MyGo's Activity hands the key that a tapped
+// notification opens it with to mygo.App.OnNotificationClick, also when the tap
+// starts the app (TestTapReachesMyGo).
+func nativeOnClick(func(id string)) {}

@@ -84,15 +84,13 @@ func (p *Page) applySniffer() {
 		return
 	}
 	s := p.snf.toSettings(p.current().Sniffer.Enable)
-	p.applying = true
-	e.Then(func() error { return e.API.ApplySniffer(s) }, func(err error) {
-		p.applying = false
+	e.WithKey(env.KeyWork{Name: "sniffer", Do: func() error { return e.API.ApplySniffer(s) }, Busy: p.setApplying, Done: func(err error) {
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("嗅探设置没有生效"), err)
 			return
 		}
 		p.snfLoaded = s
-	})
+	}})
 }
 
 func (p *Page) snifferTab(c *ui.Context, t *ui.Theme, s model.Settings) {
@@ -117,9 +115,7 @@ func (p *Page) snifferTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 	e.Kit.Section(c, "", "", func() {
 		p.snifferSwitch(c, s)
 		p.sourceRow(c, i18n.T("嗅探设置来源"), &f.takeOver, !enabled)
-		if enabled && !take {
-			p.sectionBanner(c, "info", snfFollowMsg(eff, currentSubName(e)), nil)
-		}
+		p.sectionBanner(c.Key("follow"), enabled && !take, "info", snfFollowMsg(eff, currentSubName(e)), nil)
 	})
 	e.Kit.Section(c, i18n.T("协议与端口"), "", func() {
 		proto := func(name, key, hint string, portsText *string, on *bool) {
@@ -191,9 +187,7 @@ func (p *Page) snifferPhone(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 		p.phoneChoiceRow(c, i18n.T("嗅探设置来源"), "", src, srcOpts, !enabled, func(v string) { f.takeOver = v == srcOpts[1] })
 	})
-	if enabled && !take {
-		e.Kit.Banner(c, "info", snfFollowMsg(eff, currentSubName(e)), nil)
-	}
+	env.BannerSlot(c.Key("follow"), enabled && !take, env.BannerPlace{Gap: env.Sizes(c).CardGap}, "info", snfFollowMsg(eff, currentSubName(e)), nil)
 	p.phoneSection(c, i18n.T("协议与端口"), i18n.T("端口用逗号分隔，可写范围，例如 80, 8080-8880"), func() {
 		proto := func(name, key, hint string, portsText *string, on *bool) {
 			p.phoneSwitchRow(c, key+"-on", name, "", on, ro)

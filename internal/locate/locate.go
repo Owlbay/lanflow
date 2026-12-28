@@ -6,6 +6,7 @@ package locate
 
 import (
 	"context"
+	"net/http"
 	"time"
 
 	"lanflow/internal/model"
@@ -55,6 +56,15 @@ func (l *Locator) Record(node string, tr TraceResult, measuredAt time.Time, rtt 
 // BoundIface set. It fails, never falling back to an unbound request, when
 // there is no physical interface or the socket cannot be bound.
 func (l *Locator) Direct(ctx context.Context) (model.EndpointInfo, error) { return l.l.direct(ctx) }
+
+// MeasurePastVPN has Direct measure over the clients of client, on a phone,
+// where no socket can be bound to an interface; the endpoint then has PastVPN
+// set. client fails while the VPN takes the app's requests. It is asked again
+// after the request, whose result is dropped when it fails then. Call it
+// before the first Direct.
+func (l *Locator) MeasurePastVPN(client func(ctx context.Context, timeout time.Duration) (*http.Client, error)) {
+	l.l.pastVPN = client
+}
 
 // Reset forgets every cached probe (memory and file). Results are cached by
 // node name: after a subscription update the same name may be a different

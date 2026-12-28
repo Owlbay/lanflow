@@ -2,13 +2,11 @@
 package main
 
 import (
-	"errors"
 	"io"
 	"log"
 	"os"
 	"os/signal"
 	"runtime"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -22,6 +20,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/split"
 	"lanflow/internal/view"
 	"lanflow/internal/view/env"
@@ -118,9 +117,6 @@ func main() {
 		showError(err.Error())
 		return
 	}
-	if maybeElevate(args, dataDir) {
-		os.Exit(0)
-	}
 	switch {
 	case split.SingleProcess(dataDir):
 		runSingle(false)
@@ -149,15 +145,15 @@ func runSingle(locked bool) {
 	if w, ok := api.(interface{ AppLogWriter() io.Writer }); ok {
 		log.SetOutput(io.MultiWriter(os.Stderr, w.AppLogWriter()))
 	}
+	useNotifications()
 	i18n.SetLang(api.Settings().Language)
 	view.ApplyLanguage(api.Settings().Language)
 	view.ApplyAppearance(api.Settings().Appearance)
 	view.ApplyTheme(api.UIState().Theme)
 	shell := view.New(api, view.Options{
-		Mac:      runtime.GOOS == "darwin",
-		Windows:  runtime.GOOS == "windows",
-		Linux:    runtime.GOOS == "linux",
-		Elevated: isElevated(),
+		Mac:     runtime.GOOS == "darwin",
+		Windows: runtime.GOOS == "windows",
+		Linux:   runtime.GOOS == "linux",
 	})
 	stopLocalAPI := startLocalAPI(api, agentPrompt(shell), singleHost{shell})
 	if p := os.Getenv("LANFLOW_PAGE"); p != "" && os.Getenv("LANFLOW_FAKE") == "1" {
@@ -168,26 +164,8 @@ func runSingle(locked bool) {
 
 	var win *mygo.Window
 	var offAutostart func()
-	var relaunchElevating atomic.Bool
 	var signaled atomic.Bool
 	quitting := false
-	shell.SetRelaunchElevated(func() {
-		if !relaunchElevating.CompareAndSwap(false, true) {
-			return
-		}
-		go func() {
-			err := split.RunElevated(executable(), split.WaitExitFlag+strconv.Itoa(os.Getpid()), split.NoElevateFlag)
-			if err != nil {
-				relaunchElevating.Store(false)
-				if !errors.Is(err, split.ErrElevationCanceled) {
-					shell.Env().Toast(err.Error(), true)
-				}
-				return
-			}
-			signaled.Store(true)
-			mygo.App.Quit()
-		}()
-	})
 	showWindow := func() {
 		if win != nil {
 			shell.ShowWindow()
@@ -205,7 +183,14 @@ func runSingle(locked bool) {
 	// Deep links (lanflow://import?url=…, clash://install-config?url=…) open
 	// the import dialog with the link filled in; registered before Run so
 	// the URL the app was launched with arrives too (docs/design.md §9 / §6.1).
-	mygo.App.OnOpenURL(shell.OpenImportLink)
+	// On Windows a click on a notification is one as well.
+	mygo.App.OnOpenURL(shell.OpenLink)
+	clicked := false // a notification, which may have started the app
+	view.OnNotificationClick(func(arg string) {
+		clicked = true
+		showWindow()
+		shell.Open(arg)
+	})
 	// Wake and connectivity changes from the OS; the service also detects
 	// them itself (internal/app/watch.go) where these events are missing.
 	if w, ok := api.(interface {
@@ -282,26 +267,25 @@ func runSingle(locked bool) {
 		armCrashOutput(api)
 		settings := api.Settings()
 		exe := executable()
-		queueAutostart(exe, settings.OpenAtLogin, settings.RunAsAdmin)
+		queueAutostart(exe, settings.OpenAtLogin)
 		offAutostart = api.OnChange(func(t app.Topic) {
 			if t == app.TopicSettings {
 				set := api.Settings()
-				queueAutostart(exe, set.OpenAtLogin, set.RunAsAdmin)
+				queueAutostart(exe, set.OpenAtLogin)
 			}
 		})
-		win = newMainWindow(shell, settings.SilentStart)
+		win = newMainWindow(shell, settings.SilentStart && !clicked)
 		win.OnClose(func(e *mygo.CloseEvent) {
 			if quitting {
 				return
 			}
-			if api.Settings().CloseToTray {
-				e.PreventDefault()
-				win.Hide()
-				shell.HiddenToTray()
-				return
-			}
 			e.PreventDefault()
-			mygo.App.Quit()
+			switch shell.Closing(win.Close) {
+			case model.CloseHides:
+				win.Hide()
+			case model.CloseQuits:
+				mygo.App.Quit()
+			}
 		})
 		if err := shell.StartTray(); err != nil {
 			log.Printf("lanflow: tray: %v", err)
@@ -327,17 +311,14 @@ func newMainWindow(shell *view.Shell, hidden bool) *mygo.Window {
 	// (docs/design.md §4); on a first launch it is clamped to the
 	// primary display's work area. StateKey restores the size and
 	// position of the last run over these.
-	width, height := view.FitWorkArea(mygo.Screen.PrimaryDisplay().WorkArea)
-	minHeight := view.MinHeight
-	if runtime.GOOS == "windows" {
-		minHeight = view.MinHeightWindows
-	}
+	work := mygo.Screen.PrimaryDisplay().WorkArea
+	width, height := view.FitWorkArea(work)
 	opts := mygo.WindowOptions{
 		Title:     "Lanflow",
 		Width:     width,
 		Height:    height,
 		MinWidth:  view.MinWidth,
-		MinHeight: minHeight,
+		MinHeight: view.WindowMinHeight(runtime.GOOS, work),
 		StateKey:  "main",
 		Hidden:    hidden,
 		Content:   ui.View(shell.View),
@@ -346,6 +327,9 @@ func newMainWindow(shell *view.Shell, hidden bool) *mygo.Window {
 		opts.TitleBarStyle = mygo.TitleBarHiddenInset
 	}
 	win := mygo.NewWindow(opts)
+	if hidden {
+		shell.SetBackground(true) // no window event says so
+	}
 	shell.Attach(win)
 	return win
 }

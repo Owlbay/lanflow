@@ -43,6 +43,7 @@ type indexEntry struct {
 	Expire          time.Time `json:"expire,omitempty"`
 	UpdatedAt       time.Time `json:"updatedAt,omitempty"`
 	LastError       string    `json:"lastError,omitempty"`
+	SourceProblems  bool      `json:"sourceProblems,omitempty"`
 	AutoUpdateHours int       `json:"autoUpdateHours,omitempty"`
 	UserAgent       string    `json:"userAgent,omitempty"`
 	ViaProxy        bool      `json:"viaProxy,omitempty"`
@@ -54,7 +55,7 @@ type indexEntry struct {
 	ContentHash     string    `json:"contentHash,omitempty"`
 }
 
-// fileIndex is the on-disk form of profiles.json.
+// fileIndex is profiles.json with its links opened; diskIndex is the file.
 type fileIndex struct {
 	Current       string       `json:"current"`
 	Subscriptions []indexEntry `json:"subscriptions"`
@@ -64,7 +65,7 @@ func toEntry(s model.Subscription) indexEntry {
 	return indexEntry{
 		ID: s.ID, Name: s.Name, Source: s.Source, URL: s.URL, FilePath: s.FilePath,
 		Upload: s.Upload, Download: s.Download, Total: s.Total, Expire: s.Expire,
-		UpdatedAt: s.UpdatedAt, LastError: s.LastError, AutoUpdateHours: s.AutoUpdateHours,
+		UpdatedAt: s.UpdatedAt, LastError: s.LastError, SourceProblems: s.SourceProblems, AutoUpdateHours: s.AutoUpdateHours,
 		UserAgent: s.UserAgent, ViaProxy: s.ViaProxy, HomePage: s.HomePage, TimeoutSec: s.TimeoutSec,
 		Overrides: append([]string(nil), s.Overrides...),
 		ETag:      s.ETag, LastModified: s.LastModified, ContentHash: s.ContentHash,
@@ -75,7 +76,7 @@ func (e indexEntry) toModel(current string) model.Subscription {
 	return model.Subscription{
 		ID: e.ID, Name: e.Name, Source: e.Source, URL: e.URL, FilePath: e.FilePath,
 		Current: e.ID == current, Upload: e.Upload, Download: e.Download, Total: e.Total,
-		Expire: e.Expire, UpdatedAt: e.UpdatedAt, LastError: e.LastError,
+		Expire: e.Expire, UpdatedAt: e.UpdatedAt, LastError: e.LastError, SourceProblems: e.SourceProblems,
 		AutoUpdateHours: e.AutoUpdateHours, UserAgent: e.UserAgent, ViaProxy: e.ViaProxy,
 		HomePage: e.HomePage, TimeoutSec: e.TimeoutSec, Overrides: append([]string(nil), e.Overrides...),
 		ETag: e.ETag, LastModified: e.LastModified, ContentHash: e.ContentHash,
@@ -86,15 +87,18 @@ func (e indexEntry) toModel(current string) model.Subscription {
 // kept in memory and written through; content and override files are read
 // from disk on demand. mu guards both the memory and the files.
 type store struct {
-	dir         string
-	mu          sync.RWMutex
-	vault       *Vault
-	locked      lockedFields // sealed values the vault does not open (locked.go)
-	index       fileIndex
-	rules       []model.CustomRule
-	manualNodes []model.ManualNode
-	chains      []model.ProxyChain
-	ovs         []model.Override // the ordered override list (overrides.go)
+	dir    string
+	mu     sync.RWMutex
+	vault  *Vault
+	locked lockedFields      // sealed values the vault does not open (locked.go)
+	sealed map[string]Stored // the others as the disk has them, by AAD
+	// sealedBefore is what the disk had before that.
+	sealedBefore map[string]Stored
+	index        fileIndex
+	rules        []model.CustomRule
+	manualNodes  []model.ManualNode
+	chains       []model.ProxyChain
+	ovs          []model.Override // the ordered override list (overrides.go)
 }
 
 func openStore(dir string) (*store, error) {
@@ -110,7 +114,7 @@ func openStoreWithVault(dir string, v *Vault) (*store, error) {
 			return nil, fmt.Errorf(i18n.T("无法创建配置目录 %s：%w"), d, err)
 		}
 	}
-	s := &store{dir: dir, vault: v, locked: lockedFields{}}
+	s := &store{dir: dir, vault: v, locked: lockedFields{}, sealed: map[string]Stored{}, sealedBefore: map[string]Stored{}}
 	if err := s.load(); err != nil {
 		return nil, err
 	}
@@ -129,8 +133,8 @@ func (s *store) setVault(v *Vault) error {
 	// open reads the field again when it is still empty; a value entered
 	// meanwhile stays.
 	open := func(aad string, p *string) (err error) {
-		if kept := was[aad]; kept != "" && *p == "" {
-			*p, err = s.locked.open(v, aad, kept)
+		if kept := was[aad]; kept.Sealed() && *p == "" {
+			*p, err = s.openField(v, aad, kept)
 		}
 		return err
 	}
@@ -152,104 +156,112 @@ func (s *store) setVault(v *Vault) error {
 	return first
 }
 
-// openIndexEntries opens the links read from the disk. Those that cannot be
-// opened are left empty and kept in s.locked; it returns the first error.
-func (s *store) openIndexEntries(entries []indexEntry) error {
+// openIndexEntries returns the entries read from the disk with their links
+// opened. Those that cannot be opened are left empty and kept in s.locked; it
+// also returns the first error.
+func (s *store) openIndexEntries(disk []diskEntry) ([]indexEntry, error) {
 	var first error
-	for i := range entries {
-		e := &entries[i]
+	out := make([]indexEntry, len(disk))
+	for i, d := range disk {
+		e := d.indexEntry
 		var err error
-		if e.URL, err = s.locked.open(s.vault, profileURLAAD(e.ID), e.URL); err != nil && first == nil {
+		if e.URL, err = s.openField(s.vault, profileURLAAD(e.ID), d.URL); err != nil && first == nil {
 			first = err
 		}
+		out[i] = e
 	}
-	return first
+	return out, first
 }
 
-func (s *store) sealIndexEntries(entries []indexEntry) error {
-	for i := range entries {
-		e := &entries[i]
+func (s *store) sealIndexEntries(entries []indexEntry) ([]diskEntry, error) {
+	out := make([]diskEntry, len(entries))
+	for i, e := range entries {
 		var err error
-		if e.URL, err = s.locked.seal(s.vault, profileURLAAD(e.ID), e.URL); err != nil {
-			return err
+		out[i].indexEntry = e
+		if out[i].URL, err = s.sealField(profileURLAAD(e.ID), e.URL); err != nil {
+			return nil, err
 		}
 	}
-	return nil
+	return out, nil
 }
 
 // openManualNodes is openIndexEntries for the credentials of the nodes.
-func (s *store) openManualNodes(nodes []model.ManualNode) error {
+func (s *store) openManualNodes(disk []diskNode) ([]model.ManualNode, error) {
 	var first error
-	for i := range nodes {
-		n := &nodes[i]
-		for _, f := range manualNodeSecretFields(n) {
+	out := make([]model.ManualNode, len(disk))
+	for i := range disk {
+		n, stored := disk[i].ManualNode, disk[i].stored()
+		for j, f := range manualNodeSecretFields(&n) {
 			var err error
-			if *f.ptr, err = s.locked.open(s.vault, manualNodeFieldAAD(n.ID, f.name), *f.ptr); err != nil && first == nil {
+			if *f.ptr, err = s.openField(s.vault, manualNodeFieldAAD(n.ID, f.name), *stored[j]); err != nil && first == nil {
 				first = err
 			}
 		}
+		out[i] = n
 	}
-	return first
+	return out, first
 }
 
-func (s *store) sealManualNodes(nodes []model.ManualNode) error {
-	for i := range nodes {
-		n := &nodes[i]
-		for _, f := range manualNodeSecretFields(n) {
+func (s *store) sealManualNodes(nodes []model.ManualNode) ([]diskNode, error) {
+	out := make([]diskNode, len(nodes))
+	for i, n := range nodes {
+		out[i].ManualNode = n
+		stored := out[i].stored()
+		for j, f := range manualNodeSecretFields(&n) {
 			var err error
-			if *f.ptr, err = s.locked.seal(s.vault, manualNodeFieldAAD(n.ID, f.name), *f.ptr); err != nil {
-				return err
+			if *stored[j], err = s.sealField(manualNodeFieldAAD(n.ID, f.name), *f.ptr); err != nil {
+				return nil, err
 			}
 		}
 	}
-	return nil
+	return out, nil
 }
 
-func openAggregateSpec(v *Vault, id string, spec *model.AggregateSpec) error {
+func openAggregateSpec(v *Vault, id string, disk diskSpec) (model.AggregateSpec, error) {
 	aad := aggregateSourceAAD(id)
-	for i := range spec.Sources {
-		src := &spec.Sources[i]
-		var err error
-		if src.URL, err = v.OpenString(aad, src.URL); err != nil {
-			return err
-		}
-		if src.Links, err = v.OpenString(aad, src.Links); err != nil {
-			return err
-		}
-		if src.YAML, err = v.OpenString(aad, src.YAML); err != nil {
-			return err
-		}
+	spec := disk.AggregateSpec
+	if disk.Sources != nil {
+		spec.Sources = make([]model.AggregateSource, len(disk.Sources))
 	}
-	return nil
+	for i := range disk.Sources {
+		d := &disk.Sources[i]
+		for _, f := range d.secrets() {
+			var err error
+			if *f.plain, err = v.OpenString(aad, *f.disk); err != nil {
+				return model.AggregateSpec{}, err
+			}
+		}
+		spec.Sources[i] = d.AggregateSource
+	}
+	return spec, nil
 }
 
-func sealAggregateSpec(v *Vault, id string, spec *model.AggregateSpec) error {
-	if v == nil {
-		return nil
-	}
+func sealAggregateSpec(v *Vault, id string, spec model.AggregateSpec) (diskSpec, error) {
 	aad := aggregateSourceAAD(id)
-	for i := range spec.Sources {
-		src := &spec.Sources[i]
-		var err error
-		if src.URL, err = v.SealString(aad, src.URL); err != nil {
-			return err
-		}
-		if src.Links, err = v.SealString(aad, src.Links); err != nil {
-			return err
-		}
-		if src.YAML, err = v.SealString(aad, src.YAML); err != nil {
-			return err
+	disk := diskSpec{AggregateSpec: spec}
+	if spec.Sources != nil {
+		disk.Sources = make([]diskSource, len(spec.Sources))
+	}
+	for i := range disk.Sources {
+		d := &disk.Sources[i]
+		d.AggregateSource = spec.Sources[i]
+		for _, f := range d.secrets() {
+			var err error
+			if *f.disk, err = v.SealString(aad, *f.plain); err != nil {
+				return diskSpec{}, err
+			}
 		}
 	}
-	return nil
+	return disk, nil
 }
 
 func (s *store) load() error {
 	data, err := os.ReadFile(filepath.Join(s.dir, indexFile))
+	var index diskIndex
 	switch {
 	case err == nil:
 		if len(strings.TrimSpace(string(data))) > 0 {
-			if err := json.Unmarshal(data, &s.index); err != nil {
+			if err := json.Unmarshal(data, &index); err != nil {
 				return fmt.Errorf(i18n.T("订阅索引 %s 已损坏：%w"), indexFile, err)
 			}
 		}
@@ -257,11 +269,9 @@ func (s *store) load() error {
 	default:
 		return fmt.Errorf(i18n.T("无法读取订阅索引：%w"), err)
 	}
-	if s.index.Subscriptions == nil {
-		s.index.Subscriptions = []indexEntry{}
-	}
+	s.index.Current = index.Current
 	// Without a vault this is not an error: the key may come (setVault).
-	if err := s.openIndexEntries(s.index.Subscriptions); err != nil && s.vault != nil {
+	if s.index.Subscriptions, err = s.openIndexEntries(index.Subscriptions); err != nil && s.vault != nil {
 		return fmt.Errorf(i18n.T("订阅索引 %s 解密失败：%w"), indexFile, err)
 	}
 	// A dangling current pointer is cleared rather than reported.
@@ -309,10 +319,11 @@ func (s *store) load() error {
 
 func (s *store) loadManualNodes() error {
 	data, err := os.ReadFile(filepath.Join(s.dir, manualNodesFile))
+	var disk []diskNode
 	switch {
 	case err == nil:
 		if len(strings.TrimSpace(string(data))) > 0 {
-			if err := json.Unmarshal(data, &s.manualNodes); err != nil {
+			if err := json.Unmarshal(data, &disk); err != nil {
 				return fmt.Errorf(i18n.T("手动节点 %s 已损坏：%w"), manualNodesFile, err)
 			}
 		}
@@ -320,10 +331,7 @@ func (s *store) loadManualNodes() error {
 	default:
 		return fmt.Errorf(i18n.T("无法读取手动节点：%w"), err)
 	}
-	if s.manualNodes == nil {
-		s.manualNodes = []model.ManualNode{}
-	}
-	if err := s.openManualNodes(s.manualNodes); err != nil && s.vault != nil {
+	if s.manualNodes, err = s.openManualNodes(disk); err != nil && s.vault != nil {
 		return fmt.Errorf(i18n.T("手动节点 %s 解密失败：%w"), manualNodesFile, err)
 	}
 	return nil
@@ -353,6 +361,29 @@ func newID(taken func(string) bool) string {
 	}
 }
 
+// AssignNodeIDs gives those of nodes that have no ID one, as storing them does.
+func AssignNodeIDs(nodes []model.ManualNode) {
+	assignIDs(nodes, func(n *model.ManualNode) *string { return &n.ID })
+}
+
+// AssignChainIDs is AssignNodeIDs for chains.
+func AssignChainIDs(chains []model.ProxyChain) {
+	assignIDs(chains, func(c *model.ProxyChain) *string { return &c.ID })
+}
+
+func assignIDs[T any](list []T, id func(*T) *string) {
+	taken := map[string]bool{}
+	for i := range list {
+		taken[*id(&list[i])] = true
+	}
+	for i := range list {
+		if p := id(&list[i]); *p == "" {
+			*p = newID(func(id string) bool { return taken[id] })
+			taken[*p] = true
+		}
+	}
+}
+
 // validID accepts IDs we generated (lowercase hex) and rejects anything
 // that could escape the directory.
 func validID(id string) bool {
@@ -377,14 +408,11 @@ func atomicWrite(path string, data []byte) error {
 }
 
 func (s *store) saveIndex() error {
-	disk := fileIndex{
-		Current:       s.index.Current,
-		Subscriptions: append([]indexEntry(nil), s.index.Subscriptions...),
-	}
-	if err := s.sealIndexEntries(disk.Subscriptions); err != nil {
+	entries, err := s.sealIndexEntries(s.index.Subscriptions)
+	if err != nil {
 		return err
 	}
-	data, err := json.MarshalIndent(disk, "", "  ")
+	data, err := json.MarshalIndent(diskIndex{Current: s.index.Current, Subscriptions: entries}, "", "  ")
 	if err != nil {
 		return err
 	}
@@ -400,11 +428,8 @@ func (s *store) saveRules() error {
 }
 
 func (s *store) saveManualNodes() error {
-	disk := model.CloneManualNodes(s.manualNodes)
-	if disk == nil {
-		disk = []model.ManualNode{}
-	}
-	if err := s.sealManualNodes(disk); err != nil {
+	disk, err := s.sealManualNodes(s.manualNodes)
+	if err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
@@ -444,14 +469,11 @@ func (s *store) aggregateSpec(id string) (model.AggregateSpec, bool) {
 // decodeAggregateSpec reads the spec file of aggregate id with its sealed
 // sources opened.
 func (s *store) decodeAggregateSpec(id string, data []byte) (model.AggregateSpec, error) {
-	var spec model.AggregateSpec
-	if err := json.Unmarshal(data, &spec); err != nil {
+	var disk diskSpec
+	if err := json.Unmarshal(data, &disk); err != nil {
 		return model.AggregateSpec{}, err
 	}
-	if err := openAggregateSpec(s.vault, id, &spec); err != nil {
-		return model.AggregateSpec{}, err
-	}
-	return spec, nil
+	return openAggregateSpec(s.vault, id, disk)
 }
 
 // aggregateTemplates reads the user's aggregate templates (我的模板).
@@ -500,8 +522,13 @@ func (s *store) setAggregateSpec(id string, spec model.AggregateSpec) error {
 	if s.aggregateLocked(id) {
 		return ErrVaultLocked // never written over: nobody has seen what is there
 	}
-	disk := spec.Clone()
-	if err := sealAggregateSpec(s.vault, id, &disk); err != nil {
+	return s.writeAggregateSpec(id, spec)
+}
+
+// writeAggregateSpec stores spec; mu held.
+func (s *store) writeAggregateSpec(id string, spec model.AggregateSpec) error {
+	disk, err := sealAggregateSpec(s.vault, id, spec)
+	if err != nil {
 		return err
 	}
 	data, err := json.MarshalIndent(disk, "", "  ")
@@ -677,7 +704,7 @@ func (s *store) setContent(id string, data []byte) error {
 		os.Remove(f.Name())
 		return fmt.Errorf(i18n.T("无法写入 %s：%w"), filepath.Base(path), err)
 	}
-	if err := f.Sync(); err != nil {
+	if err := fsx.Sync(f); err != nil {
 		f.Close()
 		os.Remove(f.Name())
 		return fmt.Errorf(i18n.T("无法写入 %s：%w"), filepath.Base(path), err)
@@ -719,18 +746,7 @@ func (s *store) setCustomRules(r []model.CustomRule) ([]model.CustomRule, error)
 	defer s.mu.Unlock()
 	out := make([]model.CustomRule, len(r))
 	copy(out, r)
-	taken := map[string]bool{}
-	for _, c := range out {
-		if c.ID != "" {
-			taken[c.ID] = true
-		}
-	}
-	for i := range out {
-		if out[i].ID == "" {
-			out[i].ID = newID(func(id string) bool { return taken[id] })
-			taken[out[i].ID] = true
-		}
-	}
+	assignIDs(out, func(c *model.CustomRule) *string { return &c.ID })
 	backup := s.rules
 	s.rules = out
 	if err := s.saveRules(); err != nil {
@@ -753,18 +769,7 @@ func (s *store) setManualNodes(nodes []model.ManualNode) ([]model.ManualNode, er
 	if out == nil {
 		out = []model.ManualNode{}
 	}
-	taken := map[string]bool{}
-	for _, n := range out {
-		if n.ID != "" {
-			taken[n.ID] = true
-		}
-	}
-	for i := range out {
-		if out[i].ID == "" {
-			out[i].ID = newID(func(id string) bool { return taken[id] })
-			taken[out[i].ID] = true
-		}
-	}
+	AssignNodeIDs(out)
 	backup := s.manualNodes
 	s.manualNodes = out
 	if err := s.saveManualNodes(); err != nil {
@@ -788,18 +793,7 @@ func (s *store) setProxyChains(chains []model.ProxyChain) ([]model.ProxyChain, e
 	if out == nil {
 		out = []model.ProxyChain{}
 	}
-	taken := map[string]bool{}
-	for _, c := range out {
-		if c.ID != "" {
-			taken[c.ID] = true
-		}
-	}
-	for i := range out {
-		if out[i].ID == "" {
-			out[i].ID = newID(func(id string) bool { return taken[id] })
-			taken[out[i].ID] = true
-		}
-	}
+	AssignChainIDs(out)
 	data, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return nil, err

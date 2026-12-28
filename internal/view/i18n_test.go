@@ -204,7 +204,7 @@ func uiHasNoChinese(t *testing.T, lang string) {
 		t.Fatal(err)
 	}
 	c.frame("invalid config dialog", tt)
-	click(t, tt, i18n.T("好"))
+	click(t, tt, i18n.T("关闭"))
 
 	// What a failed import says.
 	for _, link := range []string{"https://example.com/fail", "example.com"} {
@@ -314,7 +314,7 @@ func uiHasNoChinese(t *testing.T, lang string) {
 		c.frame(fmt.Sprintf("probe more %+v", m), tt)
 		openCheckSettings(t, s, tt)
 		c.frame(fmt.Sprintf("check settings %+v", m), tt)
-		click(t, tt, i18n.T("完成"))
+		click(t, tt, i18n.T("关闭"))
 		tt.Frame()
 		s.env.API = api
 	}
@@ -345,25 +345,29 @@ func uiHasNoChinese(t *testing.T, lang string) {
 	s.AskQuit(func() {})
 	c.frame("quit confirmation", tt)
 	click(t, tt, i18n.T("取消"))
-	s.run(func() error { return errors.New(i18n.T("下载订阅失败：%v")) }, "")
+	s.run(func() error {
+		return errors.New(i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", "a.example"))
+	}, "")
 	c.frame("error toast", tt)
 	click(t, tt, i18n.T("查看详情"))
 	c.frame("error detail", tt)
-	click(t, tt, i18n.T("好"))
+	click(t, tt, i18n.T("关闭"))
 	api.SetPendingRecovery(true)
 	s.recovery = true
 	c.frame("recovery dialog", tt)
-	click(t, tt, i18n.T("恢复为关闭"))
+	answer(t, tt, i18n.T("恢复为关闭"))
 	tt.Frame()
 
 	// Notices and system notifications.
-	var notified []string
-	s.notify = func(title, body string, _ func()) { notified = append(notified, title, body) }
-	s.hiddenOnce, s.hiddenFlag = false, ""
-	s.HiddenToTray()
-	queueNotice(s, app.Notice{Kind: "core-crash", Detail: "exit status 1"})
-	s.systemNotice(app.Notice{Kind: "core-crash", Detail: "exit status 1", System: true})
-	for _, n := range notified {
+	system := spySystem(s.sys)
+	s.hiddenFlag = ""
+	s.Closing(func() {})
+	c.frame("closing the window", tt)
+	answer(t, tt, i18n.T("继续运行"))
+	down := app.NewNotice(app.EvConnDown, i18n.T("连接已中断"), i18n.T("内核意外退出，重新启动失败。"))
+	queueNotice(s, down)
+	s.sys.tell(down)
+	for _, n := range system.told() {
 		c.text("notification", n)
 	}
 	c.frame("core crash toast", tt)
@@ -426,8 +430,9 @@ func TestLanguageSettingAppliesAtOnce(t *testing.T) {
 	}
 }
 
-// scrollTo scrolls the panel under text until text is well inside the
-// window (a panel's footer covers its bottom).
+// scrollTo scrolls the panel under text until text is well inside the window
+// and shows whole (a panel's footer covers its bottom, more of it the higher
+// the font's lines are).
 func scrollTo(t *testing.T, tt *ui.Tester, text string) {
 	t.Helper()
 	_, end := windowSize(tt)
@@ -436,7 +441,8 @@ func scrollTo(t *testing.T, tt *ui.Tester, text string) {
 		if !ok {
 			t.Fatalf("find %q", text)
 		}
-		if r.Y >= 120 && r.Y+r.H <= end-120 {
+		whole := slices.ContainsFunc(layoutOf(tt), func(e *laidOut) bool { return e.text == text && r.H >= e.box.H-0.5 })
+		if r.Y >= 120 && r.Y+r.H <= end-120 && whole {
 			return
 		}
 		dy := float32(200)

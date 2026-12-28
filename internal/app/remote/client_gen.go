@@ -126,6 +126,11 @@ func (cl *Client) LogDir() (res0 string) {
 	return
 }
 
+func (cl *Client) RetryNotice(ev app.EventID, subject string) (err error) {
+	err = cl.call("RetryNotice", []any{ev, subject})
+	return
+}
+
 func (cl *Client) StartCore() (err error) {
 	err = cl.call("StartCore", nil)
 	return
@@ -434,6 +439,11 @@ func (cl *Client) RefreshNetwork() (err error) {
 	return
 }
 
+func (cl *Client) CurrentWiFi() (res0 string, err error) {
+	err = cl.call("CurrentWiFi", nil, &res0)
+	return
+}
+
 func (cl *Client) TestSites() (err error) {
 	err = cl.call("TestSites", nil)
 	return
@@ -634,6 +644,11 @@ func (cl *Client) UseCore(version string) (err error) {
 	return
 }
 
+func (cl *Client) SwitchCore(version string) (err error) {
+	err = cl.call("SwitchCore", []any{version})
+	return
+}
+
 func (cl *Client) RemoveCore(version string) (err error) {
 	err = cl.call("RemoveCore", []any{version})
 	return
@@ -667,6 +682,10 @@ func (cl *Client) ImportSettings(path string) (res0 string, err error) {
 func (cl *Client) ConfigSyncStatus() (res0 model.ConfigSyncStatus) {
 	_ = cl.call("ConfigSyncStatus", nil, &res0)
 	return
+}
+
+func (cl *Client) LookForICloud() {
+	_ = cl.call("LookForICloud", nil)
 }
 
 func (cl *Client) SetConfigSync(mode string, dir string, choice string) (err error) {
@@ -999,6 +1018,85 @@ func (cl *Client) AndroidBatteryStatus() (res0 model.AndroidBatteryStatus) {
 
 func (cl *Client) RequestBatteryUnrestricted() (err error) {
 	err = cl.call("RequestBatteryUnrestricted", nil)
+	return
+}
+
+func (cl *Client) Messages() (res0 app.Messages) {
+	_ = cl.call("Messages", nil, &res0)
+	return
+}
+
+func (cl *Client) ReadMessages(through uint64) (err error) {
+	err = cl.call("ReadMessages", []any{through})
+	return
+}
+
+func (cl *Client) IgnoreMessage(id uint64) (err error) {
+	err = cl.call("IgnoreMessage", []any{id})
+	return
+}
+
+func (cl *Client) ClearMessages(through uint64) (err error) {
+	err = cl.call("ClearMessages", []any{through})
+	return
+}
+
+func (cl *Client) RestoreMessages() (err error) {
+	err = cl.call("RestoreMessages", nil)
+	return
+}
+
+func (cl *Client) KeepMessage(n app.Notice) (err error) {
+	err = cl.call("KeepMessage", []any{n})
+	return
+}
+
+func (cl *Client) Permissions() (res0 []app.PermissionStatus) {
+	_ = cl.call("Permissions", nil, &res0)
+	return
+}
+
+func (cl *Client) NotificationPermission() (res0 app.PermissionState) {
+	_ = cl.call("NotificationPermission", nil, &res0)
+	return
+}
+
+func (cl *Client) AndroidChannelsOff() (res0 model.AndroidChannels) {
+	_ = cl.call("AndroidChannelsOff", nil, &res0)
+	return
+}
+
+func (cl *Client) RecheckPermissions() {
+	_ = cl.call("RecheckPermissions", nil)
+}
+
+func (cl *Client) RequestPermissions(ids []app.Permission) (err error) {
+	err = cl.call("RequestPermissions", []any{ids})
+	return
+}
+
+func (cl *Client) RunPermissionOp(op app.PermissionOp) (err error) {
+	err = cl.call("RunPermissionOp", []any{op})
+	return
+}
+
+func (cl *Client) CancelPermission(id app.Permission) (err error) {
+	err = cl.call("CancelPermission", []any{id})
+	return
+}
+
+func (cl *Client) OpenPermissionSettings(id app.Permission) (err error) {
+	err = cl.call("OpenPermissionSettings", []any{id})
+	return
+}
+
+func (cl *Client) Unreadable() (res0 model.Unreadable) {
+	_ = cl.call("Unreadable", nil, &res0)
+	return
+}
+
+func (cl *Client) NewLocalKey() (err error) {
+	err = cl.call("NewLocalKey", nil)
 	return
 }
 

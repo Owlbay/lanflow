@@ -43,7 +43,7 @@ func TestSyncDiffCode(t *testing.T) {
 		tt := ui.NewTesterWith(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
 			code := env.CodeTheme(c)
 			ground, added, deleted, edge = code.Background, code.Added, code.Deleted, env.Edge(c)
-			syncDiffBody(c, false, "", res)
+			syncDiffBody(c, syncDiff{res: res})
 		}), 400, 200, o)
 		n := colorsIn(tt, ui.Rect{W: 400, H: 200})
 		if n[ground] < 1000 || n[added] < 100 || n[deleted] < 100 {
@@ -62,7 +62,12 @@ func TestReleaseListEdge(t *testing.T) {
 		e, _ := testEnv(fake.NewInstant())
 		p := New(e)
 		tt := ui.NewTesterWith(envtest.Themed(env.FormDesktop, func(c *ui.Context) {
-			edge = env.Edge(c)
+			// What Edge is in a dialog, which the list is in.
+			k := env.Tokens(c)
+			edge = k.FloatLine
+			if k.OutlineWidth > 0 {
+				edge = k.Outline
+			}
 			p.installDialog(c)
 		}), 1000, 760, o)
 		p.cores.installOpen = true

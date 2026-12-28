@@ -46,11 +46,18 @@ func TestPagesRunToTheEdge(t *testing.T) {
 				}
 				settlePhone(tt)
 			}
-			// A gap between two cards may be at the edge: look twice.
+			// A gap between two cards may be at the edge, or one beside a title:
+			// look where they are elsewhere too.
 			reaches := cardAt(tt.Image(), nav, w-16, h-1)
-			tt.Scroll(float32(w)-200, float32(h)/2, 0, 40)
-			settlePhone(tt)
-			if !reaches && !cardAt(tt.Image(), nav, w-16, h-1) {
+			for range 4 {
+				if reaches {
+					break
+				}
+				tt.Scroll(float32(w)-200, float32(h)/2, 0, 25)
+				settlePhone(tt)
+				reaches = cardAt(tt.Image(), nav, w-16, h-1)
+			}
+			if !reaches {
 				t.Errorf("%d×%d: %s %s is cut above the window's edge", w, h, p.page, p.arg)
 			}
 			tt.Scroll(float32(w)-200, float32(h)/2, 0, 20000)

@@ -56,7 +56,7 @@ func TestTakeOverHelperCore(t *testing.T) {
 		t.Fatalf("proxy or DNS touched: clears=%d dns restores=%d", clears, h.dns.restores)
 	}
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "recovery" {
+		if n.Event == EvRecovery {
 			t.Fatal("recovery asked after a takeover")
 		}
 	}
@@ -76,7 +76,7 @@ func TestTakeOverFailsRestarts(t *testing.T) {
 		t.Fatalf("status after the restart: %+v", st)
 	}
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "recovery" {
+		if n.Event == EvRecovery {
 			t.Fatal("recovery asked after a restart")
 		}
 	}

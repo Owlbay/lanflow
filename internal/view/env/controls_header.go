@@ -303,8 +303,17 @@ func drawTools(c *ui.Context, t *Tools, fit toolsFit, searching *bool) (field ui
 		if t.More == nil && fit.folded == 0 {
 			return
 		}
-		Menu(c, Button(c.Key("more"), Btn{Kind: kind, Icon: "more", IconOnly: true, Label: i18n.T("更多")}), func(m *ui.Menu) {
-			for _, b := range t.Buttons[:fit.folded] {
+		more := Button(c.Key("more"), Btn{Kind: kind, Icon: "more", IconOnly: true, Label: i18n.T("更多")})
+		list := ui.Local(more, "list", func() int { return -1 }) // the button whose Pick ⋯ opened last
+		opened := false
+		Menu(c, more, func(m *ui.Menu) {
+			for i, b := range t.Buttons[:fit.folded] {
+				if b.Pick != nil {
+					if Item(m, b.Label).Disabled(b.Disabled).Chosen() {
+						*list, opened = i, true
+					}
+					continue
+				}
 				if b.Menu != nil {
 					m.Submenu(b.Label, func(m *ui.Menu) { b.Menu(c, m) }).Disabled(b.Disabled)
 					continue
@@ -320,6 +329,10 @@ func drawTools(c *ui.Context, t *Tools, fit toolsFit, searching *bool) (field ui
 				t.More(m)
 			}
 		}, MenuOptions{End: true})
+		// It stays open where there is room for the button again.
+		if i := *list; i >= 0 && i < len(t.Buttons) && t.Buttons[i].Pick != nil && (opened || pickingOf(c).with(more.ID())) {
+			pick(c, more, opened, *t.Buttons[i].Pick)
+		}
 	}
 	if phone && (t.Search != nil || len(t.Buttons) > 0 || t.More != nil) {
 		IconGroup(c, controls)

@@ -28,6 +28,37 @@ func deletionOf(name string, fail error) *deletion {
 	return d
 }
 
+// TestUndoNeverEvicted: whatever else comes, the way back from a deletion stays
+// for its whole time, and nothing is deleted before.
+func TestUndoNeverEvicted(t *testing.T) {
+	_, s, tt := newSketch(t)
+	d := deletionOf("A", nil)
+	s.env.Undoable(d.Undo)
+	settleToast(tt)
+	there := func(after string) {
+		t.Helper()
+		if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("撤销|删除")); !ok || !tt.HasText(d.Title) || d.committed != 0 {
+			t.Fatalf("after %s: committed %d times, texts %q", after, d.committed, tt.Texts())
+		}
+	}
+	there("nothing")
+	for _, n := range []env.Note{
+		{Title: "一"},
+		{Level: env.News, Title: "二", Detail: "说明"},
+		{Level: env.Attention, Title: "三"},
+		{Level: env.Todo, Title: "四"},
+		{Level: env.Doing, Title: "五"},
+	} {
+		showNote(s, tt, n)
+		there(n.Title)
+	}
+	click(t, tt, i18n.T("撤销|删除"))
+	pass(tt, 10*time.Second)
+	if d.committed != 0 || d.reverted != 1 {
+		t.Fatalf("taken back: committed %d times, reverted %d", d.committed, d.reverted)
+	}
+}
+
 func TestUndo(t *testing.T) {
 	undo := i18n.T("撤销|删除")
 	type test struct {
@@ -55,7 +86,7 @@ func TestUndo(t *testing.T) {
 		t.s.env.Undoable(d.Undo)
 		settleToast(t.tt)
 		check(t, d, "deleted", 0, 0, false)
-		if !t.tt.HasText(d.Title) {
+		if !t.tt.HasText(d.Title) && !t.tt.HasText(i18n.Tn(2, "已删除 %d 项", 2)) {
 			t.Fatalf("no notification: %q", t.tt.Texts())
 		}
 	}
@@ -77,10 +108,10 @@ func TestUndo(t *testing.T) {
 		"its time over": func(t test) {
 			d := deletionOf("A", nil)
 			remove(t, d)
-			pass(t.tt, 5*time.Second)
-			check(t, d, "after 5 s", 0, 0, false)
+			pass(t.tt, 7*time.Second)
+			check(t, d, "after 7 s", 0, 0, false)
 			pass(t.tt, time.Second)
-			check(t, d, "after 6 s", 1, 0, true)
+			check(t, d, "after 8 s", 1, 0, true)
 		},
 		"the pointer holds it": func(t test) {
 			d := deletionOf("A", nil)
@@ -93,18 +124,27 @@ func TestUndo(t *testing.T) {
 		"closed": func(t test) {
 			d := deletionOf("A", nil)
 			remove(t, d)
-			click(t.T, t.tt, i18n.T("关闭"))
+			t.tt.Key(0, ui.KeyEscape)
+			t.tt.Frame()
 			check(t, d, "closed", 1, 0, true)
 		},
-		"pushed out": func(t test) {
+		"two at once": func(t test) {
+			a, b := deletionOf("A", nil), deletionOf("B", nil)
+			remove(t, a)
+			pass(t.tt, 6*time.Second)
+			remove(t, b)
+			pass(t.tt, 6*time.Second) // the second gave the first its time anew
+			check(t, a, "A after 12 s", 0, 0, false)
+			click(t.T, t.tt, undo)
+			check(t, a, "A after 撤销", 0, 1, true)
+			check(t, b, "B after 撤销", 0, 1, true)
+		},
+		"another window in front": func(t test) {
 			d := deletionOf("A", nil)
 			remove(t, d)
-			for _, s := range []string{"一", "二"} {
-				showNote(t.s, t.tt, env.Note{Title: s})
-			}
-			check(t, d, "with two newer ones", 0, 0, false)
-			showNote(t.s, t.tt, env.Note{Title: "三"})
-			check(t, d, "with three newer ones", 1, 0, true)
+			t.tt.SetWindowActive(false)
+			pass(t.tt, 9*time.Second)
+			check(t, d, "after 9 s", 1, 0, true)
 		},
 		"one key counts once": func(t test) {
 			d, again := deletionOf("A", nil), deletionOf("A", nil)
@@ -142,10 +182,10 @@ func TestUndo(t *testing.T) {
 		"the commit fails": func(t test) {
 			d := deletionOf("A", errors.New("写入设置失败"))
 			remove(t, d)
-			pass(t.tt, 6*time.Second)
+			pass(t.tt, 8*time.Second)
 			check(t, d, "failed", 1, 0, true)
 			settleToast(t.tt)
-			if !t.tt.HasText("写入设置失败") {
+			if !t.tt.HasText("删除没有完成") || !t.tt.HasText("查看详情") {
 				t.Fatalf("no word of it: %q", t.tt.Texts())
 			}
 		},

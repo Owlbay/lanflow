@@ -17,15 +17,10 @@ import (
 )
 
 // execCommand runs a command and returns its combined output; tests replace it.
-var execCommand = func(ctx context.Context, name string, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, name, args...).CombinedOutput()
-}
+var execCommand = runAsked
 
 // currentUID returns the uid passed to the helper; tests replace it.
 var currentUID = os.Getuid
-
-// errCanceled is returned when the user dismisses the polkit authorization dialog.
-var errCanceled = i18n.Error("已取消授权")
 
 // installedHelperBin is the root-owned helper binary invoked by systemd.
 const installedHelperBin = "/usr/local/libexec/lanflow-helper"
@@ -44,25 +39,21 @@ func install(ctx context.Context, o InstallOptions) error {
 	if err != nil {
 		return err
 	}
-	core := o.CoreBin
-	if real, err := filepath.EvalSymlinks(core); err == nil {
-		core = real
-	}
-	coreSum, err := coreDigest(core, o.CoreSHA256)
+	args, err := coreArgs("install", o)
 	if err != nil {
 		return err
-	}
-	args := []string{
-		"install",
-		"--core", core,
-		"--core-sha256", coreSum,
-		"--data-dir", o.DataDir,
-		"--uid", strconv.Itoa(currentUID()),
 	}
 	if err := runPkexec(ctx, "/bin/sh", "-c", verifiedExec(o.HelperBin, sum, args)); err != nil {
 		return err
 	}
 	return waitInstalled(ctx, 10*time.Second)
+}
+
+func userID() (string, error) { return strconv.Itoa(currentUID()), nil }
+
+// runInstalledHelper runs the installed helper as root.
+func runInstalledHelper(ctx context.Context, args []string) error {
+	return runPkexec(ctx, append([]string{installedHelperBin}, args...)...)
 }
 
 func uninstall(ctx context.Context) error {
@@ -83,7 +74,7 @@ func uninstall(ctx context.Context) error {
 			return err
 		}
 	}
-	return waitUninstalled(ctx, 5*time.Second)
+	return waitUninstalled(ctx, uninstallWait)
 }
 
 func checkOptions(o InstallOptions) error {
@@ -160,12 +151,21 @@ func runPkexec(ctx context.Context, args ...string) error {
 		}
 		msg := strings.TrimSpace(string(out))
 		if isPkexecCanceled(err, msg) {
-			return errCanceled
+			return ErrCanceled
+		}
+		if killed(ctx, err) {
+			return ctx.Err() // it was not root yet: the command never ran
 		}
 		if msg == "" {
 			msg = err.Error()
 		}
-		return fmt.Errorf(i18n.T("权限组件操作失败: %s"), helperOutput(msg))
+		var ee *exec.ExitError
+		ran := errors.As(err, &ee) && ee.ExitCode() > 0 && ee.ExitCode() != 127 // not authorized
+		err = fmt.Errorf(i18n.T("权限组件操作失败: %s"), helperOutput(msg))
+		if ran {
+			err = commandFailed{err}
+		}
+		return err
 	}
 	return nil
 }

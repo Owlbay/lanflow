@@ -70,3 +70,20 @@ func TestUpdateFromFileOnComputers(t *testing.T) {
 		}
 	}
 }
+
+// TestWelcomeFileAsks: as TestImportFileAsks of 订阅.
+func TestWelcomeFileAsks(t *testing.T) {
+	a := envtest.NewLocked()
+	a.ClearSubscriptions()
+	e, _ := testEnv(a.Fake)
+	e.API = a
+	p := New(e)
+	p.welcome.pickFile = func() (string, bool) {
+		paths, err := e.Open(mygo.OpenDialogOptions{})
+		return paths[0], err == nil
+	}
+	envtest.CheckImportAsks(t, e, a, "sub.yaml", p.importFile)
+	if n := len(a.Subscriptions()); n != 1 || p.welcome.err != "" {
+		t.Errorf("%d subscriptions, %q", n, p.welcome.err)
+	}
+}

@@ -67,6 +67,15 @@ const (
 	checkPlain = "lanflow sync passphrase check"
 )
 
+// newCost are the parameters of the keys made from now on.
+var newCost = struct{ time, memoryKiB, threads int }{defaultTime, defaultMemoryKiB, defaultThreads}
+
+// CheapKeys makes keys with the least parameters a file may have. For a
+// TestMain alone, never for a key that is to protect something: a test suite
+// that locks and unlocks hundreds of files does little else otherwise, and
+// under the race detector one key takes seconds.
+func CheapKeys() { newCost.time, newCost.memoryKiB, newCost.threads = 1, minMemoryKiB, 1 }
+
 // Encryption is the file's encryption block: present when the secrets
 // are sealed with the sync passphrase.
 type Encryption struct {
@@ -116,7 +125,7 @@ func NewEncryption(passphrase string) (Encryption, []byte, error) {
 	if _, err := rand.Read(salt); err != nil {
 		return Encryption{}, nil, err
 	}
-	e := Encryption{KDF: KDFArgon2id, Time: defaultTime, MemoryKiB: defaultMemoryKiB, Threads: defaultThreads,
+	e := Encryption{KDF: KDFArgon2id, Time: newCost.time, MemoryKiB: newCost.memoryKiB, Threads: newCost.threads,
 		Salt: base64.StdEncoding.EncodeToString(salt)}
 	key, err := e.DeriveKey(passphrase)
 	if err != nil {

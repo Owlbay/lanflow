@@ -1,6 +1,7 @@
 package view
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -8,8 +9,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
 	"lanflow/internal/view/settings"
@@ -159,13 +162,13 @@ func TestPalettePages(t *testing.T) {
 		tt.Frame()
 	}
 	// fake.NewInstant starts with CaptureEnabled=true.
-	check("概览", "代理", "订阅", "聚合订阅", "连接", "抓包", "日志", "规则", "网络", "统计", "检测", "设置")
+	check("概览", "代理", "订阅", "聚合订阅", "连接", "抓包", "日志", "规则", "网络", "统计", "检测", "设置", "消息")
 	set := api.Settings()
 	set.CaptureEnabled = false
 	if err := api.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
-	check("概览", "代理", "订阅", "聚合订阅", "连接", "日志", "规则", "网络", "统计", "检测", "设置")
+	check("概览", "代理", "订阅", "聚合订阅", "连接", "日志", "规则", "网络", "统计", "检测", "设置", "消息")
 }
 
 // TestPaletteSettingsShowTheirTab: a setting shows only the tab it is on,
@@ -330,7 +333,7 @@ func TestPaletteResetTrafficStats(t *testing.T) {
 	if !tt.HasText("重置统计？") {
 		t.Fatalf("confirmation dialog missing: %q", tt.Texts())
 	}
-	click(t, tt, "重置")
+	answer(t, tt, "重置")
 	if tot := api.TrafficStats(model.StatsToday).Totals; tot.Upload+tot.Download != 0 {
 		t.Fatalf("traffic stats total = %d after reset, want 0", tot.Upload+tot.Download)
 	}
@@ -443,5 +446,61 @@ func TestPaletteClearLogs(t *testing.T) {
 	tt.Frame()
 	if len(api.Logs()) != 0 {
 		t.Fatalf("%d lines are left", len(api.Logs()))
+	}
+}
+
+// oldChain is the fake whose core still has the group and the node of a chain
+// that is off the list.
+type oldChain struct{ *fake.Fake }
+
+func (a oldChain) Proxies() model.ProxySnapshot {
+	px := a.Fake.Proxies()
+	node := profile.ChainCloneName("gone", 2)
+	px.Proxies = maps.Clone(px.Proxies)
+	px.Proxies[node] = model.Proxy{Name: node, Type: "Trojan"}
+	px.Groups = append(slices.Clone(px.Groups), model.ProxyGroup{Name: "旧链路", Type: model.GroupSelect, Now: node, All: []string{node}})
+	return px
+}
+
+// TestPaletteChainNames: a chain's group says its path, as in 代理, and no
+// node made of a chain (profile.ChainClonePrefix) is named.
+func TestPaletteChainNames(t *testing.T) {
+	api := oldChain{fake.NewInstant()}
+	if _, err := api.SetProxyChains([]model.ProxyChain{{Name: "公司出口", Enabled: true, Hops: []string{"香港 01", "东京 03"}}}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(api, Options{Mac: true})
+	t.Cleanup(s.Close)
+	subs := map[string]string{}
+	for _, it := range s.palItems(ui.Services{}) {
+		if strings.Contains(strings.ToUpper(it.title+it.sub+it.match), profile.ChainClonePrefix) {
+			t.Errorf("an internal name in %q %q", it.title, it.sub)
+		}
+		if it.group == palGroups {
+			subs[it.title] = it.sub
+		}
+	}
+	for group, want := range map[string]string{"公司出口": "选择 · 香港 01 → 东京 03", "旧链路": "选择 · 1 个节点"} {
+		if subs[group] != want {
+			t.Errorf("%s: %q, want %q", group, subs[group], want)
+		}
+	}
+}
+
+// TestProtoNames: the search and the tray write a node's type as the rest of
+// the interface does (env.ProtoName), not as the core.
+func TestProtoNames(t *testing.T) {
+	s := New(fake.NewInstant(), Options{Mac: true})
+	t.Cleanup(s.Close)
+	var types []string
+	for _, it := range s.palItems(ui.Services{}) {
+		if it.group == palNodes {
+			typ, _, _ := strings.Cut(it.sub, " · ")
+			types = append(types, typ)
+		}
+	}
+	types = append(types, trayNodeMeta("香港 01", model.Proxy{Type: "Vmess"}, false), trayNodeMeta("香港 02", model.Proxy{Type: "Vless"}, false))
+	if !slices.Contains(types, "VMess") || !slices.Contains(types, "VLESS") || slices.Contains(types, "Vmess") || slices.Contains(types, "Vless") {
+		t.Errorf("types %q", types)
 	}
 }

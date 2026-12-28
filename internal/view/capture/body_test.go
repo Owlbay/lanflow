@@ -267,8 +267,8 @@ func TestDoneSaves(t *testing.T) {
 	if err := tt.Click("完成"); err != nil {
 		t.Fatal(err)
 	}
-	if !p.editing || len(*toasts) != 1 || !strings.Contains(p.domains, "kept.example.org") {
-		t.Fatalf("invalid 完成: editing %v, toasts %q", p.editing, *toasts)
+	if !p.editing || len(*toasts) != 0 || p.autoOffErr == "" || !tt.HasText(p.autoOffErr) || !strings.Contains(p.domains, "kept.example.org") {
+		t.Fatalf("invalid 完成: editing %v, under the field %q, toasts %q", p.editing, p.autoOffErr, *toasts)
 	}
 }
 
@@ -355,6 +355,10 @@ func TestExportsAskOffTheBuild(t *testing.T) {
 	p.async = func(fn func()) { jobs = append(jobs, fn) }
 	asked := 0
 	e.SaveDialog = func(o mygo.SaveDialogOptions) (string, error) { asked++; return "/tmp/out", nil }
+	var said []env.Note
+	e.Notify = func(n env.Note) { said = append(said, n) }
+	shown := ""
+	e.ShowFile = func(path string) { shown = path }
 	p.exportHAR(false)
 	p.exportCA()
 	if asked != 0 || len(jobs) != 2 {
@@ -363,8 +367,11 @@ func TestExportsAskOffTheBuild(t *testing.T) {
 	for _, j := range jobs {
 		j()
 	}
-	if asked != 2 || len(*toasts) != 2 || !strings.Contains((*toasts)[0], "out.har") {
-		t.Fatalf("asked %d, toasts %q", asked, *toasts)
+	if asked != 2 || len(said) != 2 || said[0].Title != "已导出" || said[0].OnAction == nil {
+		t.Fatalf("asked %d, said %+v, toasts %q", asked, said, *toasts)
+	}
+	if said[0].OnAction(); shown != "/tmp/out.har" {
+		t.Errorf("shown %q", shown)
 	}
 }
 
@@ -443,6 +450,42 @@ func TestRowsKeptBetweenChanges(t *testing.T) {
 	for _, r := range p.shown.rows {
 		if r.ID > 0 {
 			t.Fatalf("a cleared record still shows: %+v", r)
+		}
+	}
+}
+
+// TestAutoOffErrorInSight: the time that cannot be saved is at the end of the
+// editor: 完成 goes there, each time.
+func TestAutoOffErrorInSight(t *testing.T) {
+	for form, size := range map[env.Form][2]int{env.FormDesktop: {1100, 760}, env.FormPhone: {390, 844}} {
+		api := fake.NewInstant()
+		arg := ""
+		e, _ := testEnv(api, &arg)
+		e.SetForm(form)
+		p := New(e)
+		set := api.CaptureStatus().Settings
+		set.Acknowledged = true
+		if err := api.SaveCaptureSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		tt := ui.NewTester(envtest.Themed(form, p.View), size[0], size[1])
+		tt.Frame()
+		p.edit(api.CaptureStatus().Settings)
+		tt.Frame()
+		p.autoOff = "soon"
+		tt.Frame()
+		p.doneEditing(api.CaptureStatus())
+		for range 60 { // it may scroll there
+			tt.Frame()
+		}
+		seen := false
+		for _, a := range tt.AccessAll() {
+			if a.Name == p.autoOffErr && a.Name != "" {
+				seen = a.Bounds.Y >= 0 && a.Bounds.Y+a.Bounds.H <= float32(size[1])
+			}
+		}
+		if !p.editing || !seen {
+			t.Errorf("form %v: editing %v, in sight %v", form, p.editing, seen)
 		}
 	}
 }

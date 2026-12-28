@@ -1,6 +1,7 @@
 package rules
 
 import (
+	"errors"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -210,12 +211,20 @@ func TestAddRuleValidation(t *testing.T) {
 	if !p.form.IsOpen() {
 		t.Fatal("dialog did not open")
 	}
-	if err := tt.Click("保存"); err != nil {
-		t.Fatal(err)
+	saveOff := func(want bool) {
+		t.Helper()
+		if a, ok := tt.AccessByRole(ui.RoleButton, "保存"); !ok || a.Disabled != want {
+			t.Fatalf("保存 with the content %q: %+v (%v), want disabled %v", p.form.Rule().Payload, a, ok, want)
+		}
 	}
-	if !tt.HasText("请填写规则内容") || !p.form.IsOpen() {
-		t.Fatalf("empty payload should be rejected: %q", tt.Texts())
+	saveOff(true) // nothing to save yet
+	clickRole(t, tt, ui.RoleTextField, "内容")
+	tt.Type(" ")
+	saveOff(true)
+	if tt.Key(0, ui.KeyEnter); !p.form.IsOpen() || p.form.Error() != "" {
+		t.Fatalf("Enter with no content: open %v, error %q", p.form.IsOpen(), p.form.Error())
 	}
+	tt.Key(0, ui.KeyBackspace)
 	// IP 段 with a bad value.
 	clickRole(t, tt, ui.RoleMenuButton, "类型")
 	if err := tt.Click("IP 段"); err != nil {
@@ -226,6 +235,7 @@ func TestAddRuleValidation(t *testing.T) {
 	}
 	clickRole(t, tt, ui.RoleTextField, "内容")
 	tt.Type("10.0.0")
+	saveOff(false)
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}
@@ -1145,13 +1155,11 @@ func TestTestResultJumpAndQuickAddUI(t *testing.T) {
 	if res == nil || res.RuleIndex < 0 {
 		t.Fatalf("unexpected test result: %+v", res)
 	}
-	ruleBtn := fmt.Sprintf("规则 #%d", res.RuleIndex+1)
-	if !tt.HasText(ruleBtn) || !tt.HasText("添加自定义规则") {
+	if !tt.HasText(fmt.Sprintf("规则 #%d", res.RuleIndex+1)) || !tt.HasText("定位到该规则") || !tt.HasText("添加自定义规则") {
 		t.Fatalf("missing jump button or quick add button: %q", tt.Texts())
 	}
 
-	// Click 规则 #N to jump.
-	if err := tt.Click(ruleBtn); err != nil {
+	if err := tt.Click("定位到该规则"); err != nil {
 		t.Fatal(err)
 	}
 	if p.testOpen {
@@ -1342,6 +1350,44 @@ func TestColumnsFitNarrowPage(t *testing.T) {
 	}
 }
 
+// TestTypesWhole: the column 类型 has room for every type a rule of the user's
+// can have, in each language and the font of any system.
+func TestTypesWhole(t *testing.T) {
+	defer i18n.SetLang(i18n.Lang())
+	for _, lang := range i18n.Languages {
+		i18n.SetLang(lang)
+		for _, tc := range []struct {
+			form env.Form
+			w    int
+		}{{env.FormDesktop, 1180}, {env.FormDesktop, 880}, {env.FormTablet, 1180}} {
+			form := tc.form
+			e, _ := testEnv(fake.NewInstant())
+			e.Mobile, e.Touch = form == env.FormTablet, form == env.FormTablet
+			p := New(e)
+			var room float32
+			wide := map[string]float32{}
+			ui.NewTester(envtest.Themed(form, func(c *ui.Context) {
+				p.View(c)
+				size, _ := env.TextStyle(c, env.TextBody)
+				for _, typ := range append([]string{"RULE-SET"}, ruleform.Types...) {
+					wide[typeName(typ)], _ = c.MeasureText(0, ui.Span{Text: typeName(typ), Size: size})
+				}
+				room = -2 * cellPad(headHeight(c))
+			}), tc.w, 820).Frame()
+			at := slices.IndexFunc(p.cols, func(col ui.TableColumn) bool { return col.ID == "type" })
+			if at < 0 {
+				t.Fatalf("%s, form %v, %d: no 类型 in %v", lang, form, tc.w, p.cols)
+			}
+			room += p.cols[at].Width
+			for name, w := range wide {
+				if w > room {
+					t.Errorf("%s, form %v, %d: %q is %v wide in %v", lang, form, tc.w, name, w, room)
+				}
+			}
+		}
+	}
+}
+
 // TestRouteColors: a policy's dot has the color of the node it leads to now,
 // and follows the contrast as it does the appearance.
 func TestRouteColors(t *testing.T) {
@@ -1421,5 +1467,147 @@ func TestSavedRuleOutOfSight(t *testing.T) {
 				t.Errorf("%s, phone %v: toasts %q, page %q", tc.name, phone, r.toasts, tt.Texts())
 			}
 		}
+	}
+}
+
+// A screen reader is told each result of a test once: not again as the dialog
+// is drawn, closed or opened.
+func TestTestResultSaid(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := newTester(p, 1000, 800)
+	run := func(host string) []string {
+		t.Helper()
+		p.testHost = host
+		tt.Frame()
+		tt.Announcements()
+		if err := tt.Click("测试"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Frame()
+		return tt.Announcements()
+	}
+	if err := tt.Click("测试地址"); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.TestRule("www.google.com")
+	if err != nil || res.RuleIndex < 0 {
+		t.Fatalf("%+v %v", res, err)
+	}
+	want := fmt.Sprintf("www.google.com 命中 规则 #%d %s", res.RuleIndex+1, goesTo(res))
+	for range 2 { // the same result of another run is said too
+		if said := run("www.google.com"); !slices.Equal(said, []string{want}) {
+			t.Errorf("said %q, want %q", said, want)
+		}
+	}
+	p.testOpen = false
+	tt.Frame()
+	p.testOpen = true
+	tt.Frame()
+	tt.Frame()
+	if said := tt.Announcements(); len(said) != 0 {
+		t.Errorf("said again: %q", said)
+	}
+	if got := matchWords(model.RuleMatch{Host: "a.test", RuleIndex: -1}); got != "a.test 未命中任何规则" {
+		t.Errorf("a miss is %q", got)
+	}
+}
+
+// setsFail has no rule set it can update.
+type setsFail struct{ *fake.Fake }
+
+func (setsFail) UpdateRuleProvider(string) error { return errors.New("x") }
+
+func (setsFail) UpdateAllRuleProviders() error { return errors.New("x") }
+
+// A failed update says which rule set it was of, or that it was among all.
+func TestRuleSetFailureTitles(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	e.API = setsFail{f}
+	var said []string
+	e.Notify = func(n env.Note) { said = append(said, n.Title) }
+	p := New(e)
+	p.filter = showSets
+	tt := newTester(p, 1100, 900)
+	tt.Frame()
+	for _, b := range []string{"更新", "更新全部规则集"} {
+		if err := tt.Click(b); err != nil {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+		tt.Frame()
+	}
+	name := ""
+	for _, pr := range f.RuleProviders() {
+		if pr.VehicleType == "HTTP" {
+			name = pr.Name
+			break
+		}
+	}
+	if want := []string{"「" + name + "」没有更新", "有规则集没有更新"}; !slices.Equal(said, want) {
+		t.Errorf("%q, want %q", said, want)
+	}
+}
+
+// TestTestButtonIcon: 测试地址, an icon alone on a phone, has that of the
+// other tests: 筛选 is something else, and is in ⋯.
+func TestTestButtonIcon(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	if b := New(e).testButton(true); b.Icon != "bolt" {
+		t.Errorf("icon %q", b.Icon)
+	}
+}
+
+// TestLowPage: over the keyboard of a tablet on its side both kinds of rules
+// have their least height, one under the other, and the page scrolls. With the
+// keyboard gone nothing scrolls but the lists.
+func TestLowPage(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	e.Mobile, e.Touch = true, true
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormTablet, p.View), 1210, 834)
+	settle := func() {
+		for range 4 {
+			tt.Frame()
+			tt.Advance(100 * time.Millisecond)
+		}
+	}
+	// tables are the bounds of the custom rules' and of the subscription's.
+	tables := func() (custom, sub ui.Rect) {
+		t.Helper()
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleTable && a.Name == i18n.T("自定义规则") {
+				custom = a.Bounds
+			} else if a.Role == ui.RoleTable && a.Name == i18n.T("订阅规则") {
+				sub = a.Bounds
+			}
+		}
+		if custom.H == 0 || sub.H == 0 {
+			t.Fatalf("custom rules %+v, the subscription's %+v: %+v", custom, sub, tt.AccessAll())
+		}
+		return custom, sub
+	}
+	settle()
+	custom, sub := tables()
+	for _, keys := range []float32{426, 500} {
+		tt.SetInsets(24, 0, keys, 0)
+		settle()
+		c, s := tables()
+		if two := float32(tableHeadTouch + 1 + 2*48); c.H < two || s.Y < c.Y+c.H+sectionGap || s.H < 100 {
+			t.Errorf("over %v of keyboard: custom rules %+v, the subscription's %+v", keys, c, s)
+		}
+		tt.Scroll(600, c.Y+20, 0, 2000)
+		settle()
+		if _, s := tables(); s.Y+s.H > 834-keys+1 {
+			t.Errorf("over %v of keyboard: scrolled to its end the subscription's rules are at %+v", keys, s)
+		}
+		tt.Scroll(600, c.Y+20, 0, -2000)
+	}
+	tt.SetInsets(24, 0, 20, 0)
+	settle()
+	if c, s := tables(); !p.low && c.H != custom.H || p.low || s.H > sub.H {
+		t.Errorf("the keyboard gone: %+v and %+v, before %+v and %+v", c, s, custom, sub)
 	}
 }

@@ -1,6 +1,7 @@
 package view
 
 import (
+	"strings"
 	"testing"
 	"time"
 
@@ -12,9 +13,17 @@ import (
 )
 
 func TestNoteLevels(t *testing.T) {
-	for l, want := range map[env.Level]time.Duration{env.Done: 2200 * time.Millisecond, env.News: 4 * time.Second, env.Attention: 6 * time.Second, env.Deleted: 6 * time.Second} {
+	for l, want := range map[env.Level]time.Duration{env.Done: 2500 * time.Millisecond, env.News: 6 * time.Second, env.Attention: 10 * time.Second,
+		env.Todo: 10 * time.Second, env.Deleted: 8 * time.Second, env.Doing: 0, env.Ask: 0} {
 		if got := l.Timeout(); got != want {
 			t.Errorf("level %d: Timeout = %v, want %v", l, got, want)
+		}
+	}
+	// A long explanation takes longer to read: a second for each 10 letters
+	// over 40, 15 seconds at most.
+	for n, want := range map[int]time.Duration{40: 10, 41: 11, 50: 11, 51: 12, 500: 15} {
+		if got := (env.Note{Level: env.Attention, Detail: strings.Repeat("字", n)}).Timeout(); got != want*time.Second {
+			t.Errorf("%d letters: Timeout = %v, want %v s", n, got, want)
 		}
 	}
 	a, b := env.Note{Title: "已复制"}, env.Note{Level: env.Attention, Title: "已复制"}
@@ -133,73 +142,33 @@ func TestPhoneToastPlacement(t *testing.T) {
 	}
 }
 
-func TestTabletToastPlacement(t *testing.T) {
-	_, s, tt := newPhoneTest(t)
-	const w, h = 1180, 820
-	tt.SetSize(w, h)
-	tt.SetInsets(24, 0, 20, 0)
-	tt.Frame()
-	msg := i18n.T("已复制")
-	showNote(s, tt, env.Note{Title: msg})
-	a, ok := tt.AccessByRole(ui.RoleStatus, "")
-	for _, x := range tt.AccessAll() {
-		if x.Role == ui.RoleStatus {
-			if r, found := tt.Find(msg); found && r.Y >= x.Bounds.Y && r.Y < x.Bounds.Y+x.Bounds.H {
-				a, ok = x, true
-			}
-		}
-	}
-	if b := a.Bounds; !ok || b.X+b.W/2 < w/2-1 || b.X+b.W/2 > w/2+1 || b.Y+b.H > h-20 || b.Y+b.H < h-80 {
-		t.Errorf("the toast is at %+v, want the bottom center of %d × %d", a.Bounds, w, h)
-	}
-}
-
 func TestPhoneToastSwipeAway(t *testing.T) {
 	msg := i18n.T("已复制")
-	t.Run("ios swipes up or down", func(t *testing.T) {
-		for _, dir := range []float32{-1, 1} { // down as well: it sits at the bottom
-			_, tt, r, _, _ := phoneToast(t, mobile.Cupertino, env.Note{Title: msg})
-			x, y := r.X+r.W/2, r.Y+r.H/2
-			tt.FingerDown(x, y)
-			for i := 1; i <= 6; i++ {
-				tt.FingerMove(x, y+dir*float32(i)*12)
-				tt.Frame()
-			}
-			tt.FingerUp(x, y+dir*72)
-			tt.Frame()
-			pass(tt, time.Second)
-			tt.Frame()
-			if tt.HasText(msg) {
-				t.Fatalf("a toast swiped by %v should close", dir*72)
-			}
-		}
-	})
-	t.Run("android swipes sideways", func(t *testing.T) {
-		_, tt, r, _, _ := phoneToast(t, mobile.Material, env.Note{Title: msg})
+	swiped := func(t *testing.T, look mobile.Look, dx, dy float32) bool {
+		_, tt, r, _, _ := phoneToast(t, look, env.Note{Title: msg})
 		x, y := r.X+r.W/2, r.Y+r.H/2
 		tt.FingerDown(x, y)
-		for i := 1; i <= 6; i++ {
-			tt.FingerMove(x+float32(i)*15, y)
+		for i := float32(1); i <= 6; i++ {
+			tt.FingerMove(x+dx*i/6, y+dy*i/6)
 			tt.Frame()
 		}
-		tt.FingerUp(x+90, y)
+		tt.FingerUp(x+dx, y+dy)
 		tt.Frame()
 		pass(tt, time.Second)
 		tt.Frame()
-		if tt.HasText(msg) {
-			t.Fatal("a snackbar swiped aside should close")
+		if now, ok := tt.Find(msg); ok && (now.X != r.X || now.Y != r.Y) {
+			t.Errorf("swiped by %v, %v it stays at %v, was at %v", dx, dy, now, r)
 		}
-	})
-	t.Run("a short swipe keeps it", func(t *testing.T) {
-		_, tt, r, _, _ := phoneToast(t, mobile.Cupertino, env.Note{Title: msg})
-		x, y := r.X+r.W/2, r.Y+r.H/2
-		tt.FingerDown(x, y)
-		tt.FingerMove(x, y-10)
-		tt.Frame()
-		tt.FingerUp(x, y-10)
-		tt.Frame()
-		if !tt.HasText(msg) {
-			t.Fatal("a short swipe should leave the toast")
+		return !tt.HasText(msg)
+	}
+	for _, x := range []struct {
+		dx, dy float32
+		gone   bool
+	}{{-72, 0, true}, {72, 0, true}, {0, 72, true}, {0, -72, false}, {30, 0, false}, {0, 30, false}} {
+		for _, look := range []mobile.Look{mobile.Cupertino, mobile.Material} {
+			if got := swiped(t, look, x.dx, x.dy); got != x.gone {
+				t.Errorf("look %v, swiped by %v, %v: gone %v, want %v", look, x.dx, x.dy, got, x.gone)
+			}
 		}
-	})
+	}
 }

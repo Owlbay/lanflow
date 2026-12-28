@@ -107,7 +107,7 @@ func TestChainWholeOnPhone(t *testing.T) {
 			s.navigate(env.Proxies, "")
 			tt.Frame()
 			chainError(t, api, s, tt)
-			fits(t, tt, i18n.T("选择节点…"), 17, 500)
+			fits(t, tt, i18n.T("选择节点…"), 17, 400)
 		})
 	})
 	for _, lang := range i18n.Languages {

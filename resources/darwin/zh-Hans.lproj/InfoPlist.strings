@@ -1,0 +1,4 @@
+/* Why the system says Lanflow asks (mygo.json, macos.infoPlist). */
+"NSLocationUsageDescription" = "按 Wi-Fi 切换订阅需要读取 Wi-Fi 名称。";
+"NSLocationWhenInUseUsageDescription" = "按 Wi-Fi 切换订阅需要读取 Wi-Fi 名称。";
+"NSLocalNetworkUsageDescription" = "Lanflow 需要连接局域网中的代理服务器（如路由器或 NAS 上的节点）和设备。";

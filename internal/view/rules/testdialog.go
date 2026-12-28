@@ -27,22 +27,26 @@ func (p *Page) testDialog(c *ui.Context) {
 	p.mu.Lock()
 	res, errText, testing, stale := p.testResult, p.testErr, p.testing, p.testStale
 	p.mu.Unlock()
-	env.Dialog(c, &p.testOpen, env.DialogOptions{Title: i18n.T("测试地址"), Width: 520}, func() {
+	// A screen reader is told of a result once, as it comes; an error is an
+	// alert where it is shown.
+	if res != nil && res != p.testSaid {
+		p.testSaid = res
+		c.Announce(matchWords(*res))
+	}
+	env.Dialog(c, &p.testOpen, env.DialogOptions{Title: i18n.T("测试地址")}, func() {
 		k := env.Tokens(c)
 		env.DialogFields(c, 12, func() {
-			ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
-				ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-					in := env.Input(c.Key("host"), &p.testHost, "").Placeholder(i18n.T("域名或 IP，例如 www.google.com")).AutoFocus().Label(i18n.T("域名或 IP"))
-					if in.Submitted() {
-						p.runTest()
-					}
-				})
-				b := env.Btn{Label: i18n.T("测试"), Disabled: testing || strings.TrimSpace(p.testHost) == "", OnClick: p.runTest}
+			env.RowGroup(c, func() {
+				b := &env.Btn{Label: i18n.T("测试"), Disabled: testing || strings.TrimSpace(p.testHost) == "", OnClick: p.runTest}
 				if testing {
 					b.Label, b.Busy = i18n.T("测试中…"), true
 				}
-				env.SubmitButton(c.Key("test"), b).MinHeight(env.Sizes(c).Field).Shrink(0)
-			})
+				in := env.RowInput(c, &p.testHost, env.RowInputOptions{Label: i18n.T("域名或 IP"), Placeholder: "www.google.com", Button: b})
+				env.AddressKeys(in).AutoFocus()
+				if in.Submitted() {
+					p.runTest()
+				}
+			}, env.RowGroupOptions{Note: i18n.T("测试会实际访问一次该地址。")})
 			switch {
 			case errText != "":
 				env.ErrorText(c, errText)
@@ -51,20 +55,16 @@ func (p *Page) testDialog(c *ui.Context) {
 			case stale:
 				env.Text(c, env.TextCaption, i18n.T("规则已变化，请重新测试。")).TextColor(k.Muted)
 			}
-			env.Text(c, env.TextCaption, i18n.T("测试会实际访问一次该地址。")).TextColor(k.Muted)
 		})
-	}, func() {
-		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭"), OnClick: func() { p.testOpen = false }})
-	})
+	}, nil)
 }
 
 func (p *Page) testResultView(c *ui.Context, r model.RuleMatch) {
-	k, s := env.Tokens(c), env.Sizes(c)
-	ui.Column(c).Gap(6).Padding(12, 14, 12, 14).Radius(s.FieldRadius).Background(k.Track).AlignItems(ui.Start).Children(func() {
+	k := env.Tokens(c)
+	env.Sunk(c.Key("result")).Shrink(0).Gap(6).Padding(12, 14, 12, 14).AlignItems(ui.Start).Children(func() {
 		if r.RuleIndex < 0 && r.Rule == "" {
 			env.Text(c, env.TextBodyStrong, i18n.Tf("%s 未命中任何规则", r.Host)).Selectable()
 			env.Text(c, env.TextCaption, i18n.T("可能是该地址无法访问。")).TextColor(k.Muted).Selectable()
-			p.testQuickAdd(c, r)
 			return
 		}
 		src := i18n.T("订阅")
@@ -76,17 +76,7 @@ func (p *Page) testResultView(c *ui.Context, r model.RuleMatch) {
 			env.Text(c, env.TextBody, i18n.T("命中|动词")).TextColor(k.Muted).SingleLine().Shrink(0)
 			env.Text(c, env.TextCaption, src).TextColor(k.Muted).SingleLine().Shrink(0)
 			if r.RuleIndex >= 0 {
-				label := i18n.Tf("规则 #%d", r.RuleIndex+1)
-				link := env.LinkText(c.Key("jump-rule"), label, label).Tooltip(i18n.T("定位到该规则")).Shrink(0)
-				if p.e.Touch {
-					// Large enough for a finger, on the first line or wrapped
-					// to the next: it reaches into the space around the line,
-					// below no further than the gap, as what follows is on top.
-					link.Padding(16, 8, 12, 8).Margin(-10, 0, -6, -8).MinWidth(env.TouchSize).MinHeight(env.TouchSize)
-				}
-				if link.Clicked() {
-					p.jumpToRule(r)
-				}
+				env.Text(c, env.TextCaption, i18n.Tf("规则 #%d", r.RuleIndex+1)).SingleLine().Shrink(0)
 			}
 		})
 		// r.Rule is the type, then "," and the payload if there is one.
@@ -96,27 +86,54 @@ func (p *Page) testResultView(c *ui.Context, r model.RuleMatch) {
 			rule += "," + payload
 		}
 		env.Text(c, env.TextCaption, rule).Font("monospace").Selectable()
-		chain := []string{env.TargetName(r.Policy)}
-		for i, hop := range r.Chain {
-			if i == 0 && hop == r.Policy {
-				continue
-			}
-			chain = append(chain, env.TargetName(hop))
-		}
-		env.Text(c, env.TextCaption, i18n.Tf("走向 %s", strings.Join(chain, " › "))).Selectable()
-		p.testQuickAdd(c, r)
+		env.Text(c, env.TextCaption, goesTo(r)).Selectable()
 	})
+	p.testActions(c, r)
 }
 
-// testQuickAdd offers a custom rule for the address tested.
-func (p *Page) testQuickAdd(c *ui.Context, r model.RuleMatch) {
-	if strings.TrimSpace(r.Host) == "" {
+// goesTo says where the traffic of a rule hit goes, hop by hop.
+func goesTo(r model.RuleMatch) string {
+	chain := []string{env.TargetName(r.Policy)}
+	for i, hop := range r.Chain {
+		if i == 0 && hop == r.Policy {
+			continue
+		}
+		chain = append(chain, env.TargetName(hop))
+	}
+	return i18n.Tf("走向 %s", strings.Join(chain, " › "))
+}
+
+// matchWords is a test's result in a line: the address, whether a rule was
+// hit, its number and where it goes.
+func matchWords(r model.RuleMatch) string {
+	if r.RuleIndex < 0 && r.Rule == "" {
+		return i18n.Tf("%s 未命中任何规则", r.Host)
+	}
+	words := []string{r.Host, i18n.T("命中|动词")}
+	if r.RuleIndex >= 0 {
+		words = append(words, i18n.Tf("规则 #%d", r.RuleIndex+1))
+	}
+	return strings.Join(append(words, goesTo(r)), " ")
+}
+
+// testActions are what to do with a result: to the rule hit, and a custom one
+// for the address tested.
+func (p *Page) testActions(c *ui.Context, r model.RuleMatch) {
+	host := strings.TrimSpace(r.Host) != ""
+	if r.RuleIndex < 0 && !host {
 		return
 	}
-	env.Button(c.Key("quick-add-rule"), env.Btn{Kind: env.Secondary, Label: i18n.T("添加自定义规则"), OnClick: func() {
-		p.testOpen = false
-		p.form.Open(p.quickAddRuleFromMatch(r))
-	}}).Margin(4, 0, 0, 0)
+	env.RowGroup(c.Key("actions"), func() {
+		if r.RuleIndex >= 0 {
+			env.RowAction(c, env.Btn{Label: i18n.T("定位到该规则"), OnClick: func() { p.jumpToRule(r) }})
+		}
+		if host {
+			env.RowAction(c, env.Btn{Label: i18n.T("添加自定义规则"), OnClick: func() {
+				p.testOpen = false
+				p.form.Open(p.quickAddRuleFromMatch(r))
+			}})
+		}
+	})
 }
 
 func (p *Page) quickAddRuleFromMatch(r model.RuleMatch) model.CustomRule {

@@ -7,8 +7,10 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/editor"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -33,6 +35,8 @@ type importDialog struct {
 	opened   importForm // what it opened with
 	phase    int
 	err      string // what is wrong with the link
+	fail     string // why the last import failed
+	lan      bool   // fail is of the local network, with a way to the system settings
 	// session numbers the import this dialog started (Page.impSeq), so
 	// the result of an import started by an earlier dialog is not taken
 	// for this one's.
@@ -61,18 +65,14 @@ type editDialog struct {
 	viaProxy bool
 	timeout  string   // download timeout in seconds, "" = default
 	opened   editForm // what it opened with
-	bad      editField
-	err      string // what is wrong with the field bad
+
+	urlErr, timeoutErr string // what is wrong with them
+
+	saving  bool
+	fail    string   // why the last save failed
+	failOf  editForm // the form it was of
+	session int      // numbers the save this dialog started (Page.editSeq)
 }
-
-// editField is a field of 编辑订阅 that can hold what it must not.
-type editField uint8
-
-const (
-	editName editField = iota
-	editURL
-	editTimeout
-)
 
 // editForm is what the user fills in.
 type editForm struct {
@@ -140,22 +140,15 @@ func (p *Page) rawView(c *ui.Context) {
 	p.mu.Lock()
 	d := p.raw // the loader writes it from another goroutine
 	p.mu.Unlock()
-	// The viewer grows with the window and the 放大 button in its title
-	// row fills the window with it: a subscription's YAML runs to
-	// thousands of lines (env.Dialog).
-	big := p.rawBig
+	// The viewer grows with the window, and 放大 fills the window with it: a
+	// subscription's YAML runs to thousands of lines.
 	_, winH := c.Size()
-	edH := min(env.DialogMaxHeight(c, 150), max(380, winH*0.6))
-	env.Dialog(c, &d.open, env.DialogOptions{Title: i18n.Tf("查看配置 · %s", d.name), Width: 640, Expanded: &big}, func() {
-		note := i18n.T("原始内容，未应用覆写。")
-		switch {
-		case p.e.Mobile: // no key to name: a touch screen, or an iPad's ⌘F
-		case p.e.Mac:
-			note = i18n.Tf("原始内容，未应用覆写。%s 查找。", "⌘F")
-		default:
-			note = i18n.Tf("原始内容，未应用覆写。%s 查找。", "Ctrl+F")
-		}
-		env.Text(c, env.TextCaption, note).TextColor(k.Muted).Shrink(0)
+	edH := min(env.DialogMaxHeight(c, 60), max(380, winH*0.6))
+	o := env.DialogOptions{Title: d.name, Sub: i18n.T("原始内容，未应用覆写"), Width: env.DialogWideWidth, Expanded: &p.rawBig}
+	if d.text != "" {
+		o.Copy = func() string { return d.text }
+	}
+	panel := env.Dialog(c, &d.open, o, func() {
 		var body ui.Element
 		switch {
 		case d.loading:
@@ -166,29 +159,21 @@ func (p *Page) rawView(c *ui.Context) {
 		case d.err != "":
 			body = env.LongText(c, d.err, false).TextColor(k.BadText).Role(ui.RoleAlert)
 		default:
-			// The editor paints its background over its own border, so the
-			// box around it draws the border.
 			d.state.Theme = env.CodeTheme(c)
-			body = env.Frame(c, ui.Column(c)).FillWidth().Clip().Children(func() {
-				editor.View(c.Key("raw-yaml"), d.state).Grow(1).Basis(0).MinHeight(0).FillWidth().AutoFocus()
+			body = env.CodeFrame(c, func() {
+				editor.View(c.Key("raw-yaml"), d.state).Grow(1).Basis(0).MinHeight(0).FillWidth()
 			})
 		}
-		if big {
+		if p.rawBig {
 			body.Grow(1).MinHeight(0)
 		} else {
 			body.Height(edH)
 		}
-	}, func() {
-		if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制"), Disabled: d.text == ""}).Clicked() {
-			c.WriteClipboard(d.text)
-			p.e.Toast(i18n.T("已复制"), false)
-		}
-		ui.Spacer(c)
-		if env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭")}).Clicked() {
-			d.open = false
-		}
-	})
-	p.rawBig = big
+	}, nil)
+	// The focus is on ×: the editor does not see its keys then.
+	if d.state != nil && panel.Shortcut(ui.Cmd, ui.KeyF) {
+		d.state.Run(editor.Find)
+	}
 	if !d.open {
 		p.mu.Lock()
 		p.raw.open = false
@@ -222,29 +207,25 @@ func autoIndex(hours int) int {
 	return best
 }
 
-// openImport opens the URL import dialog, prefilled from the clipboard
-// when it holds a link. 导入后立即使用 starts off, so an import does not
-// replace the subscription in use; the first one is always used, and is not
-// asked about.
-func (p *Page) openImport(c *ui.Context) {
+// openImport opens the URL import dialog. The clipboard is read by its 粘贴
+// alone: iOS and Android tell the user of each time. 导入后立即使用 starts off,
+// so an import does not replace the subscription in use; the first one is
+// always used, and is not asked about.
+func (p *Page) openImport() {
 	first := !p.e.API.Status().HasSubscriptions
 	p.imp = importDialog{open: true, use: first, first: first}
-	if clip := strings.TrimSpace(c.ReadClipboard()); isURL(clip) {
-		p.imp.url = clip
-	}
 	p.imp.opened = p.imp.form()
 }
 
 // openFirst opens the dialog for the first-run screen of 概览, which shows again
 // as it closes. With env.ImportNoLink the clipboard was read there and has no
-// link, which the dialog says; it is not read again, as iOS may ask for each
-// time.
-func (p *Page) openFirst(c *ui.Context, arg string) {
+// link, which the dialog says.
+func (p *Page) openFirst(arg string) {
 	if arg == env.ImportNoLink {
 		p.imp = importDialog{open: true, use: true, first: true, phase: phaseError, err: i18n.T("剪贴板里没有订阅链接")}
 		p.imp.opened = p.imp.form()
 	} else {
-		p.openImport(c)
+		p.openImport()
 	}
 	p.imp.from = arg
 }
@@ -264,61 +245,67 @@ func (p *Page) dialogs(c *ui.Context) {
 	if p.raw.open {
 		p.rawView(c)
 	}
+	if p.refill {
+		p.refillDialog(c)
+	}
 }
 
 func (p *Page) importView(c *ui.Context) {
 	d := &p.imp
-	loading := d.phase == phaseLoading
 	// The download cannot be stopped once started: while OK is Busy the
 	// dialog stays, for a dialog hidden would not keep the import from
 	// landing.
-	ok := env.Btn{Label: i18n.T("导入"), Busy: loading, OnClick: p.doImport}
-	switch {
-	case loading && p.e.API.Status().ImportPhase == model.ImportValidating:
-		ok.Label = i18n.T("正在校验…")
-	case loading:
-		ok.Label = i18n.T("正在下载…")
+	loading := d.phase == phaseLoading
+	working := i18n.T("正在下载…")
+	if loading && p.e.API.Status().ImportPhase == model.ImportValidating {
+		working = i18n.T("正在校验…")
 	}
-	env.Dialog(c, &d.open, env.DialogOptions{Title: i18n.T("从链接导入"), OK: &ok, Unsaved: d.form() != d.opened}, func() {
-		field(c, i18n.T("订阅链接"), func() {
-			in := env.AddressKeys(env.Input(c.Key("url"), &d.url, d.err)).Placeholder("https://").Label(i18n.T("订阅链接")).AutoFocus().ReadOnly(loading)
-			if in.Changed() && d.phase == phaseError {
-				d.phase, d.err = phaseIdle, ""
+	env.Dialog(c, &d.open, env.DialogOptions{Title: i18n.T("从链接导入"), Unsaved: d.form() != d.opened, Enter: true, Working: working, Err: d.fail,
+		OK: &env.Btn{Label: i18n.T("导入"), Busy: loading, Disabled: blank(d.url), OnClick: p.doImport}}, func() {
+		env.RowGroup(c, func() {
+			in := env.AddressKeys(env.RowInput(c, &d.url, env.RowInputOptions{Label: i18n.T("订阅链接"), Placeholder: "https://", Err: d.err,
+				Button: &env.Btn{Label: i18n.T("粘贴"), OnClick: func() { d.paste(p.readClip(c)) }}}))
+			if in.Changed() {
+				d.settle()
 				c.Invalidate() // drawn with the error already
 			}
-			p.submits(c, in, p.doImport)
-		})
-		field(c, i18n.T("名称"), func() {
-			in := env.Input(c.Key("name"), &d.name, "").Placeholder(i18n.T("留空则使用订阅提供的名称")).Label(i18n.T("订阅名称")).ReadOnly(loading)
-			p.submits(c, in, p.doImport)
+			env.RowInput(c, &d.name, env.RowInputOptions{Label: i18n.T("名称"), Placeholder: i18n.T("留空则用订阅的名称")})
 		})
 		if !d.first {
-			option(c, &d.use, i18n.T("导入后立即使用"), loading)
+			env.RowGroup(c.Key("use"), func() { env.RowSwitch(c, i18n.T("导入后立即使用"), "", &d.use) })
 		}
-		advanced(c, i18n.T("高级：User-Agent、通过代理下载"), &d.advanced, func() {
-			field(c, "User-Agent", func() {
-				in := env.Input(c.Key("ua"), &d.ua, "").Placeholder(i18n.T("留空使用默认值")).Label("User-Agent").ReadOnly(loading)
-				p.submits(c, in, p.doImport)
-			})
-			option(c, &d.viaProxy, i18n.T("通过代理下载"), loading)
+		env.RowGroup(c.Key("advanced"), func() {
+			foldRow(c, i18n.T("高级"), &d.advanced)
+			if d.advanced {
+				env.RowInput(c, &d.ua, env.RowInputOptions{Label: "User-Agent", Placeholder: i18n.T("留空使用默认值")})
+				env.RowSwitch(c, i18n.T("通过代理下载"), "", &d.viaProxy)
+			}
 		})
+		if d.lan && d.fail != "" {
+			env.RowGroup(c.Key("lan"), func() {
+				env.RowAction(c, env.Btn{Label: p.e.OpenSettingsLabel(), OnClick: func() { p.e.OpenPermissionSettings(perm.LocalNetwork) }})
+			})
+		}
 	}, nil)
 }
 
-// submits has Enter in a dialog's field do what its button does.
-func (p *Page) submits(c *ui.Context, in ui.Element, do func()) {
-	if in.Submitted() {
-		env.ShowErrors(c)
-		do()
+// settle drops what was wrong: it was about another link.
+func (d *importDialog) settle() {
+	if d.phase == phaseError {
+		d.phase = phaseIdle
 	}
+	d.err, d.fail, d.lan = "", "", false
 }
 
-// field is a dialog's field under its label.
-func field(c *ui.Context, label string, control func()) {
-	ui.Column(c).Gap(8).Children(func() {
-		env.Text(c, env.TextBodyStrong, label)
-		control()
-	})
+// paste puts the clipboard's link in place of the one there is. Without one it
+// says so and changes nothing.
+func (d *importDialog) paste(clip string) {
+	d.settle()
+	if clip = strings.TrimSpace(clip); isURL(clip) {
+		d.url = clip
+		return
+	}
+	d.phase, d.err = phaseError, i18n.T("剪贴板里没有订阅链接")
 }
 
 // option is a dialog's switch after its label, which switches it too.
@@ -333,19 +320,6 @@ func option(c *ui.Context, on *bool, label string, disabled bool) {
 	})
 }
 
-// advanced shows fn's fields under a title that opens and closes them.
-func advanced(c *ui.Context, title string, open *bool, fn func()) {
-	ui.Column(c.Key("advanced")).Gap(8).Children(func() {
-		parts := ui.CollapsibleBase(c, open)
-		parts.Trigger.Gap(6).MinHeight(env.Sizes(c).Control).AlignItems(ui.Center).Cursor(ui.CursorPointer)
-		parts.Trigger.Children(func() {
-			ui.Icon(c, env.Icon("chevron")).Size(10, 10).Rotate(90 * parts.Progress()).TextColor(env.Tokens(c).Muted)
-			env.Text(c, env.TextControl, title).Shrink(1)
-		})
-		parts.Panel(func() { ui.Column(c).Gap(12).Children(fn) })
-	})
-}
-
 // doImport checks the link, then downloads and validates through the API.
 func (p *Page) doImport() {
 	d := &p.imp
@@ -353,19 +327,27 @@ func (p *Page) doImport() {
 		return
 	}
 	if err := CheckLink(d.url); err != nil {
-		d.phase, d.err = phaseError, err.Error()
+		d.phase, d.err, d.fail = phaseError, err.Error(), ""
 		return
 	}
-	d.phase, d.err = phaseLoading, ""
+	d.phase, d.err, d.fail, d.lan = phaseLoading, "", "", false
 	p.impSeq++
 	d.session = p.impSeq
 	session := d.session
 	link := Link{URL: d.url, Name: d.name, UserAgent: d.ua, ViaProxy: d.viaProxy, Use: d.use}
 	p.e.FlushUndo()
-	p.async(func() {
-		r, err := ImportLink(p.e.API, link)
-		p.e.OnUI(func() { p.imported(session, link.Use, r, err) })
-	})
+	var r Imported
+	p.e.WithKey(env.KeyWork{Name: "import:" + strconv.Itoa(session), Do: func() (err error) {
+		r, err = ImportLink(p.e, link)
+		return err
+	}, Busy: func(on bool) {
+		if d := &p.imp; d.session == session {
+			d.phase = phaseIdle
+			if on {
+				d.phase = phaseLoading
+			}
+		}
+	}, Done: func(err error) { p.imported(session, link.Use, r, err) }})
 }
 
 // imported shows one import's outcome: in the dialog that started it, or,
@@ -374,13 +356,14 @@ func (p *Page) doImport() {
 // the user has it. What the page's own list shows is not said again.
 func (p *Page) imported(session int, use bool, r Imported, err error) {
 	d := &p.imp
-	mine := d.open && d.phase == phaseLoading && d.session == session
+	mine := d.open && d.session == session
 	switch {
 	case err != nil && mine:
-		d.phase, d.err = phaseError, err.Error()
+		d.phase, d.fail = phaseError, err.Error()
+		_, d.lan = app.LocalNetworkHost(err)
 		return
 	case err != nil:
-		p.e.Toast(err.Error(), true)
+		p.e.Failed(i18n.T("订阅没有导入"), err)
 		return
 	case mine:
 		home := d.from != "" && p.shown
@@ -395,7 +378,7 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 	}
 	switch {
 	case r.StartErr != nil:
-		p.e.Toast(r.StartMessage(), true)
+		p.e.Note(r.NotStarted())
 	case r.Started:
 		p.e.Toast(i18n.T("已导入并启动"), false)
 	case p.shown:
@@ -408,76 +391,52 @@ func (p *Page) imported(session int, use bool, r Imported, err error) {
 
 func (p *Page) editView(c *ui.Context) {
 	d := &p.edit
-	ok := env.Btn{Label: i18n.T("保存"), OnClick: p.saveEdit}
-	bad := func(f editField) string {
-		if d.bad == f {
-			return d.err
-		}
-		return ""
+	if d.form() != d.failOf {
+		d.fail = ""
 	}
-	input := func(f editField, key, label string, value *string) ui.Element {
-		in := env.Input(c.Key(key), value, bad(f)).Label(label)
-		if bad(f) != "" {
-			if in.Changed() {
-				d.err = ""
-				c.Invalidate() // drawn with the error already
+	env.Dialog(c, &d.open, env.DialogOptions{Title: i18n.T("编辑订阅"), Unsaved: d.form() != d.opened, Enter: true, Working: i18n.T("正在保存"), Err: d.fail,
+		OK: &env.Btn{Label: i18n.T("保存"), Busy: d.saving, Disabled: blank(d.name) || d.isURL && blank(d.url), OnClick: p.saveEdit}}, func() {
+		env.RowGroup(c, func() {
+			env.RowInput(c, &d.name, env.RowInputOptions{Label: i18n.T("名称")})
+			if d.isURL {
+				env.AddressKeys(env.RowInput(c, &d.url, env.RowInputOptions{Label: i18n.T("链接"), Placeholder: "https://", Err: d.urlErr}))
 			}
-		}
-		p.submits(c, in, p.saveEdit)
-		return in
-	}
-	env.Dialog(c, &d.open, env.DialogOptions{Title: i18n.T("编辑订阅"), OK: &ok, Unsaved: d.form() != d.opened}, func() {
-		field(c, i18n.T("名称"), func() { input(editName, "name", i18n.T("名称"), &d.name).AutoFocus() })
+		})
 		if !d.isURL {
 			return
 		}
-		field(c, i18n.T("链接"), func() { env.AddressKeys(input(editURL, "url", i18n.T("链接"), &d.url)) })
-		field(c, i18n.T("自动更新"), func() { p.autoChoice(c, &d.auto) })
-		field(c, "User-Agent", func() {
-			p.submits(c, env.Input(c.Key("ua"), &d.ua, "").Placeholder(i18n.T("留空使用默认值")).Label("User-Agent"), p.saveEdit)
+		env.RowGroup(c.Key("update"), func() {
+			opts := i18n.Options(autoLabels...)
+			env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("自动更新"), Value: opts[min(max(d.auto, 0), len(opts)-1)], Options: opts,
+				OnPick: func(i int) { d.auto = i }})
+			env.RowSwitch(c, i18n.T("通过代理更新"), "", &d.viaProxy)
 		})
-		option(c, &d.viaProxy, i18n.T("通过代理更新"), false)
-		field(c, i18n.T("下载超时（秒）"), func() {
-			input(editTimeout, "timeout", i18n.T("下载超时（秒）"), &d.timeout).
-				Placeholder(i18n.Tf("留空为 %d 秒", defaultTimeoutSec)).FontFeatures("tnum").Keyboard(ui.KeyboardNumber)
+		env.RowGroup(c.Key("download"), func() {
+			env.RowInput(c, &d.ua, env.RowInputOptions{Label: "User-Agent", Placeholder: i18n.T("留空使用默认值")})
+			env.RowInput(c, &d.timeout, env.RowInputOptions{Label: i18n.T("下载超时（秒）"), Placeholder: i18n.Tf("留空为 %d 秒", defaultTimeoutSec), Err: d.timeoutErr}).
+				FontFeatures("tnum").Keyboard(ui.KeyboardNumber)
 		})
 	}, nil)
 }
 
-// autoChoice is the 自动更新 control of the edit dialog: segments, or a menu
-// on a phone, where they run past the sheet.
-func (p *Page) autoChoice(c *ui.Context, auto *int) {
-	opts := i18n.Options(autoLabels...)
-	at := min(max(*auto, 0), len(opts)-1)
-	ui.Row(c).Children(func() {
-		if env.FormOf(c) == env.FormPhone {
-			sel := opts[at]
-			if env.Select(c, i18n.T("自动更新"), &sel, opts).Changed() {
-				*auto = max(indexOf(opts, sel), 0)
-			}
-			return
-		}
-		env.Segment(c, opts, at, func(i int) { *auto = i }).Label(i18n.T("自动更新"))
-	})
-}
-
-// saveEdit validates and saves the edited subscription.
+// saveEdit validates and saves the edited subscription. The dialog closes once
+// that is done; when it fails it stays as it is and says why.
 func (p *Page) saveEdit() {
 	d := &p.edit
-	d.err = ""
-	if strings.TrimSpace(d.name) == "" {
-		d.bad, d.err = editName, i18n.T("请填写名称。")
+	if d.saving {
 		return
 	}
+	d.fail, d.urlErr, d.timeoutErr = "", "", ""
 	if d.isURL {
 		if err := CheckLink(d.url); err != nil {
-			d.bad, d.err = editURL, err.Error()
-			return
+			d.urlErr = err.Error()
 		}
 		if !validTimeout(d.timeout) {
-			d.bad, d.err = editTimeout, i18n.Tf("下载超时须为 1–%d 之间的秒数，或留空。", maxTimeoutSec)
-			return
+			d.timeoutErr = i18n.Tf("下载超时须为 1–%d 之间的秒数，或留空。", maxTimeoutSec)
 		}
+	}
+	if d.urlErr != "" || d.timeoutErr != "" {
+		return
 	}
 	var cur model.Subscription
 	for _, s := range p.e.API.Subscriptions() {
@@ -491,9 +450,31 @@ func (p *Page) saveEdit() {
 		cur.URL = strings.TrimSpace(d.url)
 		cur.TimeoutSec = timeoutSec(d.timeout)
 	}
-	d.open = false
+	p.editSeq++
+	d.session = p.editSeq
+	session := d.session
+	mine := func() bool { return p.edit.open && p.edit.session == session } // else another is being edited by now
 	p.e.FlushUndo()
-	p.e.Run(func() error { return p.e.API.EditSubscription(cur) }, "")
+	p.e.WithKey(env.KeyWork{Name: "save-edit:" + strconv.Itoa(session), Do: func() error { return p.e.API.EditSubscription(cur) }, Busy: func(on bool) {
+		if mine() {
+			p.edit.saving = on
+		}
+	}, Done: func(err error) {
+		d, mine := &p.edit, mine()
+		switch {
+		case err == nil && mine:
+			d.open = false
+		case err == nil:
+		case mine:
+			d.fail, d.failOf = err.Error(), d.form()
+			if p.shown {
+				return
+			}
+			fallthrough
+		default:
+			p.e.Failed(i18n.Tf("「%s」没有保存", cur.Name), err)
+		}
+	}})
 }
 
 // timeoutText is the edit dialog's text of a stored timeout ("" = default).

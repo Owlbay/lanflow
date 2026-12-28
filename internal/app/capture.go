@@ -3,6 +3,7 @@ package app
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/hex"
@@ -33,6 +34,7 @@ import (
 	"lanflow/internal/fsx"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/profile"
 )
 
@@ -57,41 +59,61 @@ var CaptureAgentCommand = func() (*exec.Cmd, error) {
 	return cmd, nil
 }
 
-// TrustHooks install and remove the root in the user's trust store and
-// check it; tests replace them (never the real store).
+// TrustHooks are package trust's functions; tests replace them (never the
+// real store). Install, Remove and RemoveByHash make the system ask the user:
+// only what the coordinator of the prompts runs calls them (capture_root.go).
 var TrustHooks = struct {
-	Install func(der []byte) error
-	Remove  func(der []byte) error
-	Trusted func(leaf *x509.Certificate) bool
+	// Supported: the system takes a root from a program. Elsewhere the user
+	// installs the exported certificate.
+	Supported bool
+	Install   func(ctx context.Context, der []byte) error
+	Remove    func(ctx context.Context, der []byte, leaf *x509.Certificate) error
+	Trusted   func(leaf *x509.Certificate) bool
+	// StillTrusted is Trusted as of when leaf had not expired.
+	StillTrusted func(leaf *x509.Certificate) bool
 	// Leftovers lists the Lanflow roots in the store other than keep.
 	Leftovers    func(keep []byte) []string
-	RemoveByHash func(sha1Hex string) error
-}{trust.Install, trust.Remove, trust.Trusted, trust.Leftovers, trust.RemoveByHash}
+	RemoveByHash func(ctx context.Context, sha1Hex string) error
+}{trust.Supported, trust.Install, trust.Remove, trust.Trusted, trust.StillTrusted, trust.Leftovers, trust.RemoveByHash}
 
 const (
 	captureDir          = "capture"
 	captureSettingsFile = "settings.json"
 	captureCAFile       = "ca.pem"
 	captureLeafFile     = "trust-leaf.der"
-	captureMaxFlows     = 5000
-	captureRemoveAfter  = 7 * 24 * time.Hour
-	captureExtend       = 30 * time.Minute
-	capturePoll         = 700 * time.Millisecond
+	// The certificate and leaf of a root whose key is deleted, while the
+	// system may still trust it.
+	captureRetiredFile     = "retired.pem"
+	captureRetiredLeafFile = "retired-leaf.der"
+	// The certificate and leaf of a new root while the user is asked to trust
+	// it, for the next start should this run end meanwhile (settlePending).
+	capturePendingFile = "pending.pem"
+	captureMaxFlows    = 5000
+	captureRemoveAfter = 7 * 24 * time.Hour
+	captureExtend      = 30 * time.Minute
+	capturePoll        = 700 * time.Millisecond
 )
 
 type captureState struct {
-	opMu sync.Mutex // on/off, CA operations, agent restarts
+	opMu   sync.Mutex // on/off, CA operations, agent restarts
+	saveMu sync.Mutex // writing the settings
 
-	mu               sync.Mutex
-	loaded           bool
-	set              model.CaptureSettings
-	enabled          bool
-	until            time.Time
-	run              *captureRun
-	caPEM            []byte
-	caCert           *x509.Certificate
-	trustLeaf        *x509.Certificate
-	trusted          bool
+	mu        sync.Mutex
+	loaded    bool
+	set       model.CaptureSettings
+	enabled   bool
+	until     time.Time
+	run       *captureRun
+	caPEM     []byte
+	caCert    *x509.Certificate
+	trustLeaf *x509.Certificate
+	trusted   bool
+	// retired is a root whose key is deleted and which the system trusted
+	// then; nil whenever there is another (caCert).
+	retired          *rootCert
+	installing       atomic.Bool // the user is asked to trust a root, which needs its key
+	removed          *rootTaken  // by the system, until the service has followed
+	resumeErr        error       // of decryption going on with a new root
 	leftovers        []string
 	flows            []model.CaptureFlow // by ID
 	flowSeq          []int64             // per-flow update seq, parallel to flows
@@ -104,7 +126,7 @@ type captureState struct {
 	lastCountdownSec int64
 	err              string
 	restarts         []time.Time
-	// the automatic removal of the root failed removeFails times in a row
+	// deleting the key of an unused root failed removeFails times in a row
 	// and is not tried again before removeNext
 	removeFails int
 	removeNext  time.Time
@@ -153,9 +175,32 @@ func (s *Service) capLoad() {
 		c.trustLeaf, _ = x509.ParseCertificate(b)
 	}
 	c.trusted = c.caCert != nil && TrustHooks.Trusted(c.trustLeaf)
+	if c.caCert == nil {
+		c.retired = s.readRetired()
+	}
 }
 
 func (s *Service) capSave(set model.CaptureSettings) error {
+	s.capst.saveMu.Lock()
+	defer s.capst.saveMu.Unlock()
+	return s.capWrite(set)
+}
+
+// captureUsed notes that the root is in use now.
+func (s *Service) captureUsed() {
+	c := &s.capst
+	c.saveMu.Lock()
+	defer c.saveMu.Unlock()
+	c.mu.Lock()
+	c.set.LastDisabled = s.d.now()
+	set := cloneCaptureSettings(c.set)
+	c.mu.Unlock()
+	if err := s.capWrite(set); err != nil {
+		s.alog.Warnf("capture settings: %v", err)
+	}
+}
+
+func (s *Service) capWrite(set model.CaptureSettings) error {
 	if err := os.MkdirAll(s.capDir(), 0o700); err != nil {
 		return err
 	}
@@ -276,10 +321,13 @@ func selectorsFor(set model.CaptureSettings, outbound string) []agent.Selector {
 
 // agentStart runs the agent with op and the start line; for "serve" the
 // process keeps running (stdin open), otherwise it exits after Ready.
-// errCaptureKeyLocked: the root's key is in the Keychain but this build
+// ErrCaptureKeyLocked: the root's key is in the Keychain but this build
 // may not read it yet (each build of an app without a Developer ID is a new
 // program to the Keychain). The root is kept, so it stays trusted.
-var errCaptureKeyLocked = i18n.Error("需要授权读取根证书私钥：Lanflow 更新后，系统会弹出对话框询问是否允许访问钥匙串，请输入登录密码并点「始终允许」，然后再开启一次。如果没有出现对话框，可以在「更多 › 重新生成根证书」换一个新的根证书（需要重新信任）。")
+var ErrCaptureKeyLocked = i18n.Error("需要授权读取根证书私钥：Lanflow 更新后，系统会弹出对话框询问是否允许访问钥匙串，请输入登录密码并点「始终允许」，然后再开启一次。如果没有出现对话框，可以在「更多 › 重新生成根证书」换一个新的根证书（需要重新信任）。")
+
+// agentDestroyGrace is how long deleting a key may hold up Shutdown.
+const agentDestroyGrace = 3 * time.Second
 
 func (s *Service) agentStart(st agent.Start) (*captureRun, agent.Ready, error) {
 	cmd, err := CaptureAgentCommand()
@@ -326,12 +374,20 @@ func (s *Service) agentStart(st agent.Start) (*captureRun, agent.Ready, error) {
 		rd.err = errors.New("timeout")
 	case <-s.rootCtx.Done():
 		// Lanflow is quitting: an agent waiting on a keychain prompt
-		// must not hold up Shutdown.
-		rd.err = s.rootCtx.Err()
-		cmd.Process.Kill()
+		// must not hold up Shutdown. A key that is to go gets a moment.
+		var grace time.Duration
+		if st.Op == "ca-destroy" {
+			grace = agentDestroyGrace
+		}
+		select {
+		case rd = <-ch:
+		case <-time.After(grace):
+			rd.err = s.rootCtx.Err()
+			cmd.Process.Kill()
+		}
 	}
 	if rd.err == nil && rd.r.KeyLocked {
-		rd.err = errCaptureKeyLocked
+		rd.err = ErrCaptureKeyLocked
 	}
 	if rd.err == nil && rd.r.Error != "" {
 		rd.err = i18n.Foreign(errors.New(rd.r.Error))
@@ -346,9 +402,9 @@ func (s *Service) agentStart(st agent.Start) (*captureRun, agent.Ready, error) {
 			cmd.Process.Kill()
 			<-waited
 		}
-		if errors.Is(rd.err, errCaptureKeyLocked) {
+		if errors.Is(rd.err, ErrCaptureKeyLocked) {
 			s.alog.Warnf("capture root key not readable: %s", rd.r.Error)
-			return nil, rd.r, errCaptureKeyLocked
+			return nil, rd.r, ErrCaptureKeyLocked
 		}
 		if rd.err != nil {
 			msg := strings.TrimSpace(stderr.String())
@@ -432,6 +488,8 @@ func (s *Service) CaptureStatus() model.CaptureStatus {
 		st.FindProcess = false
 	}
 	switch {
+	case c.retired != nil:
+		st.CA, st.CAExpires, st.CAName = model.CARetired, c.retired.cert.NotAfter, c.retired.cert.Subject.CommonName
 	case c.caCert == nil:
 		st.CA = model.CANone
 	case !c.trusted:
@@ -576,7 +634,7 @@ func (s *Service) captureOnLocked() error {
 	c := &s.capst
 	c.mu.Lock()
 	set := cloneCaptureSettings(c.set)
-	enabled, caPEM, trusted, caCert := c.enabled, c.caPEM, c.trusted, c.caCert
+	enabled, caPEM, trusted, caCert, retired := c.enabled, c.caPEM, c.trusted, c.caCert, c.retired != nil
 	c.mu.Unlock()
 	if enabled {
 		return nil
@@ -596,9 +654,13 @@ func (s *Service) captureOnLocked() error {
 		if err := s.capRefreshLeaf(); err != nil {
 			return err
 		}
+		s.capRecheckTrust() // or the user has trusted it since
 		c.mu.Lock()
 		caPEM, trusted, caCert = c.caPEM, c.trusted, c.caCert
 		c.mu.Unlock()
+	}
+	if retired {
+		return errRootRetired
 	}
 	if caCert == nil || !trusted {
 		return i18n.Error("根证书尚未安装或系统尚未信任，请先在「抓包」页安装根证书。")
@@ -621,6 +683,8 @@ func (s *Service) captureOnLocked() error {
 		s.captureOffLocked(false)
 		return err
 	}
+	s.captureUsed()
+	s.Settle(UntilDecrypting)
 	s.em.emit(TopicCapture, TopicStatus)
 	return nil
 }
@@ -668,13 +732,7 @@ func (s *Service) startAgentLocked(set model.CaptureSettings, caPEM []byte, port
 		// not trusted, so nothing would decrypt
 		r.stop()
 		s.capUpdateCA([]byte(ready.CAPEM), ready.TrustLeaf)
-		if len(caPEM) > 0 {
-			// The root it replaces is still in the trust store (and its key
-			// may be: the agent also makes a new root when the old one is
-			// about to expire), and once ca.pem is overwritten nothing in
-			// the app could remove it any more.
-			s.dropOldRoot(caPEM)
-		}
+		s.dropReplaced(caPEM)
 		s.em.emit(TopicCapture)
 		return i18n.Error("根证书的私钥已丢失，已生成新的根证书；请在「抓包」页重新安装后再开启。")
 	}
@@ -714,11 +772,7 @@ func (s *Service) captureOffLocked(record bool) error {
 		r.stop()
 	}
 	if record && was {
-		c.mu.Lock()
-		c.set.LastDisabled = time.Now()
-		set := cloneCaptureSettings(c.set)
-		c.mu.Unlock()
-		s.capSave(set)
+		s.captureUsed()
 	}
 	s.em.emit(TopicCapture, TopicStatus)
 	return rerr
@@ -1006,12 +1060,18 @@ func (s *Service) ClearCaptureFlows(through int64) error {
 // ---- root certificate ----
 
 func (s *Service) capUpdateCA(pemb []byte, leafB64 string) {
-	c := &s.capst
 	cert, err := ca.ParsePEM(pemb)
 	if err != nil {
 		return
 	}
 	leaf, _ := agent.ParseTrustLeaf(leafB64)
+	s.setRoot(&rootCert{pem: pemb, cert: cert, leaf: leaf})
+}
+
+// setRoot has r be the root in use.
+func (s *Service) setRoot(r *rootCert) {
+	c := &s.capst
+	pemb, cert, leaf := r.pem, r.cert, r.leaf
 	os.MkdirAll(s.capDir(), 0o700)
 	fsx.WriteFile(filepath.Join(s.capDir(), captureCAFile), pemb, 0o600)
 	if leaf != nil {
@@ -1059,7 +1119,7 @@ func (s *Service) capRefreshLeaf() error {
 	}
 	s.capUpdateCA([]byte(ready.CAPEM), ready.TrustLeaf)
 	if ready.Created {
-		s.dropOldRoot(pemb)
+		s.dropReplaced(pemb)
 	}
 	s.em.emit(TopicCapture)
 	return nil
@@ -1080,199 +1140,58 @@ func (s *Service) capRefreshLeftovers() []string {
 	var keep []byte
 	if c.caCert != nil {
 		keep = c.caCert.Raw
+	} else if c.retired != nil {
+		keep = c.retired.cert.Raw
 	}
 	c.mu.Unlock()
 	got := TrustHooks.Leftovers(keep)
 	c.mu.Lock()
 	changed := !slices.Equal(c.leftovers, got)
 	c.leftovers = got
+	keyLeft := c.caCert != nil && !c.trusted
 	c.mu.Unlock()
 	if changed {
 		s.em.emit(TopicCapture)
 	}
+	if len(got) == 0 && !keyLeft { // what a removal left behind is gone too
+		s.followSettled(askKey{perm.Certificate, perm.RemoveCertificate})
+	}
 	return slices.Clone(got)
 }
 
-// RemoveCaptureLeftoverRoots deletes leftover Lanflow roots (other than
-// the active root) from the user's trust store.
-func (s *Service) RemoveCaptureLeftoverRoots() (err error) {
-	defer func() { s.logOp("capture remove leftover roots", err) }()
-	s.capLoad()
-	c := &s.capst
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	c.mu.Lock()
-	var keep []byte
-	if c.caCert != nil {
-		keep = c.caCert.Raw
-	}
-	c.mu.Unlock()
-	for _, h := range TrustHooks.Leftovers(keep) {
-		if rerr := TrustHooks.RemoveByHash(h); rerr != nil && err == nil {
-			err = rerr
-		}
-	}
-	s.capRefreshLeftovers()
-	if err != nil {
-		return fmt.Errorf(i18n.T("清理旧根证书失败：%v"), err)
-	}
-	return nil
-}
-
-// InstallCACert creates the root when there is none (or it nears expiry)
-// and asks the system to trust it.
-func (s *Service) InstallCACert() (err error) {
-	defer func() { s.logOp("capture install root", err) }()
-	s.capLoad()
-	c := &s.capst
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	c.mu.Lock()
-	pemb := c.caPEM
-	c.mu.Unlock()
-	host, _ := os.Hostname()
-	_, ready, err := s.agentStart(agent.Start{Op: "ca-ensure", CAPEM: string(pemb), Host: host})
-	if err != nil {
-		return err
-	}
-	old := pemb
-	s.capUpdateCA([]byte(ready.CAPEM), ready.TrustLeaf)
-	c.mu.Lock()
-	cert, trusted := c.caCert, c.trusted
-	c.mu.Unlock()
-	var ierr error
-	if !trusted {
-		ierr = TrustHooks.Install(cert.Raw)
-	}
-	// also when the new root could not be installed: the old one has been
-	// replaced either way
-	if ready.Created && old != nil {
-		s.dropOldRoot(old)
-	}
-	if ierr != nil {
-		s.em.emit(TopicCapture)
-		return fmt.Errorf(i18n.T("安装根证书失败：%v"), ierr)
-	}
-	c.mu.Lock()
-	c.trusted = TrustHooks.Trusted(c.trustLeaf)
-	trusted = c.trusted
-	c.mu.Unlock()
-	s.capRefreshLeftovers()
-	s.em.emit(TopicCapture)
-	if !trusted {
-		return i18n.Error("已请求安装根证书，但系统仍不信任它（可能被取消，或被设备管理策略禁止）。")
-	}
-	return nil
-}
-
-// dropOldRoot removes an old root's trust and key.
-func (s *Service) dropOldRoot(pemb []byte) {
-	if cert, err := ca.ParsePEM(pemb); err == nil {
-		TrustHooks.Remove(cert.Raw)
-	}
-	s.agentStart(agent.Start{Op: "ca-destroy", CAPEM: string(pemb)})
-}
-
-// RegenerateCA makes a new root, trusts it, removes the old one and
-// restarts decryption when it was on (docs/capture.md §6 重新生成).
-func (s *Service) RegenerateCA() (err error) {
-	defer func() { s.logOp("capture regenerate root", err) }()
-	s.capLoad()
-	c := &s.capst
-	c.opMu.Lock()
-	c.mu.Lock()
-	was, old := c.enabled, c.caPEM
-	c.mu.Unlock()
-	if was {
-		s.captureOffLocked(false)
-	}
-	host, _ := os.Hostname()
-	_, ready, err := s.agentStart(agent.Start{Op: "ca-regenerate", Host: host})
-	if err != nil {
-		c.opMu.Unlock()
-		return err
-	}
-	s.capUpdateCA([]byte(ready.CAPEM), ready.TrustLeaf)
-	c.mu.Lock()
-	cert := c.caCert
-	c.mu.Unlock()
-	ierr := TrustHooks.Install(cert.Raw)
-	if old != nil {
-		s.dropOldRoot(old)
-	}
-	c.mu.Lock()
-	c.trusted = TrustHooks.Trusted(c.trustLeaf)
-	c.mu.Unlock()
-	c.opMu.Unlock()
-	s.capRefreshLeftovers()
-	s.em.emit(TopicCapture)
-	if ierr != nil {
-		return fmt.Errorf(i18n.T("安装根证书失败：%v"), ierr)
-	}
-	if was {
-		return s.SetCapture(true)
-	}
-	return nil
-}
-
-// RemoveCACert turns decryption off, removes the root's trust and
-// deletes its key and certificate.
-func (s *Service) RemoveCACert() (err error) {
-	defer func() { s.logOp("capture remove root", err) }()
-	s.capLoad()
-	c := &s.capst
-	c.opMu.Lock()
-	defer c.opMu.Unlock()
-	return s.removeCALocked()
-}
-
-func (s *Service) removeCALocked() error {
-	c := &s.capst
-	s.captureOffLocked(true)
-	c.mu.Lock()
-	pemb, cert := c.caPEM, c.caCert
-	c.mu.Unlock()
-	if cert == nil {
-		return nil
-	}
-	if err := TrustHooks.Remove(cert.Raw); err != nil {
-		return fmt.Errorf(i18n.T("移除根证书失败：%v"), err)
-	}
-	if _, _, err := s.agentStart(agent.Start{Op: "ca-destroy", CAPEM: string(pemb)}); err != nil {
-		return err
-	}
-	for _, f := range []string{captureCAFile, captureLeafFile} {
-		os.Remove(filepath.Join(s.capDir(), f))
-	}
-	c.mu.Lock()
-	c.caPEM, c.caCert, c.trustLeaf, c.trusted = nil, nil, nil, false
-	c.mu.Unlock()
-	s.capRefreshLeftovers()
-	s.em.emit(TopicCapture)
-	return nil
-}
-
-// ExportCACert writes the root certificate (never the key) as PEM.
+// ExportCACert writes the root certificate (never the key) as PEM. Where the
+// user has to install it, this is what makes the root.
 func (s *Service) ExportCACert(path string) error {
 	s.capLoad()
 	c := &s.capst
+	if !TrustHooks.Supported {
+		if err := s.ensureRootByHand(); err != nil {
+			return err
+		}
+	}
 	c.mu.Lock()
-	pemb := c.caPEM
+	cert, retired := c.caCert, c.retired != nil
 	c.mu.Unlock()
-	if pemb == nil {
+	if retired {
+		return errRootRetired
+	}
+	if cert == nil {
 		return i18n.Error("还没有根证书。")
 	}
-	return fsx.WriteFile(path, pemb, 0o644)
+	return fsx.WriteFile(path, ca.EncodePEM(cert.Raw), 0o644)
 }
 
 // ---- background ----
 
 // captureLoop runs for the service's life: the auto-off timer (by wall
 // clock, so a sleep past the deadline turns off at wake), polling the
-// agent's records, the trust re-check and the 7-day removal.
+// agent's records, the trust re-check and deleting the key of a root that is
+// not used.
 func (s *Service) captureLoop() {
 	s.capLoad()
-	s.captureAutoRemove()
+	s.settlePending()
+	s.captureExpire()
+	s.recheckRetired()
 	s.capRefreshLeftovers()
 
 	wake := make(chan struct{}, 1)
@@ -1321,8 +1240,9 @@ func (s *Service) captureLoop() {
 		case <-wake:
 			updatePoll()
 		case <-hourly.C:
-			s.captureAutoRemove()
+			s.captureExpire()
 			s.capRecheckTrust()
+			s.recheckRetired()
 			s.capRefreshLeftovers()
 		case <-pollCh:
 			s.captureTick()
@@ -1342,7 +1262,7 @@ func (s *Service) captureTick() {
 	c.mu.Unlock()
 	if due {
 		s.SetCapture(false)
-		s.notify(Notice{Kind: "toast", Title: i18n.T("HTTPS 解密已自动关闭")})
+		s.Raise(NewNotice(EvDecryptTimeUp, i18n.T("HTTPS 解密已按时关闭"), ""))
 		return
 	}
 	if r != nil && !paused {
@@ -1379,30 +1299,8 @@ func (s *Service) capRecheckTrust() {
 	}
 }
 
-// captureAutoRemove removes trust and key seven days after the last
-// time decryption was turned off (docs/capture.md §6 自动移除).
-func (s *Service) captureAutoRemove() {
-	c := &s.capst
-	c.mu.Lock()
-	due := !c.enabled && c.caCert != nil && !c.set.LastDisabled.IsZero() && time.Since(c.set.LastDisabled) > captureRemoveAfter
-	expired := !c.enabled && c.caCert != nil && time.Now().After(c.caCert.NotAfter)
-	wait := time.Now().Before(c.removeNext)
-	c.mu.Unlock()
-	if (!due && !expired) || wait {
-		return
-	}
-	err := s.RemoveCACert()
-	c.mu.Lock()
-	c.removeFails, c.removeNext = captureRemoveBackoff(c.removeFails, err, time.Now())
-	c.mu.Unlock()
-	if err == nil {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("已移除抓包根证书"), Detail: i18n.T("解密关闭超过 7 天（或根证书已过期），根证书的信任和私钥已自动移除；下次开启时会重新生成。")})
-	}
-}
-
-// captureRemoveBackoff spaces out the retries of a failed automatic
-// removal (the system may ask for authorization each time, and the user
-// may have declined): 2 h, 4 h, … up to a day.
+// captureRemoveBackoff spaces out the retries of deleting the key that
+// failed: 2 h, 4 h, … up to a day.
 func captureRemoveBackoff(fails int, err error, now time.Time) (int, time.Time) {
 	if err == nil {
 		return 0, time.Time{}
@@ -1532,15 +1430,18 @@ func (s *Service) captureWatch(r *captureRun) {
 	c.err = i18n.T("解密进程多次意外退出，已关闭解密。")
 	c.mu.Unlock()
 	s.captureOffLocked(true)
-	s.notify(Notice{Kind: "error", Title: i18n.T("HTTPS 解密已关闭"), Detail: i18n.T("解密进程多次意外退出，已关闭解密并恢复原有分流。")})
+	s.Raise(NewNotice(EvDecryptCrashed, i18n.T("HTTPS 解密已关闭"), i18n.T("解密进程反复退出，已恢复原有分流。")))
 }
 
 func (s *Service) captureShutdown() {
 	c := &s.capst
 	c.mu.Lock()
-	r := c.run
+	r, was := c.run, c.enabled
 	c.run, c.enabled = nil, false
 	c.mu.Unlock()
+	if was {
+		s.captureUsed()
+	}
 	if r != nil {
 		r.stop()
 	}
@@ -1604,8 +1505,7 @@ func (s *Service) ExportHAR(path string, withBodies bool) error {
 		return err
 	}
 	if skipped > 0 {
-		s.notify(Notice{Kind: "toast", Title: i18n.T("HAR 已导出，部分记录缺失"),
-			Detail: i18n.Tf("有 %d 条记录在导出时已不在抓包缓冲区中（被更新的记录挤出或已清空），未写入文件。", skipped)})
+		s.Raise(NewNotice(EvHARPartial, i18n.Tn(skipped, "HAR 已导出，少了 %d 条", skipped), i18n.T("导出时它们已被清掉。")).About(path))
 	}
 	return nil
 }

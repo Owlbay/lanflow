@@ -25,7 +25,7 @@ type coresUI struct {
 	releases    map[string][]model.CoreRelease
 	loading     bool
 	loadErr     string
-	busy        string // version a 使用 / 删除 job runs for ("" = none)
+	busy        string // coreKey of what a 使用 / 删除 job runs for ("" = none)
 
 	// installed is API.InstalledCores (which looks at the files), read
 	// again only when TopicCores or TopicCoreDownload says it changed.
@@ -83,6 +83,7 @@ func activeInstalled(list []model.InstalledCore) (model.InstalledCore, bool) {
 func (p *Page) coreVersionSection(c *ui.Context, s model.Settings, st model.Status) {
 	e := p.e
 	dl := e.API.CoreDownload()
+	held := p.coresHeld()
 	installed := p.installedCores()
 	active, hasActive := activeInstalled(installed)
 	p.mu.Lock()
@@ -125,7 +126,7 @@ func (p *Page) coreVersionSection(c *ui.Context, s model.Settings, st model.Stat
 					return
 				}
 				if latest != "" {
-					env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.Tf("更新到 %s", latest), OnClick: func() { p.updateCore(latest) }})
+					env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.Tf("更新到 %s", latest), Disabled: held, OnClick: func() { p.updateCore(latest) }})
 				}
 				label := i18n.T("检查更新")
 				if p.checking {
@@ -135,10 +136,15 @@ func (p *Page) coreVersionSection(c *ui.Context, s model.Settings, st model.Stat
 			})
 		})
 		for _, ic := range installed {
-			p.installedRow(c, ic, dl.Active, len(installed) >= 2)
+			if ic.Waiting && !ic.Active {
+				p.waitingCoreRow(c, ic, held)
+			}
+		}
+		for _, ic := range installed {
+			p.installedRow(c, ic, held, len(installed) >= 2)
 		}
 		e.Kit.Row(c, "", "", func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("安装其他版本…"), Disabled: dl.Active, OnClick: func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("安装其他版本…"), Disabled: held, OnClick: func() {
 				p.cores.installOpen = true
 				p.cores.channel = channelIndex(s.CoreChannel)
 				p.loadReleases(channelKeys[p.cores.channel], false)
@@ -165,7 +171,7 @@ func channelIndex(channel string) int {
 
 // installedRow is one installed version: name, channel, date and size,
 // with 使用 / 删除. The one in use is marked where there are several.
-func (p *Page) installedRow(c *ui.Context, ic model.InstalledCore, downloading, several bool) {
+func (p *Page) installedRow(c *ui.Context, ic model.InstalledCore, held, several bool) {
 	e := p.e
 	name := ic.Version
 	if ic.Bundled {
@@ -181,7 +187,15 @@ func (p *Page) installedRow(c *ui.Context, ic model.InstalledCore, downloading, 
 	if ic.Size > 0 {
 		parts = append(parts, env.FmtBytes(ic.Size))
 	}
-	busy := p.cores.busy != "" || downloading
+	version := ic.Version
+	if ic.Bundled {
+		version = ""
+	}
+	use := env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("使用"), Disabled: held, OnClick: func() { p.useCore(version) }}
+	if n := e.CoreNote(ic); n.Waiting && !ic.Waiting {
+		parts = []string{n.Text} // for the password: another click calls it off
+		use.Disabled, use.Busy, use.OnClick = false, true, n.OnTap
+	}
 	e.Kit.Row(c.Key("core-"+ic.Version+boolKey(ic.Bundled)), name, strings.Join(parts, " · "), func() {
 		if ic.Active {
 			if several {
@@ -189,16 +203,12 @@ func (p *Page) installedRow(c *ui.Context, ic model.InstalledCore, downloading, 
 			}
 			return
 		}
-		version := ic.Version
-		if ic.Bundled {
-			version = ""
-		}
 		ui.Row(c).Gap(8).Children(func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("使用"), Disabled: busy, OnClick: func() { p.useCore(version) }})
+			env.Button(c, use)
 			if !ic.Bundled {
-				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("删除"), Disabled: busy, OnClick: func() {
+				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("删除"), Disabled: held, OnClick: func() {
 					e.Confirm(i18n.Tf("删除内核 %s？", ic.Version), i18n.T("需要时可以重新安装。"), i18n.T("删除"), true, func() {
-						p.coreJob(ic.Version, func() error { return e.API.RemoveCore(ic.Version) }, i18n.Tf("已删除内核 %s", ic.Version))
+						p.removeCore(ic.Version)
 					})
 				}})
 			}
@@ -213,41 +223,84 @@ func boolKey(b bool) string {
 	return ""
 }
 
-// useCore switches to version ("" = bundled). With the TUN helper
-// installed the new binary has to be registered with it, which asks for
-// administrator rights, so the user is told first.
+// useCore switches to version ("" = bundled). With TUN on, the user agrees to
+// it first (env.SwitchCore).
 func (p *Page) useCore(version string) {
 	e := p.e
-	label := version
-	if label == "" {
-		label = i18n.T("内置")
-	}
-	ok := i18n.Tf("已切换到内核 %s", label)
+	ok := i18n.Tf("已切换到内核 %s", version)
 	if version == "" {
 		ok = i18n.T("已恢复内置内核")
 	}
-	run := func() {
-		p.coreJob(label, func() error { return e.API.UseCore(version) }, ok)
-	}
-	if !e.API.TUNHelperInstalled() {
-		run()
-		return
-	}
-	e.Confirm(i18n.T("切换内核"), i18n.T("会请求一次管理员权限，然后重新启动内核；系统代理保持不变。"), i18n.T("切换"), false, run)
+	e.SwitchCore(coreKey(version), func() (string, error) { return version, e.API.UseCore(version) }, p.coreBusy(version), p.coreSwitched(ok))
 }
 
-// coreJob runs one 使用 / 删除 job, marking the list busy meanwhile.
-func (p *Page) coreJob(version string, job func() error, ok string) {
-	p.cores.busy = version
-	p.e.Then(job, func(err error) {
+// coreBusy is Env.SwitchCore's busy for a click on version.
+func (p *Page) coreBusy(version string) func(on bool) {
+	return func(on bool) {
 		p.cores.busy = ""
+		if on {
+			p.cores.busy = coreKey(version)
+		}
+	}
+}
+
+// coresHeld reports whether a core is downloaded, removed or switched to, or
+// the user asked about that, from wherever: nothing here begins another switch.
+func (p *Page) coresHeld() bool {
+	return p.cores.busy != "" || p.e.API.CoreDownload().Active || p.e.CoreBusy()
+}
+
+// coreKey is coresUI.busy for the core of version, "" for the bundled one.
+func coreKey(version string) string {
+	if version == "" {
+		return "bundled"
+	}
+	return version
+}
+
+// coreSwitched tells how a switch of the core ended; ok is what is said when it
+// went well, out of sight of the list.
+func (p *Page) coreSwitched(ok string) func(err error) {
+	return p.coreEnded(i18n.T("内核没有切换"), ok)
+}
+
+// coreEnded is coreSwitched with failed, the title of one that did not go well.
+func (p *Page) coreEnded(failed, ok string) func(err error) {
+	done := p.sayAway(ok)
+	return func(err error) {
 		p.installedStale().Mark() // the list changed, announced or not
 		if err != nil {
-			p.e.Toast(err.Error(), true)
-		} else if ok != "" {
-			p.e.Toast(ok, false)
+			p.e.Failed(failed, err)
+		} else {
+			done()
 		}
+	}
+}
+
+// removeCore deletes version, marking the list busy meanwhile.
+func (p *Page) removeCore(version string) {
+	p.cores.busy = coreKey(version)
+	ended := p.coreEnded(i18n.T("内核没有删除"), i18n.Tf("已删除内核 %s", version))
+	p.e.Then(func() error { return p.e.API.RemoveCore(version) }, func(err error) {
+		p.cores.busy = ""
+		ended(err)
 	})
+}
+
+// waitingCoreRow is the core the automatic update has downloaded and left for
+// the user to switch to, as TUN is on.
+func (p *Page) waitingCoreRow(c *ui.Context, ic model.InstalledCore, held bool) {
+	n := p.e.CoreNote(ic)
+	switch {
+	case n.Waiting:
+	case !held:
+		n.OnTap = func() { p.useCore(ic.Version) }
+	case n.Busy || p.cores.busy == coreKey(ic.Version):
+		n.Busy = true
+	default:
+		n = env.PermissionNote{} // something else is under way, which shows where it does
+	}
+	p.e.PermissionRow(c, i18n.Tf("新内核 %s 已下载", ic.Version), n, nil)
 }
 
 // coreUpdateSection holds the update settings.
@@ -274,7 +327,14 @@ func (p *Page) coreUpdateSection(c *ui.Context, s model.Settings) {
 			p.mu.Unlock()
 			p.save(s, "", nil)
 		})
-		p.switchRow(c, i18n.T("自动安装更新"), i18n.T("装好后自动切换，保留旧版本"), s.CoreAutoInstall, func(v bool) {
+		install := i18n.T("装好后自动切换，保留旧版本")
+		switch {
+		case s.CorePath != "" && s.CoreVersion == "": // a file of the user's own stays
+			install = i18n.T("只下载，由你切换")
+		case s.TUN:
+			install = i18n.T("TUN 开着时只下载，由你切换")
+		}
+		p.switchRow(c, i18n.T("自动安装更新"), install, s.CoreAutoInstall, func(v bool) {
 			s.CoreAutoInstall = v
 			p.save(s, "", nil)
 		})
@@ -306,7 +366,7 @@ func (p *Page) loadReleases(channel string, refresh bool) {
 	})
 }
 
-// installDialog is 「安装其他版本…」: a channel segmented control and the
+// installDialog is 「安装其他版本…」: a channel segmented control, 刷新 and the
 // releases of that channel with dates and notes, each with 安装.
 func (p *Page) installDialog(c *ui.Context) {
 	e := p.e
@@ -317,28 +377,27 @@ func (p *Page) installDialog(c *ui.Context) {
 	dl := e.API.CoreDownload()
 	channel := channelKeys[cu.channel]
 	loading, loadErr := cu.loading, cu.loadErr
-	env.Dialog(c.Key("install-core"), &cu.installOpen, env.DialogOptions{Title: i18n.T("安装其他版本"), Width: 560},
-		func() {
-			k := env.Tokens(c)
+	env.Dialog(c.Key("install-core"), &cu.installOpen, env.DialogOptions{Title: i18n.T("安装其他版本"), Width: env.DialogWideWidth}, func() {
+		env.DialogFields(c, 12, func() {
 			env.Segment(c.Key("core-channel"), i18n.Options(channelNames...), cu.channel, func(i int) {
 				cu.channel = i
 				p.loadReleases(channelKeys[i], false)
 			}).Label(i18n.T("更新通道")).AlignSelf(ui.Start)
-			list := cu.releases[channel]
 			if channel == model.CoreChannelAlpha {
 				dialogNote(c, i18n.T("预发布随最新提交构建，可能不稳定；版本号是提交哈希。"))
 			}
 			if dl.Active {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-					env.Spinner(c, 14, i18n.T("正在更新内核"))
-					dialogNote(c, env.CoreDownloadText(dl))
-				})
+				dialogStatus(c, env.CoreDownloadText(dl))
 				if dl.Total > 0 {
 					env.Progress(c, min(1, float64(dl.Bytes)/float64(dl.Total)), i18n.T("下载进度"))
 				}
 			} else if dl.Error != "" {
 				errorText(c, dl.Error)
 			}
+			env.RowGroup(c.Key("refresh"), func() {
+				env.RowAction(c, env.Btn{Label: i18n.T("刷新"), Busy: loading, Disabled: dl.Active, OnClick: func() { p.loadReleases(channel, true) }})
+			})
+			list := cu.releases[channel]
 			switch {
 			case loadErr != "":
 				errorText(c, loadErr)
@@ -347,29 +406,18 @@ func (p *Page) installDialog(c *ui.Context) {
 			case len(list) == 0:
 				dialogNote(c, i18n.T("没有可用的版本"))
 			default:
-				env.Frame(c, ui.Scroll(c.Key("core-releases"))).MaxHeight(env.DialogMaxHeight(c, 200)).MinHeight(0).Shrink(1).Children(func() {
-					ui.Column(c).Shrink(0).Dividers(1, k.Hair).Children(func() {
-						for _, r := range list {
-							p.releaseRow(c, r, dl.Active)
-						}
-					})
+				env.Frame(c, ui.Column(c.Key("core-releases"))).Shrink(0).Clip().Dividers(1, env.Tokens(c).FloatHair).Children(func() {
+					for _, r := range list {
+						p.releaseRow(c, r, p.coresHeld())
+					}
 				})
 			}
-		},
-		func() {
-			label := i18n.T("刷新")
-			if loading {
-				label = i18n.T("读取中…")
-			}
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: label, Disabled: loading || dl.Active,
-				OnClick: func() { p.loadReleases(channel, true) }})
-			ui.Spacer(c)
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭"), OnClick: func() { cu.installOpen = false }})
 		})
+	}, nil)
 }
 
 // releaseRow is one release: version, date, notes excerpt and 安装.
-func (p *Page) releaseRow(c *ui.Context, r model.CoreRelease, downloading bool) {
+func (p *Page) releaseRow(c *ui.Context, r model.CoreRelease, held bool) {
 	e, k := p.e, env.Tokens(c)
 	ui.Row(c.Key("rel-"+r.Version)).Gap(12).Padding(10, 12).AlignItems(ui.Start).Children(func() {
 		ui.Column(c).Gap(4).Grow(1).Shrink(1).MinWidth(0).Children(func() {
@@ -390,9 +438,10 @@ func (p *Page) releaseRow(c *ui.Context, r model.CoreRelease, downloading bool) 
 			e.Kit.Tag(c, i18n.T("已安装"), "green")
 			return
 		}
-		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("安装"), Disabled: downloading, OnClick: func() {
+		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("安装"), Disabled: held, OnClick: func() {
 			var list []model.CoreRelease
 			listed := false
+			done := p.sayAway(i18n.Tf("内核 %s 已安装，可在列表中点「使用」切换", r.Version))
 			e.Then(func() error {
 				if err := e.API.InstallCore(r.Channel, r.Version); err != nil {
 					return err
@@ -406,13 +455,13 @@ func (p *Page) releaseRow(c *ui.Context, r model.CoreRelease, downloading bool) 
 			}, func(err error) {
 				p.installedStale().Mark()
 				if err != nil {
-					e.Toast(err.Error(), true)
+					e.Failed(i18n.T("内核没有安装"), err)
 					return
 				}
 				if listed {
 					p.cores.releases[r.Channel] = list
 				}
-				e.Toast(i18n.Tf("内核 %s 已安装，可在列表中点「使用」切换", r.Version), false)
+				done()
 			})
 		}})
 	})

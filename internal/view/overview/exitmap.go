@@ -382,13 +382,13 @@ func (p *Page) probe() {
 	p.mu.Lock()
 	p.probing = true
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("没能探测出口"), func() error {
 		err := p.e.API.ProbeExits()
 		p.mu.Lock()
 		p.probing = false
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 // exitDraw is an exit of this frame: its route, where its marker glides,
@@ -608,12 +608,17 @@ func mark(fr *mapFrame, x, y float32, col ui.Color, vis float32) {
 // then the time zone's city, not a measurement.
 func (p *Page) youUnknown(c *ui.Context) {
 	n := p.e.API.NetInfo()
-	if n.PublicIPStatus != "failed" {
+	why := n.PublicIPError
+	switch n.PublicIPStatus {
+	case "failed":
+	case model.PublicIPUnderVPN:
+		why = i18n.T("VPN 连接时无法检测")
+	default:
 		return
 	}
 	tip := i18n.T("地图上的「你」按系统时区推测")
-	if n.PublicIPError != "" {
-		tip += "\n" + n.PublicIPError
+	if why != "" {
+		tip += "\n" + why
 	}
 	env.Text(c, env.TextCaption, i18n.T("你的位置：未知")).TextColor(env.Tokens(c).Muted).SingleLine().Shrink(1).Tooltip(tip)
 }

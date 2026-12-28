@@ -94,6 +94,41 @@ func tokenContrast(t *testing.T, dark, high bool) {
 		check("MarkText on Mark on "+bg, k.MarkText, k.Mark.Over(on))
 		least(3, "Focus on "+bg, k.Focus, on)
 	}
+	// What floats over the page, and the buttons on it and on a banner.
+	// Muted is too faint on a button's ground in the dark: it is not put there.
+	for bg, on := range map[string]ui.Color{"Float": k.Float, "FloatSunk": k.FloatSunk, "FloatField": k.FloatField} {
+		for name, text := range map[string]ui.Color{
+			"Text": k.Text, "Muted": k.Muted, "Nav": k.Nav, "AccentText": k.AccentText,
+			"OkText": k.OkText, "WarnText": k.WarnText, "BadText": k.BadText,
+		} {
+			check(name+" on "+bg, text, on)
+			// In the light FloatSunk is Bg, with the same faint pairs.
+			if dark || bg != "FloatSunk" || !slices.Contains(faintOn[dark][name], "Bg+Hover") {
+				check(name+" on "+bg+"+Hover", text, k.Hover.Over(on))
+			}
+		}
+		least(3, "Focus on "+bg, k.Focus, on)
+	}
+	check("Placeholder on FloatField", k.Placeholder, k.FloatField)
+	check("Placeholder on FloatSunk", k.Placeholder, k.FloatSunk)
+	for bg, on := range map[string]ui.Color{"FloatTrack": k.FloatTrack, "SunkTrack": k.SunkTrack} {
+		check("Text on "+bg, k.Text, on)
+		check("Text on "+bg+"+Hover", k.Text, k.Hover.Over(on))
+	}
+	for bg, on := range map[string]ui.Color{"AccentSoft": k.AccentSoft, "WarnSoft": k.WarnSoft, "BadSoft": k.BadSoft} {
+		check("Text on "+bg, k.Text, on)
+		check("Text on BannerTrack on "+bg, k.Text, k.BannerTrack.Over(on))
+		check("Text on BannerTrack+Hover on "+bg, k.Text, k.Hover.Over(k.BannerTrack.Over(on)))
+	}
+	if high {
+		for name, col := range map[string]ui.Color{"FloatHair": k.FloatHair, "SunkHair": k.SunkHair} {
+			least(3, name+" on Float", col, k.Float)
+			least(3, name+" on FloatSunk", col, k.FloatSunk)
+		}
+	} else if dark && (k.Float == k.Card || k.FloatHair == k.Float || k.SunkHair == k.FloatSunk) {
+		t.Errorf("what floats is not told from a card: Float %v, Card %v", k.Float, k.Card)
+	}
+
 	check("Text on Thumb", k.Text, k.Thumb)
 	check("AccentText on AccentSoft", k.AccentText, k.AccentSoft)
 	check("OkText on OkSoft", k.OkText, k.OkSoft)
@@ -103,7 +138,7 @@ func tokenContrast(t *testing.T, dark, high bool) {
 	check("OnAccent on Accent+FillHover", k.OnAccent, k.FillHover.Over(k.Accent))
 	check("OnDanger on BadFill", k.OnDanger, k.BadFill)
 	check("OnDanger on BadFill+FillHover", k.OnDanger, k.FillHover.Over(k.BadFill))
-	check("OnToast on Toast", k.OnToast, k.Toast)
+	check("OnTip on Tip", k.OnTip, k.Tip)
 	check("Placeholder on Card", k.Placeholder, k.Card)
 	check("Placeholder on Track", k.Placeholder, k.Track)
 
@@ -161,7 +196,7 @@ func tokenContrast(t *testing.T, dark, high bool) {
 	check("theme AccentText on Accent", th.AccentText, th.Accent)
 	check("theme AccentText on AccentHover", th.AccentText, th.AccentHover)
 	check("theme InverseText on Inverse", th.InverseText, th.Inverse)
-	if th.Focus != k.Focus || th.AccentText != k.OnAccent || th.InverseText != k.OnToast {
+	if th.Focus != k.Focus || th.AccentText != k.OnAccent || th.InverseText != k.OnTip {
 		t.Errorf("the theme's Focus %v, AccentText %v and InverseText %v are not the tokens'", th.Focus, th.AccentText, th.InverseText)
 	}
 }

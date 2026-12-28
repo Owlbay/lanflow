@@ -75,6 +75,10 @@ func (s *memSecrets) Get(key string) ([]byte, error) {
 	return v, nil
 }
 
+// Ask is a user who allows everything.
+func (s *memSecrets) Ask(key string) ([]byte, error)        { return s.Get(key) }
+func (s *memSecrets) AskSet(key string, value []byte) error { return s.Set(key, value) }
+
 func (s *memSecrets) Set(key string, value []byte) error {
 	if err := s.fail["set"]; err != nil {
 		return err

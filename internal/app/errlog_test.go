@@ -1,15 +1,20 @@
 package app
 
 import (
+	"context"
 	"errors"
+	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"lanflow/internal/applog"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 )
 
 // TestCoreExitRecordedByLanguage: the same with the texts a core exit has in
@@ -93,7 +98,7 @@ func TestCoreExitRecorded(t *testing.T) {
 
 func TestErrorLogLinesRecorded(t *testing.T) {
 	h := newHarness(t, nil)
-	h.s.notify(Notice{Kind: "error", Title: "订阅更新失败", Detail: "https://a.example/s?token=abc 超时"})
+	h.s.Raise(NewNotice(EvSubFailed, "订阅更新失败", "").Because(errors.New("https://a.example/s?token=abc 超时")))
 	rs := h.s.elog.Recent(0)
 	if len(rs) != 1 || rs[0].Kind != model.ErrorKindError || strings.Contains(rs[0].Message, "token=abc") {
 		t.Fatalf("records = %+v", rs)
@@ -121,11 +126,93 @@ func TestBackgroundPanicRecorded(t *testing.T) {
 	defer s2.Shutdown()
 	var found bool
 	for _, n := range s2.TakeNotices() {
-		if n.Kind == "crash-report" && strings.Contains(n.Detail, "loop broke") {
+		if n.Event == EvCrashReport && strings.Contains(n.Raw, "loop broke") {
 			found = true
 		}
 	}
 	if !found {
 		t.Fatal("no crash-report notice at the next start")
 	}
+}
+
+// Failures in the background are recorded once each, not at every retry.
+func TestBackgroundFailuresRecorded(t *testing.T) {
+	recorded := func(h *harness, part string) (n int) {
+		for _, r := range h.s.elog.Recent(0) {
+			if strings.Contains(r.Message, part) {
+				n++
+			}
+		}
+		return n
+	}
+	t.Run("content that does not work", func(t *testing.T) {
+		h, _ := failingSub(t)
+		updatesAgain(h)
+		h.prof.fetched = profile.Fetched{Data: []byte("proxies: [bad]\n")}
+		h.core.validateErr = errors.New("proxy 'xx' not found")
+		h.s.runAutoUpdates()
+		if n := recorded(h, "proxy 'xx' not found"); n != 1 {
+			t.Fatalf("%d records: %+v", n, h.s.elog.Recent(0))
+		}
+	})
+	t.Run("a synced subscription", func(t *testing.T) {
+		h, _ := failingSub(t)
+		cur, _ := h.store.Current()
+		h.s.downloadSynced(cur.ID)
+		if n := recorded(h, "connection refused"); n != 1 {
+			t.Fatalf("%d records: %+v", n, h.s.elog.Recent(0))
+		}
+	})
+	t.Run("the same at every retry", func(t *testing.T) {
+		h, clock := failingSub(t)
+		for i := range 3 {
+			clock.pass(6 * time.Hour)
+			h.s.runAutoUpdates()
+			if n, _ := h.s.standing(EvSubFailed); n.Count != i+1 {
+				t.Fatalf("retry %d: %+v", i, n)
+			}
+		}
+		if n := recorded(h, "connection refused"); n != 1 {
+			t.Fatalf("%d records: %+v", n, h.s.elog.Recent(0))
+		}
+		h.prof.mu.Lock()
+		h.prof.fetchErr = errors.New("HTTP 403")
+		h.prof.mu.Unlock()
+		clock.pass(6 * time.Hour)
+		h.s.runAutoUpdates()
+		if n := recorded(h, "HTTP 403"); n != 1 {
+			t.Fatalf("%d records of another failure", n)
+		}
+	})
+	t.Run("two at times of their own", func(t *testing.T) {
+		h, clock := failingSub(t)
+		h.s.d.prof = failingURL{h.prof, ""}
+		h.s.runAutoUpdates()
+		clock.pass(30 * time.Minute)
+		_, err := h.store.Put(model.Subscription{Name: "乙机场", Source: "url", URL: "https://b.example.com/b", AutoUpdateHours: 12})
+		must(t, err)
+		for range 6 * 24 * 3 {
+			h.s.runAutoUpdates()
+			clock.pass(10 * time.Minute)
+		}
+		stands(t, h, EvSubStale)
+		for _, site := range []string{"//example.com/", "//b.example.com/"} { // the rest of a link is not recorded
+			if n := recorded(h, site); n != 1 {
+				t.Errorf("%d records of %s: %+v", n, site, h.s.elog.Recent(0))
+			}
+		}
+	})
+}
+
+// failingURL fails to download url, or everything, saying which.
+type failingURL struct {
+	*fakeProf
+	url string
+}
+
+func (p failingURL) Fetch(ctx context.Context, c *http.Client, url, ua string) (profile.Fetched, error) {
+	if p.url == "" || p.url == url {
+		return profile.Fetched{}, fmt.Errorf("Get %q: connection refused", url)
+	}
+	return p.fakeProf.Fetch(ctx, c, url, ua)
 }

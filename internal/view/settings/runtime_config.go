@@ -58,7 +58,6 @@ func runtimeSource(src string) string {
 }
 
 func (p *Page) runtimeDialog(c *ui.Context, _ *ui.Theme) {
-	e := p.e
 	d := &p.rt
 	if !d.open {
 		if len(d.lines) > 0 {
@@ -67,49 +66,55 @@ func (p *Page) runtimeDialog(c *ui.Context, _ *ui.Theme) {
 		return
 	}
 	k := env.Tokens(c)
-	env.Dialog(c.Key("runtime"), &d.open, env.DialogOptions{Title: i18n.T("运行时配置"), Width: 620, Expanded: &p.dlgFull},
-		func() {
-			_, h := dialogSize(c, 620, 480, p.dlgFull)
-			h = max(h-80, 120)
-			if d.loading {
-				env.Frame(c, ui.Scroll(c)).Height(h).Padding(8, 12).Background(k.Track).Children(func() {
-					ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
-						env.Spinner(c, 14, i18n.T("正在合成…"))
-						env.Text(c, env.TextCaption, i18n.T("正在合成…")).TextColor(k.Muted)
-					})
-				})
-				return
+	o := env.DialogOptions{Title: i18n.T("运行时配置"), Width: env.DialogWideWidth, Expanded: &p.dlgFull}
+	if len(d.lines) > 0 {
+		o.Copy = func() string {
+			var b strings.Builder
+			for _, l := range d.lines {
+				b.WriteString(l.Text + "\n")
 			}
-			if d.err != "" {
-				env.LongText(c, d.err, false).TextColor(k.BadText).Role(ui.RoleAlert).Height(h)
-				return
-			}
-			// A virtual list: only the lines in view are built. A
-			// subscription with ten thousand rules made thirty thousand
-			// elements a frame as a plain scroll of rows.
-			lines := d.lines
-			size, _ := env.TextStyle(c, env.TextCaption)
-			list := ui.List(c.Key("runtime-lines"), &d.list, len(lines), func(i int) {
-				l := lines[i]
+			return b.String()
+		}
+	}
+	env.Dialog(c.Key("runtime"), &d.open, o, func() {
+		if d.err != "" {
+			env.LongText(c, d.err, false).TextColor(k.BadText).Role(ui.RoleAlert)
+			return
+		}
+		h := codeHeight(c, 480, 150, p.dlgFull)
+		if d.loading {
+			env.Frame(c, ui.Column(c)).Height(h).Shrink(1).MinHeight(0).Padding(8, 12).Background(env.Groove(c)).Children(func() {
+				dialogStatus(c, i18n.T("正在合成…"))
+			})
+			return
+		}
+		// A virtual list: only the lines in view are built. A
+		// subscription with ten thousand rules made thirty thousand
+		// elements a frame as a plain scroll of rows.
+		lines := d.lines
+		size, _ := env.TextStyle(c, env.TextCaption)
+		phone := env.FormOf(c) == env.FormPhone
+		above := phone || env.TextScale(c) >= 1.5 // no room for the source beside a line
+		source := func(l model.RuntimeLine) ui.Element {
+			return env.Text(c, env.TextMini, runtimeSource(l.Source)).TextColor(k.Muted).Unselectable()
+		}
+		list := ui.List(c.Key("runtime-lines"), &d.list, len(lines), func(i int) {
+			l := lines[i]
+			ui.Column(c).Children(func() {
+				if above && l.Source != "" {
+					source(l).Padding(6, 10, 0, 10)
+				}
 				ui.Row(c).Gap(12).MinHeight(20).PaddingX(10).Children(func() {
-					ui.Text(c, l.Text).Font("monospace").FontSize(size).NoWrap().Grow(1).PreserveSpaces()
-					if l.Source != "" {
-						env.Text(c, env.TextMini, runtimeSource(l.Source)).TextColor(k.Muted).Unselectable()
+					text := ui.Text(c, l.Text).Font("monospace").FontSize(size).Grow(1).PreserveSpaces()
+					if !phone {
+						text.NoWrap()
+					}
+					if !above && l.Source != "" {
+						source(l)
 					}
 				})
-			}).Height(h).Shrink(1).MinHeight(120).Padding(8, 0).Background(k.Track).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
-			env.Frame(c, list)
-		},
-		func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("复制"), Disabled: len(d.lines) == 0, OnClick: func() {
-				var b strings.Builder
-				for _, l := range d.lines {
-					b.WriteString(l.Text + "\n")
-				}
-				c.WriteClipboard(b.String())
-				e.Toast(i18n.T("已复制"), false)
-			}})
-			ui.Spacer(c)
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭"), OnClick: func() { d.open = false }})
-		})
+			})
+		}).Height(h).Shrink(1).MinHeight(0).Padding(8, 0).Background(env.Groove(c)).Selectable().KeepScrollbars(true).Label(i18n.T("运行时配置"))
+		env.Frame(c, list)
+	}, nil)
 }

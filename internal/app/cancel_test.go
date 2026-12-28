@@ -74,13 +74,13 @@ func returnsNil(t *testing.T, ch <-chan error) {
 	}
 }
 
-// returnsCancelled waits for the TestAllDelays of run that was cancelled.
+// returnsCancelled waits for the delay test of run that was cancelled.
 func returnsCancelled(t *testing.T, ch <-chan error) {
 	t.Helper()
 	select {
 	case err := <-ch:
 		if err != ErrDelayTestsCancelled {
-			t.Fatalf("a cancelled TestAllDelays returned %v", err)
+			t.Fatalf("a cancelled test returned %v", err)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("still not back a second after the cancel")
@@ -554,7 +554,7 @@ func TestCancelStartAfterCrash(t *testing.T) {
 		t.Fatalf("started %d times more", n-starts)
 	}
 	for _, n := range h.s.TakeNotices() {
-		if n.Kind == "toast" || n.Kind == "core-crash" {
+		if n.Key == "conn" && !n.Resolved {
 			t.Fatalf("notice %+v", n)
 		}
 	}
@@ -892,14 +892,18 @@ func TestCancelOverlappingDelayTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	select {
-	case err := <-all: // nil if the result was its own
-		if err != nil && err != ErrDelayTestsCancelled {
-			t.Fatal(err)
+	case err := <-all: // nil if the result was its own, and else the group's
+		if err != nil {
+			returnsNil(t, group)
+			if err != ErrDelayTestsCancelled {
+				t.Fatal(err)
+			}
+		} else {
+			returnsCancelled(t, group)
 		}
 	case <-time.After(time.Second):
 		t.Fatal("still not back a second after the cancel")
 	}
-	returnsNil(t, group)
 	wantDelay(t, h, names[0], 60)
 	record(h, names[0], 0)
 	wantDelay(t, h, names[0], 60)

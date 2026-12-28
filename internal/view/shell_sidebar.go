@@ -1,6 +1,6 @@
 // The navigation beside the page: the sidebar, on a tablet held upright the
-// rail in its place — the search button, the page groups, the status under
-// them — and the page shortcuts.
+// rail in its place — the search button and the bell (messages.go), the page
+// groups, the status under them — and the page shortcuts.
 
 package view
 
@@ -115,7 +115,15 @@ func (s *Shell) sideNav(c *ui.Context, st model.Status) {
 	ui.Column(c.Key("sb")).Width(env.NavWidth(c)).Shrink(0).Children(func() {
 		s.navTop(c, tablet)
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).PaddingStart(start).PaddingEnd(end).Children(func() {
-			s.searchButton(c, rail)
+			if rail {
+				s.searchButton(c, rail)
+				ui.Row(c).Shrink(0).Justify(ui.Center).PaddingTop(4).Children(func() { s.bellButton(c) })
+			} else {
+				ui.Row(c).Shrink(0).Gap(4).AlignItems(ui.Center).Children(func() {
+					s.searchButton(c, rail)
+					s.bellButton(c)
+				})
+			}
 			// One stop of Tab, in which the arrows move the focus.
 			ui.Column(c).Grow(1).Basis(0).MinHeight(0).Gap(8).PaddingTop(12).Role(ui.RoleNavigation).Label(i18n.T("页面")).
 				FocusGroup(ui.Vertical).Children(func() { s.navItems(c, st) })
@@ -178,7 +186,7 @@ func (s *Shell) searchButton(c *ui.Context, rail bool) {
 		return
 	}
 	btn := ui.ButtonBase(c.Key("sb:search")).Row().MinHeight(sz.Control).Padding(4, 12).Gap(8).
-		Radius(env.RadiusFull).AlignItems(ui.Center).Shrink(0).Label(i18n.T("全局搜索")).Cursor(ui.CursorPointer).
+		Radius(env.RadiusFull).AlignItems(ui.Center).Grow(1).Shrink(1).Basis(0).MinWidth(0).Label(i18n.T("全局搜索")).Cursor(ui.CursorPointer).
 		Background(k.Track).TextColor(k.Muted).OnClick(s.OpenSearch)
 	hoverGround(c, btn, env.RadiusFull)
 	btn.Children(func() {

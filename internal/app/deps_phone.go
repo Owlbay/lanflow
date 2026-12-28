@@ -3,13 +3,17 @@ package app
 import (
 	"context"
 	"net/http"
+	"net/netip"
 	"runtime"
+	"slices"
 	"time"
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/locate"
 	"lanflow/internal/netx"
 	"lanflow/internal/platform/helper"
+	"lanflow/internal/platform/netinfo"
 	"lanflow/internal/platform/sysproxy"
 	"lanflow/internal/platform/tunnel"
 )
@@ -19,9 +23,8 @@ import (
 // TUN helper. A variable so that tests on a desktop can play a phone.
 var onPhone = func() bool { return runtime.GOOS == "ios" || runtime.GOOS == "android" }
 
-// onAndroid reports whether this build runs on Android, whose app does not
-// start the core on its own (the core is the VPN: the user turns it on) and
-// has per-app routing and battery strategies. A variable, as onPhone.
+// onAndroid reports whether this build runs on Android, which has per-app
+// routing and battery strategies. A variable, as onPhone.
 var onAndroid = func() bool { return runtime.GOOS == "android" }
 
 // phoneDeps adapts the desktop dependencies to a phone: the core runs in
@@ -33,6 +36,7 @@ var onAndroid = func() bool { return runtime.GOOS == "android" }
 // The VPN plays the part of the helper: TUN is always available, and the
 // exec and helper runners are one and the same, the VPN's.
 func phoneDeps(d deps, t tunnel.Tunnel) deps {
+	d.directProbe = phoneProbe(t, d.routeTo) // the leak check goes without routeTo, below
 	d.core = phoneCore{t}
 	d.sys = phoneSysProxy{}
 	d.dns = nil
@@ -46,10 +50,24 @@ func phoneDeps(d deps, t tunnel.Tunnel) deps {
 	d.vpnDetect = nil
 	d.tsDetect = nil
 	d.fileIcon = nil
-	d.directProbe = phoneProbe(t)
 	d.directNet = nil // the gateway is not known
+	if l, ok := d.loc.(*locate.Locator); ok && l != nil {
+		l.MeasurePastVPN(d.directProbe)
+	}
 	if ah, ok := t.(tunnel.AndroidHost); ok {
 		d.android = ah
+	}
+	if vpn, ok := t.(tunnel.Permission); ok {
+		d.vpn = vpn
+	}
+	if sys, ok := t.(tunnel.SystemStatus); ok {
+		d.vpnUp = sys.Up
+	}
+	if e, ok := t.(tunnel.LastEnd); ok {
+		d.vpnEnd = e.LastEnd
+	}
+	if n, ok := t.(tunnel.EndNotices); ok {
+		d.vpnNotices = n.SetEndNotices
 	}
 	return d
 }
@@ -66,13 +84,15 @@ var errTunnelDirect = i18n.Error("隧道运行时无法检测直连出口")
 // it: only while it is down is there a direct exit to measure. The user can
 // turn the VPN on in the system's settings, which this run of the app does
 // not count as running, so the system is asked, and no answer counts as up.
+// It tells of Lanflow's own VPN only; another app's takes the connections as
+// well, and shows in where the routes lead (routeTo, nil = unknown).
 //
 // The answer holds for the moment of the call: the tunnel can come up while
 // the client is in use. Call it again after the last request, and drop the
 // results when it fails.
-func phoneProbe(t tunnel.Tunnel) func(context.Context, time.Duration) (*http.Client, error) {
+func phoneProbe(t tunnel.Tunnel, routeTo func(context.Context, netip.Addr) (netinfo.Route, error)) func(context.Context, time.Duration) (*http.Client, error) {
 	return func(ctx context.Context, timeout time.Duration) (*http.Client, error) {
-		if !onAndroid() && t != nil && !tunnelDown(ctx, t) {
+		if !onAndroid() && (t != nil && !tunnelDown(ctx, t) || leadsIntoTUN(ctx, routeTo)) {
 			return nil, errTunnelDirect
 		}
 		return netx.DirectFresh(timeout), nil
@@ -92,6 +112,16 @@ func tunnelDown(ctx context.Context, t tunnel.Tunnel) bool {
 	defer cancel()
 	up, err := sys.Up(ctx)
 	return err == nil && !up
+}
+
+// leadsIntoTUN reports whether a VPN takes the way out to any of
+// routeSamples. A route that cannot be looked up does not count: the VPN that
+// is known of, Lanflow's, is asked about by itself.
+func leadsIntoTUN(ctx context.Context, routeTo func(context.Context, netip.Addr) (netinfo.Route, error)) bool {
+	return routeTo != nil && slices.ContainsFunc(routeSamples, func(a netip.Addr) bool {
+		r, err := routeTo(ctx, a)
+		return err == nil && r.TUN
+	})
 }
 
 // phoneControllerAddress is the controller endpoint on a phone: the
@@ -162,8 +192,9 @@ func (phoneSysProxy) Restore(sysproxy.Saved) error      { return nil }
 // phoneHelper: the system VPN needs no helper; it is always "installed".
 type phoneHelper struct{}
 
-func (phoneHelper) Check(context.Context) error                          { return nil }
-func (phoneHelper) CheckCore(context.Context, string) error              { return nil }
-func (phoneHelper) SetBundled(context.Context, string) error             { return nil }
-func (phoneHelper) Install(context.Context, helper.InstallOptions) error { return nil }
-func (phoneHelper) Uninstall(context.Context) error                      { return nil }
+func (phoneHelper) Check(context.Context) error                           { return nil }
+func (phoneHelper) CheckCore(context.Context, string) error               { return nil }
+func (phoneHelper) SetBundled(context.Context, string) error              { return nil }
+func (phoneHelper) Install(context.Context, helper.InstallOptions) error  { return nil }
+func (phoneHelper) Register(context.Context, helper.InstallOptions) error { return nil }
+func (phoneHelper) Uninstall(context.Context) error                       { return nil }

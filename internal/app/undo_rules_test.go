@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -136,5 +137,94 @@ func TestRestoreCustomRulesIsNoMethod(t *testing.T) {
 	c := dialService(t, s)
 	if err := c.Conn().CallAPI(context.Background(), "RestoreCustomRules", []any{[]model.CustomRule{}}, nil); err == nil {
 		t.Fatal("RestoreCustomRules can be called")
+	}
+}
+
+// Undo brings an authentication back that cannot be read while the service still
+// has it, sealed or opened since, and otherwise keeps the one that took its place, with a word.
+// The proxy is open at no time.
+func TestUndoOfUnreadableAuthentication(t *testing.T) {
+	type patch = map[string]any
+	auth := func(l ...string) patch { return patch{"Advanced": patch{"authentication": l}} }
+	const allow = "allow" // the user allows the keychain
+	for name, steps := range map[string][]any{
+		"another option":                     {patch{"TrayMode": true}},
+		"authentication":                     {auth("n:pw")},
+		"authentication and LAN":             {patch{"AllowLAN": true, "Advanced": patch{"authentication": []string{"n:pw"}}}},
+		"authentication, another option":     {auth("n:pw"), patch{"TrayMode": true}},
+		"twice":                              {auth("n:pw"), auth("m:pw")},
+		"cleared after that":                 {auth("n:pw"), auth()},
+		"cleared, another option in between": {auth("n:pw"), patch{"TrayMode": true}, auth()},
+		"allowed after another option":       {patch{"TrayMode": true}, allow},
+		"allowed after it":                   {auth("n:pw"), allow},
+		"twice, then allowed":                {auth("n:pw"), auth("m:pw"), allow},
+		"twice, allowed in between":          {auth("n:pw"), allow, auth("m:pw")},
+		"allowed before it":                  {patch{"TrayMode": true}, allow, auth("n:pw")},
+	} {
+		for _, reason := range []string{model.UnreadableWaiting, model.UnreadableMissing, model.UnreadableChanged} {
+			t.Run(name+", "+reason, func(t *testing.T) {
+				s := app.NewServiceWithLockedAuth(t, reason)
+				c := dialService(t, s.Service)
+				before, allowed, entered := s.Settings(), false, false
+				writes, desc := 0, ""
+				for _, step := range steps {
+					if step == allow {
+						if reason == model.UnreadableWaiting {
+							if err := s.Allow(); err != nil {
+								t.Fatal(err)
+							}
+							allowed = true
+						}
+						continue
+					}
+					var res rpc.PatchResult
+					if err := c.Conn().CallAPI(context.Background(), "PatchSettings", []any{step, false}, &res); err != nil {
+						t.Fatal(err)
+					}
+					entered = entered || step.(patch)["Advanced"] != nil
+					if res.Applied {
+						writes++
+					}
+				}
+				for range writes {
+					var u rpc.UndoResult
+					if err := c.Conn().CallAPI(context.Background(), "Undo", nil, &u); err != nil {
+						t.Fatal(err)
+					}
+					desc += u.Desc
+					if len(s.ForCore()) == 0 {
+						t.Fatalf("the proxy is open after %q", u.Desc)
+					}
+				}
+				now := s.Settings()
+				if now.TrayMode != before.TrayMode || now.AllowLAN != before.AllowLAN {
+					t.Error("the other options are not back")
+				}
+				lost := reason == model.UnreadableChanged && entered
+				if strings.Contains(desc, "没有恢复") != lost || lost != slices.Equal(now.Advanced.Authentication, []string{"n:pw"}) {
+					t.Errorf("lost %v: %q, %q", lost, desc, now.Advanced.Authentication)
+				}
+				if s.Status().AuthLocked == (lost || allowed) {
+					t.Errorf("AuthLocked = %v", s.Status().AuthLocked)
+				}
+				if reason == model.UnreadableWaiting && !lost { // their own again
+					if err := s.Allow(); err != nil {
+						t.Fatal(err)
+					}
+					if got := s.Settings().Advanced.Authentication; !slices.Equal(got, []string{app.LockedCred}) {
+						t.Errorf("with the keychain allowed: %q", got)
+					}
+				}
+			})
+		}
+	}
+}
+
+// Nor is what undo restores an authentication with.
+func TestRestoreSettingsIsNoMethod(t *testing.T) {
+	s, _ := app.NewServiceWithRules(t, nil)
+	c := dialService(t, s)
+	if err := c.Conn().CallAPI(context.Background(), "RestoreSettings", []any{s.Settings(), s.Settings()}, nil); err == nil {
+		t.Fatal("RestoreSettings can be called")
 	}
 }

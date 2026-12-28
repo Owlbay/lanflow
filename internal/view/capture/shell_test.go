@@ -16,6 +16,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view"
 	"lanflow/internal/view/capture"
 	"lanflow/internal/view/env"
@@ -467,13 +468,26 @@ func (a *prereqAPI) SetCapture(on bool) error {
 }
 
 func (a *prereqAPI) InstallCACert() error {
+	if a.CaptureStatus().CA == model.CATrusted {
+		return nil
+	}
+	return &app.AuthError{Permission: perm.Certificate, State: perm.NotAsked}
+}
+
+// asked is the system asking the user, who may close the prompt.
+func (a *prereqAPI) asked() error {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.ca = a.installed
+	if a.ca != model.CATrusted {
+		return app.ErrAuthCanceled
+	}
 	return nil
 }
 
-func (a *prereqAPI) RegenerateCA() error { return a.InstallCACert() }
+func (a *prereqAPI) RequestPermissions([]app.Permission) error { return a.asked() }
+
+func (a *prereqAPI) RunPermissionOp(app.PermissionOp) error { return a.asked() }
 
 const (
 	noSelection  = "还没有选择要解密的域名或程序。"
@@ -540,5 +554,199 @@ func TestFailureGoesOnceDealtWith(t *testing.T) {
 				t.Errorf("nothing in its place: %q", tt.Texts())
 			}
 		})
+	}
+}
+
+// lockedAPI cannot read the root's key until the user lets the keychain have it.
+type lockedAPI struct {
+	*fake.Fake
+	err   error
+	tries atomic.Int32
+}
+
+func (a *lockedAPI) SetCapture(on bool) error {
+	a.tries.Add(1)
+	if a.err != nil {
+		return a.err
+	}
+	return a.Fake.SetCapture(on)
+}
+
+// TestLockedKeyRetry: 重试 is next to the reason where the keychain would ask
+// again, and only there.
+func TestLockedKeyRetry(t *testing.T) {
+	for _, err := range []error{app.ErrCaptureKeyLocked, errors.New("端口 9091 被占用")} {
+		api := &lockedAPI{Fake: fake.NewInstant(), err: err}
+		e := pageEnv(api)
+		jobs := envtest.NewAsync(e)
+		tt := ui.NewTester(jobs.View(envtest.Themed(env.FormDesktop, capture.New(e).View)), 1180, 780)
+		tapDecrypt(t, tt)
+		jobs.Settle(tt.Frame)
+		if !tt.HasText(err.Error()) || tt.HasText("重试") != (err == app.ErrCaptureKeyLocked) {
+			t.Fatalf("%v: %q", err, tt.Texts())
+		}
+		if err != app.ErrCaptureKeyLocked {
+			continue
+		}
+		api.err = nil
+		click(t, tt, "重试")
+		jobs.Settle(tt.Frame)
+		if api.tries.Load() != 2 || !api.CaptureStatus().Enabled || tt.HasText("重试") {
+			t.Fatalf("tried %d times: %q", api.tries.Load(), tt.Texts())
+		}
+	}
+}
+
+// TestCertWaits: while the system asks about the root the button that had it
+// ask spins and calls it off, no click has it ask twice, and the menu does not
+// either. Closed, the banner is as before.
+func TestCertWaits(t *testing.T) {
+	const waiting = "等待系统授权…"
+	for name, x := range map[string]struct {
+		ca         model.CAState
+		left       []string
+		msg, label string
+		item       string // of the menu, for the same
+		call       string
+	}{
+		"install":    {ca: model.CANone, msg: "还没有安装 Lanflow 根证书", label: "安装根证书", call: "request certificate"},
+		"untrusted":  {ca: model.CAUntrusted, msg: "系统尚未信任 Lanflow 根证书", label: "安装根证书", call: "request certificate"},
+		"regenerate": {ca: model.CAExpiring, msg: "根证书 7 天内过期", label: "重新生成", item: "重新生成根证书…", call: "op regenerate-certificate"},
+		"remove":     {ca: model.CARetired, msg: "系统里还留着对它的信任", label: "移除…", call: "op remove-certificate"},
+		"clean":      {ca: model.CATrusted, left: []string{"AA"}, msg: "1 个旧版 Lanflow 根证书", label: "清理旧证书", call: "op clean-certificates"},
+		// The banner to install is not what is waited for.
+		"clean without a root": {ca: model.CANone, left: []string{"AA"}, msg: "1 个旧版 Lanflow 根证书", label: "清理旧证书", call: "op clean-certificates"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := envtest.NewPerms()
+			answer := make(chan error)
+			api.Answer = func(app.Permission, app.PermissionOp) error { return <-answer }
+			api.SetPermission(perm.Certificate, perm.NotAsked, false)
+			api.SetCaptureCA(x.ca, time.Now().Add(80*24*time.Hour), time.Now().Add(-8*24*time.Hour))
+			api.SetCaptureLeftoverRoots(x.left)
+			e := pageEnv(api)
+			asked := 0
+			e.Confirm = func(_, _, _ string, _ bool, ok func()) { asked++; ok() }
+			jobs := envtest.NewAsync(e)
+			tt := ui.NewTester(jobs.View(envtest.Themed(env.FormDesktop, capture.New(e).View)), 1180, 780)
+			says := func(s string) bool { return strings.Contains(strings.Join(tt.Texts(), "\n"), s) }
+			button := func() ui.AccessInfo { b, _ := tt.AccessByRole(ui.RoleButton, x.label); return b }
+			calls := func(want ...string) {
+				t.Helper()
+				var got []string
+				for end := time.Now().Add(10 * time.Second); len(got) < len(want) && time.Now().Before(end); time.Sleep(time.Millisecond) {
+					tt.Frame()
+					got = append(got, api.Calls()...)
+				}
+				if !slices.Equal(got, want) {
+					t.Fatalf("calls %q, want %q", got, want)
+				}
+			}
+			tt.Frame()
+			if !says(x.msg) || button().Busy {
+				t.Fatalf("%q", tt.Texts())
+			}
+			click(t, tt, x.label)
+			calls(x.call)
+			before := asked
+			tt.Frame()
+			click(t, tt, x.label) // the prompt is not up yet
+			calls()
+			if !button().Busy || asked != before {
+				t.Fatalf("asked %d times, the button %+v", asked, button())
+			}
+			api.SetWaiting(perm.Certificate, true)
+			tt.Frame()
+			if n := strings.Count(strings.Join(tt.Texts(), "\n"), waiting); n != 1 || says(x.msg) || !button().Busy {
+				t.Fatalf("%d lines wait, the button %+v: %q", n, button(), tt.Texts())
+			}
+			if x.item != "" {
+				click(t, tt, "更多")
+				if err := tt.ChooseMenuItem(x.item); err == nil {
+					t.Fatalf("%s can be chosen", x.item)
+				}
+				tt.CloseMenu()
+				tt.Frame()
+			}
+			click(t, tt, x.label)
+			calls("cancel certificate")
+			if asked != before {
+				t.Fatal("asked again")
+			}
+			api.SetWaiting(perm.Certificate, false)
+			answer <- app.ErrAuthCanceled
+			jobs.Settle(tt.Frame)
+			if !says(x.msg) || says(waiting) || button().Busy {
+				t.Fatalf("closed: %q", tt.Texts())
+			}
+		})
+	}
+}
+
+// refusedByCore fails to switch once the keychain is allowed.
+type refusedByCore struct{ *envtest.Locked }
+
+func (a refusedByCore) SetCapture(on bool) error {
+	if err := a.Locked.SetCapture(on); err != nil {
+		return err
+	}
+	return errors.Join(a.Locked.SetCapture(!on), errors.New("core refused"))
+}
+
+// TestRetryForgetsRefusal: once the user says yes, the no before is not said any
+// more, and a failure of another kind has no 重试 left of it.
+func TestRetryForgetsRefusal(t *testing.T) {
+	const refused = "钥匙串没有授权"
+	a := envtest.NewLocked()
+	e := pageEnv(a)
+	e.API = refusedByCore{a}
+	e.Confirm = func(_, _, _ string, _ bool, ok func()) { ok() }
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, capture.New(e).View), 1180, 780)
+	a.Ask = a.Refuse
+	tapDecrypt(t, tt)
+	tt.Frame()
+	if !tt.HasText(refused) {
+		t.Fatalf("a no: %q", tt.Texts())
+	}
+	a.Ask = nil
+	var finish []func()
+	e.RunThen = func(job func() error, done func(error)) {
+		err := job()
+		finish = append(finish, func() { done(err) })
+	}
+	click(t, tt, "重试")
+	for ; len(finish) > 0; finish = finish[1:] {
+		tt.Frame()
+		if tt.HasText(refused) || tt.HasText("重试") {
+			t.Fatalf("under way: %q", tt.Texts())
+		}
+		finish[0]()
+	}
+	tt.Frame()
+	if !tt.HasText("core refused") || tt.HasText("重试") {
+		t.Errorf("another failure: %q", tt.Texts())
+	}
+}
+
+// TestDecryptionAsks: the switch asks about the keychain, and goes on then. A no
+// is said beside it, with 重试.
+func TestDecryptionAsks(t *testing.T) {
+	a := envtest.NewLocked()
+	e := pageEnv(a)
+	asked := 0
+	e.Confirm = func(_, _, _ string, _ bool, ok func()) { asked++; ok() }
+	tt := ui.NewTester(envtest.Themed(env.FormDesktop, capture.New(e).View), 1180, 780)
+	was := a.CaptureStatus().Enabled
+	a.Ask = a.Refuse
+	tapDecrypt(t, tt)
+	tt.Frame()
+	if asked != 1 || a.CaptureStatus().Enabled != was || !tt.HasText("钥匙串没有授权") {
+		t.Fatalf("a no: asked %d times, %q", asked, tt.Texts())
+	}
+	a.Ask = nil
+	click(t, tt, "重试")
+	tt.Frame()
+	if asked != 2 || a.CaptureStatus().Enabled == was || tt.HasText("钥匙串没有授权") || tt.HasText("重试") {
+		t.Errorf("a yes: asked %d times, %q", asked, tt.Texts())
 	}
 }

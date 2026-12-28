@@ -41,17 +41,22 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 					addr = i18n.T("本机局域网地址")
 				}
 				lanDesc = i18n.Tf("其他设备可通过 %s:%d 使用代理", addr, s.MixedPort)
+				if e.Windows { // whose firewall may ask, and says nothing of the answer
+					lanDesc += "\n" + i18n.T("Windows 询问时，允许「专用网络」")
+				}
 			}
 			p.switchRow(c, i18n.T("允许局域网连接"), lanDesc, s.AllowLAN, func(on bool) { s.AllowLAN = on; p.save(s, "", nil) })
-			switch {
-			case !s.AllowLAN || len(s.Advanced.Authentication) > 0:
-			case st.AuthLocked:
-				p.sectionBanner(c, "warn", i18n.T("已保存的代理认证读不到，其他设备暂时不能使用这个代理。完全退出 Lanflow 再重新打开，并允许它读取密钥，就会恢复。"), nil)
-			default:
-				p.sectionBanner(c, "warn", i18n.T("没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), func() {
-					env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("设置认证…"), OnClick: func() { p.requestTab(tabAdvanced) }})
-				})
+			noAuth := s.AllowLAN && len(s.Advanced.Authentication) == 0
+			authLocked := i18n.T("已保存的代理认证读不到。")
+			if e.API.Unreadable().ToEnter() { // else the core runs with it, or waits
+				authLocked = i18n.T("已保存的代理认证读不到，其他设备暂时不能使用这个代理。")
 			}
+			p.sectionBanner(c.Key("auth-locked"), noAuth && st.AuthLocked, "warn", authLocked, func() {
+				e.KeyButton(c, func() { p.openEntry("advanced#"+i18n.T("代理认证"), func() {}) })
+			})
+			p.sectionBanner(c.Key("lan-auth"), noAuth && !st.AuthLocked, "warn", i18n.T("没有设置代理认证：同一网络里的任何设备都能使用这个代理。"), func() {
+				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("设置认证…"), OnClick: func() { p.requestTab(tabAdvanced) }})
+			})
 			e.Kit.Row(c, i18n.T("不走代理的地址"), i18n.Tn(len(s.Bypass), "%d 条", len(s.Bypass)), func() {
 				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("编辑…"), OnClick: func() {
 					p.bypass.start(strings.Join(s.Bypass, "\n"))
@@ -64,11 +69,7 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 		})
 	})
 	p.delaySection(c, s)
-	if env.PhoneUI && e.Phone {
-		p.phoneWiFi(c, s)
-	} else {
-		p.wifiSection(c, s) // 按 Wi-Fi 切换订阅 (wifi.go)
-	}
+	p.wifiSection(c, s) // 按 Wi-Fi 切换订阅 (wifi.go)
 }
 
 // ---- TUN ----
@@ -76,24 +77,13 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 	e := p.e
 	e.Kit.Section(c, "", "", func() {
-		tunDesc := i18n.T("接管所有应用的流量")
-		switch {
-		case st.TUNAvailable:
-		case env.NoTUNHelper(e):
-			tunDesc = i18n.T("Linux 版暂不支持 TUN 模式，将在后续版本提供；请先使用系统代理")
-		case !st.HelperReinstall:
-			tunDesc = i18n.T("接管所有应用的流量，首次开启需要安装权限组件")
-		}
-		p.tunRow(c, tunDesc, st)
-		if st.HelperReinstall {
-			_, installing := e.TUNTurning()
-			p.sectionBanner(c, "warn", i18n.T("Lanflow 或内核已更新，重新安装权限组件后才能使用 TUN 模式。"), func() {
-				if s.TUN && !st.TUN { // its switch shows off, and would turn it on
-					env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: installing, OnClick: func() { env.SetTUN(e, false, p.tunDone) }})
-				}
-				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重新安装…"), Disabled: installing, OnClick: func() { env.ReinstallHelper(e, s.TUN, p.tunDone) }})
-			})
-		}
+		p.tunRow(c, st)
+		p.sectionBanner(c.Key("helper"), e.TUNMissing(), "warn", i18n.T("TUN 模式没有开启：Lanflow 或内核更换版本后，要重新安装权限组件。"), func() {
+			// The switch shows off, and would turn it on.
+			_, busy := e.TUNTurning()
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("关闭 TUN"), Disabled: busy, OnClick: func() { env.SetTUN(e, false, nil) }})
+			env.PermissionButton(c, e.TUNNote("", nil))
+		})
 		if st.TUNAvailable || st.TUN {
 			stackOpts := []string{"mixed", "system", "gvisor", "mips"}
 			stack := s.TUNStack
@@ -125,35 +115,35 @@ func (p *Page) tunTab(c *ui.Context, s model.Settings, st model.Status) {
 }
 
 // tunRow is the switch of TUN. While it is on its way, whatever asked for
-// that, it says so in place of desc and takes no click: it cannot be called
-// off.
-func (p *Page) tunRow(c *ui.Context, desc string, st model.Status) {
+// that, it says so and takes no click: it cannot be called off, but while the
+// user is asked for the helper.
+func (p *Page) tunRow(c *ui.Context, st model.Status) {
+	idle := i18n.T("接管所有应用的流量")
+	n := p.e.TUNNote(idle, nil)
+	n.Button = "" // the banner's
+	if n.Tone == env.PermissionWarn && p.e.TUNMissing() {
+		n.Tone, n.Text = env.PermissionMuted, idle // the banner says it
+	}
+	if env.NoTUNHelper(p.e) && !st.TUNAvailable {
+		n.Text = i18n.T("Linux 版暂不支持 TUN 模式，将在后续版本提供；请先使用系统代理")
+	}
 	state, busy := p.e.TUNTurning()
-	turning := state != env.SwitchOff
-	switch state {
-	case env.SwitchTurningOn:
-		desc = i18n.T("正在开启…")
-	case env.SwitchTurningOff:
-		desc = i18n.T("正在关闭…")
-	default:
-		state = env.SwitchOf(st.TUN)
+	turning := state != env.SwitchOff && !n.Waiting
+	if turning {
+		n.Tone, n.Text = env.PermissionMuted, i18n.T("正在开启…")
+		if state == env.SwitchTurningOff {
+			n.Text = i18n.T("正在关闭…")
+		}
 	}
 	label := i18n.T("TUN 模式（增强模式）")
-	p.e.Kit.Row(c, label, desc, func() {
-		sw := env.Switch(c.Key(label), env.SwitchRow, state, label, func() {
-			env.SetTUN(p.e, !st.TUN, p.tunDone)
-		}).Disabled(!turning && (p.saving || busy))
+	p.e.PermissionRow(c, label, n, func() {
 		if turning {
-			sw.Value(desc)
+			env.Switch(c.Key(label), env.SwitchRow, state, label, func() {}).Value(n.Text)
+			return
 		}
+		env.PermissionSwitch(c.Key(label), env.SwitchRow, st.TUN, label, n, func() { env.SetTUN(p.e, !st.TUN, nil) }).
+			Disabled(n.Restricted || !n.Waiting && (p.saving || busy))
 	})
-}
-
-// tunDone tells only of a failure: the page shows the rest.
-func (p *Page) tunDone(err error) {
-	if err != nil {
-		p.e.Toast(err.Error(), true)
-	}
 }
 
 // start opens the dialog on text.
@@ -163,14 +153,17 @@ func (d *dialogText) start(text string) {
 }
 
 // linesDialog is a dialog that edits a list, one item a line, under what
-// note says. ok is its button; extra draws what else goes at the bottom.
-func linesDialog(c *ui.Context, d *dialogText, title, label, note, okLabel string, ok func(), extra func()) {
+// note says. ok is its button; last draws the row that ends the content.
+func linesDialog(c *ui.Context, d *dialogText, title, label, note, okLabel string, ok func(), last func()) {
 	env.Dialog(c.Key("lines:"+label), &d.open, env.DialogOptions{Title: title, Unsaved: d.text != d.saved,
 		OK: &env.Btn{Label: okLabel, OnClick: func() { d.open = false; ok() }}},
 		func() {
 			env.Text(c, env.TextCaption, note).TextColor(env.Tokens(c).Muted)
 			linesField(c, "lines-"+strconv.Itoa(d.session), label, &d.text, "", 8, 16)
-		}, extra)
+			if last != nil {
+				last()
+			}
+		}, nil)
 }
 
 func (p *Page) bypassDialog(c *ui.Context, s model.Settings) {
@@ -178,9 +171,9 @@ func (p *Page) bypassDialog(c *ui.Context, s model.Settings) {
 		s.Bypass = lines(p.bypass.text)
 		p.save(s, i18n.T("已更新不走代理的地址"), nil)
 	}, func() {
-		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("恢复默认"), OnClick: func() {
-			p.bypass.text = strings.Join(defaultBypass, "\n")
-		}})
+		env.RowGroup(c, func() {
+			env.RowAction(c, env.Btn{Label: i18n.T("恢复默认"), OnClick: func() { p.bypass.text = strings.Join(defaultBypass, "\n") }})
+		})
 	})
 }
 

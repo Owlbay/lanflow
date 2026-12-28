@@ -6,14 +6,17 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
 
@@ -26,6 +29,17 @@ type rec struct {
 // testKit is the basic kit with row descriptions shown and rows brought into
 // view, as the shell's kit does.
 type testKit struct{ env.Kit }
+
+func (k testKit) Section(c *ui.Context, title, note string, body func()) {
+	k.Kit.Section(c, title, note, func() {
+		if note != "" {
+			ui.Text(c, note)
+		}
+		if body != nil {
+			body()
+		}
+	})
+}
 
 func (k testKit) Row(c *ui.Context, label, desc string, control func()) {
 	row := ui.Row(c).Gap(10)
@@ -69,10 +83,21 @@ func testEnv(f *fake.Fake) (*env.Env, *rec) {
 }
 
 // clickRole clicks the center of the element assistive technology knows
-// by role and name, for controls whose label text is also shown as text.
+// by role and name, for controls whose label text is also shown as text. One
+// below the fold, which is elsewhere in every font, is scrolled to first.
 func clickRole(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
 	t.Helper()
 	info, ok := tt.AccessByRole(role, name)
+	for i := 0; i < 8 && ok && (info.Bounds.W <= 0 || info.Bounds.H <= 0); i++ { // Bounds is what shows of it
+		size := tt.Image().Bounds()
+		x, y, dy := float32(size.Dx())/2, float32(size.Dy())/2, float32(300)
+		if info.Bounds.Y < y {
+			dy = -dy
+		}
+		tt.Scroll(x, y, 0, dy)
+		tt.Frame()
+		info, ok = tt.AccessByRole(role, name)
+	}
 	if !ok {
 		t.Fatalf("no %v named %q", role, name)
 	}
@@ -101,69 +126,29 @@ func TestGeneralSwitchesApplyAtOnce(t *testing.T) {
 	}
 }
 
-func TestGeneralWindowsRunAsAdminAndAutostart(t *testing.T) {
-	t.Run("non-elevated Windows prompts restart and shows banner", func(t *testing.T) {
-		f := fake.NewInstant()
-		e, r := testEnv(f)
-		e.Mac = false
-		e.Windows = true
-		e.Elevated = false
-		p := New(e)
-		relaunched := 0
-		p.SetRelaunchElevated(func() { relaunched++ })
-		tt := ui.NewTester(p.View, 1000, 800)
-		if !tt.HasText("开机时启动") || !tt.HasText("默认使用管理员启动") {
-			t.Fatalf("expected Windows startup controls, got %q", tt.Texts())
+// Starting as administrator is gone, whatever the settings of before say:
+// no switch, no banner, no confirmation; 开机时启动 is what is left.
+func TestGeneralWindowsNoRunAsAdmin(t *testing.T) {
+	f := fake.NewInstant()
+	s := f.Settings()
+	s.RunAsAdmin = true
+	if err := f.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	e, r := testEnv(f)
+	e.Mac = false
+	e.Windows = true
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 800)
+	for _, gone := range []string{"默认使用管理员启动", "以管理员身份重启", "以管理员权限启动，无需每次确认 UAC", "当前不是管理员身份，重启后生效。"} {
+		if tt.HasText(gone) {
+			t.Fatalf("%q still shows: %q", gone, tt.Texts())
 		}
-		clickRole(t, tt, ui.RoleSwitch, "默认使用管理员启动")
-		if !f.Settings().RunAsAdmin {
-			t.Fatal("RunAsAdmin not saved")
-		}
-		if len(r.confirms) != 1 || r.confirms[0] != "以管理员身份重新启动？" {
-			t.Fatalf("expected restart confirmation, got %q", r.confirms)
-		}
-		if relaunched != 1 {
-			t.Fatalf("expected relaunchElevated to run once, got %d", relaunched)
-		}
-		tt.Frame()
-		if !tt.HasText("以管理员身份重启") {
-			t.Fatalf("expected restart banner when RunAsAdmin=true and Elevated=false, got %q", tt.Texts())
-		}
-	})
-
-	t.Run("elevated Windows does not prompt restart or show banner", func(t *testing.T) {
-		f := fake.NewInstant()
-		e, r := testEnv(f)
-		e.Mac = false
-		e.Windows = true
-		e.Elevated = true
-		p := New(e)
-		p.SetRelaunchElevated(func() { t.Fatal("should not relaunch when already elevated") })
-		tt := ui.NewTester(p.View, 1000, 800)
-		clickRole(t, tt, ui.RoleSwitch, "默认使用管理员启动")
-		if !f.Settings().RunAsAdmin {
-			t.Fatal("RunAsAdmin not saved")
-		}
-		if len(r.confirms) != 0 {
-			t.Fatalf("unexpected confirms when already elevated: %q", r.confirms)
-		}
-		tt.Frame()
-		if tt.HasText("以管理员身份重启") {
-			t.Fatalf("unexpected restart banner when already elevated: %q", tt.Texts())
-		}
-	})
-
-	t.Run("non-Windows hides RunAsAdmin", func(t *testing.T) {
-		f := fake.NewInstant()
-		e, _ := testEnv(f)
-		e.Mac = true
-		e.Windows = false
-		p := New(e)
-		tt := ui.NewTester(p.View, 1000, 800)
-		if tt.HasText("默认使用管理员启动") {
-			t.Fatalf("RunAsAdmin should be hidden on non-Windows: %q", tt.Texts())
-		}
-	})
+	}
+	clickRole(t, tt, ui.RoleSwitch, "开机时启动")
+	if !f.Settings().OpenAtLogin || len(r.confirms) != 0 {
+		t.Fatalf("OpenAtLogin %v, confirms %q", f.Settings().OpenAtLogin, r.confirms)
+	}
 }
 
 func TestPortErrorKeepsOldValue(t *testing.T) {
@@ -200,7 +185,7 @@ func TestPortErrorKeepsOldValue(t *testing.T) {
 		t.Fatalf("port not saved: %d, err %q", f.Settings().MixedPort, p.portErr)
 	}
 	tt.Frame()
-	if len(r.toasts) == 0 || r.toasts[len(r.toasts)-1] != "代理端口已改为 7895" {
+	if len(r.toasts) != 0 { // the field shows it
 		t.Fatalf("toasts: %q", r.toasts)
 	}
 }
@@ -229,27 +214,10 @@ func TestTUNHelperFlow(t *testing.T) {
 	}
 }
 
-// tunAPI is a Fake with another version's helper installed while reinstall is
-// true, whose SetTUN fails with err.
+// tunAPI is a Fake whose SetTUN fails with err.
 type tunAPI struct {
 	*fake.Fake
-	reinstall bool
-	err       error
-}
-
-func (a *tunAPI) Status() model.Status {
-	st := a.Fake.Status()
-	if a.reinstall {
-		st.HelperReinstall, st.TUNAvailable = true, false
-	}
-	return st
-}
-
-func (a *tunAPI) TUNHelperInstalled() bool { return !a.reinstall && a.Fake.TUNHelperInstalled() }
-
-func (a *tunAPI) InstallTUNHelper() error {
-	a.reinstall = false
-	return a.Fake.InstallTUNHelper()
+	err error
 }
 
 func (a *tunAPI) SetTUN(on bool) error {
@@ -330,10 +298,10 @@ func TestTUNOnItsWay(t *testing.T) {
 		t.Fatalf("TUN %v, toasts %q", api.Status().TUN, r.toasts)
 	}
 
-	// A failure gives its reason, and the switch can be tried again.
+	// A failure is told, and the switch can be tried again.
 	api.err = errors.New("另一个 TUN 正在运行")
 	turn("正在开启…")
-	if api.Status().TUN || len(r.toasts) != 1 || r.toasts[0] != api.err.Error() {
+	if api.Status().TUN || len(r.toasts) != 1 || r.toasts[0] != "TUN 模式未开启" {
 		t.Fatalf("TUN %v, toasts %q", api.Status().TUN, r.toasts)
 	}
 	api.err = nil
@@ -343,49 +311,63 @@ func TestTUNOnItsWay(t *testing.T) {
 	}
 }
 
-// TestTUNInstallOnItsWay: while it is asked whether to install the helper the
-// switch stays off, and a refusal leaves it so.
+// TestTUNInstallOnItsWay: a no to the installation leaves the switch off and
+// says nothing; a yes has it on its way until TUN runs.
 func TestTUNInstallOnItsWay(t *testing.T) {
+	const label = "TUN 模式（增强模式）"
 	api := &tunAPI{Fake: fake.NewInstant()}
-	r, tt, started, finish := newTUN(t, api)
+	r, tt, _, finish := newTUN(t, api)
+	if !tt.HasText("首次开启需安装权限组件") {
+		t.Fatalf("nothing about the helper: %q", tt.Texts())
+	}
 	r.confirmAccept = false
-	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
-	if len(r.confirms) != 1 || *started != 0 || tt.HasText("正在开启…") {
-		t.Fatalf("refused: confirms %q, %d jobs: %q", r.confirms, *started, tt.Texts())
+	clickRole(t, tt, ui.RoleSwitch, label)
+	finish() // which finds the helper missing
+	if !slices.Equal(r.confirms, []string{"安装权限组件"}) || tt.HasText("正在开启…") || api.Status().TUN || len(r.toasts) != 0 {
+		t.Fatalf("refused: confirms %q, toasts %q: %q", r.confirms, r.toasts, tt.Texts())
 	}
 	r.confirmAccept = true
-	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
-	if *started != 1 || !tt.HasText("正在开启…") {
-		t.Fatalf("installing: %d jobs: %q", *started, tt.Texts())
+	clickRole(t, tt, ui.RoleSwitch, label)
+	for range 3 { // finds it missing, installs it, and turns TUN on
+		if !tt.HasText("正在开启…") || api.Status().TUN {
+			t.Fatalf("on its way: TUN %v: %q", api.Status().TUN, tt.Texts())
+		}
+		finish()
 	}
-	finish()
-	if !api.Status().TUN || tt.HasText("正在开启…") {
-		t.Fatalf("installed: TUN %v: %q", api.Status().TUN, tt.Texts())
+	if !api.Status().TUN || tt.HasText("正在开启…") || !tt.HasText("接管所有应用的流量") || len(r.confirms) != 2 || len(r.toasts) != 0 {
+		t.Fatalf("installed: TUN %v, confirms %q, toasts %q: %q", api.Status().TUN, r.confirms, r.toasts, tt.Texts())
 	}
 }
 
-// TestTUNReinstallOnItsWay: 重新安装… runs once. The switch is on its way
-// with it only where TUN is turned on again.
+// TestTUNReinstallOnItsWay: 重新安装… runs once, however often it is clicked,
+// and brings TUN back. With TUN off there is no banner.
 func TestTUNReinstallOnItsWay(t *testing.T) {
-	for _, wanted := range []bool{false, true} {
-		api := &tunAPI{Fake: fake.NewInstant(), reinstall: true}
-		set := api.Settings()
-		set.TUN = wanted
-		if err := api.SaveSettings(set); err != nil {
-			t.Fatal(err)
-		}
-		r, tt, started, finish := newTUN(t, api)
-		for range 2 {
-			clickRole(t, tt, ui.RoleButton, "重新安装…")
-		}
-		clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
-		if len(r.confirms) != 1 || *started != 1 || tt.HasText("正在开启…") != wanted {
-			t.Fatalf("wanted %v: confirms %q, %d jobs: %q", wanted, r.confirms, *started, tt.Texts())
-		}
+	api := &tunAPI{Fake: fake.NewInstant()}
+	api.Fake.SetHelperStale()
+	r, tt, started, finish := newTUN(t, api)
+	if tt.HasText("重新安装…") || !tt.HasText("需要重新安装权限组件") {
+		t.Fatalf("TUN off: %q", tt.Texts())
+	}
+	set := api.Settings()
+	set.TUN = true
+	if err := api.SaveSettings(set); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	tt.Advance(time.Second) // the banner opens
+	for range 2 {
+		clickRole(t, tt, ui.RoleButton, "重新安装…")
+	}
+	clickRole(t, tt, ui.RoleSwitch, "TUN 模式（增强模式）")
+	if *started != 1 || !tt.HasText("正在开启…") {
+		t.Fatalf("%d jobs: %q", *started, tt.Texts())
+	}
+	for range 3 {
 		finish()
-		if api.Status().TUN != wanted || tt.HasText("重新安装…") || tt.HasText("正在开启…") || len(r.toasts) != 0 {
-			t.Fatalf("wanted %v: TUN %v, toasts %q: %q", wanted, api.Status().TUN, r.toasts, tt.Texts())
-		}
+	}
+	tt.Advance(time.Second) // the banner closes
+	if !slices.Equal(r.confirms, []string{"重新安装权限组件"}) || !api.Status().TUN || tt.HasText("重新安装…") || tt.HasText("正在开启…") || len(r.toasts) != 0 {
+		t.Fatalf("confirms %q, TUN %v, toasts %q: %q", r.confirms, api.Status().TUN, r.toasts, tt.Texts())
 	}
 }
 
@@ -403,6 +385,7 @@ func TestDNSFollowTakeOverApply(t *testing.T) {
 	if err := tt.Click("由 Lanflow 接管"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Advance(time.Second) // the banner closes
 	if tt.HasText("以下内容只读，来自订阅「我的机场」。") || !tt.HasText("使用推荐设置") || !tt.HasText("有未应用的更改") {
 		t.Fatalf("take-over state: %q", tt.Texts())
 	}
@@ -514,12 +497,17 @@ func TestOverrideEditorSaveError(t *testing.T) {
 	if err := tt.Click("预览差异"); err != nil {
 		t.Fatal(err)
 	}
-	if !p.ov.showDiff || p.ov.diff == nil || !tt.HasText("返回编辑") {
+	if !p.ov.showDiff || p.ov.diff == nil || !tt.HasText("预览差异") {
 		t.Fatal("diff view did not show")
 	}
-	if err := tt.Click("返回编辑"); err != nil {
+	tt.Advance(time.Second) // the layer slid in and takes clicks
+	tt.Frame()
+	if err := tt.Click("返回"); err != nil {
 		t.Fatal(err)
 	}
+	tt.Frame()
+	tt.Advance(time.Second)
+	tt.Frame()
 	p.SetOverrideText("log-level: warning\n")
 	tt.Frame()
 	if err := tt.Click("保存"); err != nil {
@@ -529,7 +517,7 @@ func TestOverrideEditorSaveError(t *testing.T) {
 		t.Fatalf("save: open=%v global=%q", p.ov.open, f.Overrides().Global)
 	}
 	tt.Frame()
-	if len(r.toasts) == 0 || !strings.HasPrefix(r.toasts[len(r.toasts)-1], "覆写已保存") {
+	if len(r.toasts) != 0 { // the row shows it
 		t.Fatalf("toasts: %q", r.toasts)
 	}
 	if !tt.HasText("1 行有效内容") {
@@ -597,7 +585,7 @@ func TestOverrideEditorScriptType(t *testing.T) {
 	if p.ov.open || o.Type != model.OverrideJS || o.Text != text {
 		t.Fatalf("save: open=%v entry=%+v", p.ov.open, o)
 	}
-	if len(r.toasts) == 0 || !strings.HasPrefix(r.toasts[len(r.toasts)-1], "覆写已保存") {
+	if len(r.toasts) != 0 {
 		t.Fatalf("toasts: %q", r.toasts)
 	}
 	// Reopening shows it as a script; 类型 back to YAML keeps the text, so
@@ -915,16 +903,19 @@ func TestAppUpdateFlow(t *testing.T) {
 		t.Fatalf("up to date: checks=%d toasts=%q", fu.checks, r.toasts)
 	}
 
-	// Failure: the error is a toast, nothing else changes.
+	// Failure: a card says so, nothing else changes.
+	var said []env.Note
+	e.Notify = func(n env.Note) { said = append(said, n) }
 	fu.err = errors.New("dial tcp: timeout")
 	if err := tt.Click("检查更新"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if len(r.toasts) != 2 || !strings.Contains(r.toasts[1], "检查更新失败") || !strings.Contains(r.toasts[1], "可稍后再试") {
-		t.Fatalf("failure toasts = %q", r.toasts)
+	if len(said) != 1 || said[0].Level != env.Attention || said[0].Title != "没能检查更新" ||
+		said[0].Detail != "当前版本不受影响，可稍后再试。" || said[0].Raw != "dial tcp: timeout" || len(r.toasts) != 1 {
+		t.Fatalf("failure: %+v, toasts %q", said, r.toasts)
 	}
-	fu.err = nil
+	fu.err, e.Notify = nil, nil
 
 	// A newer version: 下载并重启 installs with progress and relaunches.
 	up := &fakeUpdate{version: "0.2.0"}
@@ -1093,6 +1084,147 @@ func TestLanguageMenu(t *testing.T) {
 		tt.Frame()
 		if got := f.Settings().Language; got != c.code {
 			t.Fatalf("%s stored as %q, want %q", c.choose, got, c.code)
+		}
+	}
+}
+
+// 开机时启动 turned off in the system is said so, with the way there, in
+// place of a switch that would claim otherwise.
+func TestGeneralLoginItemOffInSystemSettings(t *testing.T) {
+	f := fake.NewInstant()
+	s := f.Settings()
+	s.OpenAtLogin = true
+	if err := f.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	f.SetPermission(perm.LoginItem, perm.Blocked, false)
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 800)
+	if !tt.HasText("已在系统设置里关闭") || !tt.HasText("打开系统设置") {
+		t.Fatalf("general tab: %q", tt.Texts())
+	}
+	if _, ok := tt.AccessByRole(ui.RoleSwitch, "开机时启动"); ok {
+		t.Fatal("a switch still claims Lanflow starts at login")
+	}
+
+	f.SetPermission(perm.LoginItem, perm.Allowed, false)
+	tt.Frame()
+	if tt.HasText("已在系统设置里关闭") {
+		t.Fatalf("still says off: %q", tt.Texts())
+	}
+	clickRole(t, tt, ui.RoleSwitch, "开机时启动")
+	if f.Settings().OpenAtLogin {
+		t.Fatal("OpenAtLogin not cleared")
+	}
+}
+
+// On Wayland a shortcut the desktop has not confirmed waits for a click,
+// told that the desktop will ask; what it declined is said, with a retry.
+func TestGeneralWaylandShortcuts(t *testing.T) {
+	const ask = "桌面会让你确认这个快捷键。"
+	wayland := perm.Wayland
+	perm.Wayland = func() bool { return true }
+	t.Cleanup(func() { perm.Wayland = wayland })
+	f := fake.NewInstant()
+	s := f.Settings()
+	s.GlobalShortcut = ""
+	s = s.WithShortcut(model.ShortcutTUN, "CmdOrCtrl+Alt+T").WithShortcut(model.ShortcutWindow, "CmdOrCtrl+Alt+L")
+	if err := f.SaveSettings(s); err != nil {
+		t.Fatal(err)
+	}
+	confirm := func(action, acc string) {
+		t.Helper()
+		if err := f.UpdateUIState(func(u *model.UIState) {
+			if u.ShortcutsConfirmed == nil {
+				u.ShortcutsConfirmed = map[string]string{}
+			}
+			u.ShortcutsConfirmed[action] = acc
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	confirm(model.ShortcutWindow, "CmdOrCtrl+Alt+L")
+	e, _ := testEnv(f)
+	e.Mac, e.Linux = false, true
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 1600)
+	f.SetPermission(perm.Shortcuts, perm.NotAsked, false)
+	tt.Frame()
+	if !tt.HasText(ask) {
+		t.Fatalf("general tab: %q", tt.Texts())
+	}
+	clickRole(t, tt, ui.RoleButton, "启用") // through 授权, as 重试
+	tt.Frame()
+	given := func() bool {
+		return slices.ContainsFunc(f.Permissions(), func(p app.PermissionStatus) bool { return p.ID == perm.Shortcuts && p.State == perm.Allowed })
+	}
+	for i := 0; !given() && i < 500; i++ {
+		time.Sleep(2 * time.Millisecond)
+	}
+	if !given() {
+		t.Fatal("not asked for")
+	}
+	f.SetPermission(perm.Shortcuts, perm.Denied, false)
+	tt.Frame()
+	if !tt.HasText("没有启用") || !tt.HasText("重试") {
+		t.Fatalf("declined: %q", tt.Texts())
+	}
+	// Turned down, and the page opened again: still said.
+	tt = ui.NewTester(New(e).View, 1000, 1600)
+	tt.Frame()
+	if !tt.HasText("没有启用") || !tt.HasText("重试") {
+		t.Fatalf("opened again: %q", tt.Texts())
+	}
+	confirm(model.ShortcutTUN, "CmdOrCtrl+Alt+T")
+	f.SetPermission(perm.Shortcuts, perm.Allowed, false)
+	tt.Frame()
+	if tt.HasText(ask) || tt.HasText("启用快捷键") {
+		t.Fatalf("all confirmed: %q", tt.Texts())
+	}
+}
+
+// Nothing of 授权 leads to a page of the system settings there is none of.
+func TestPermissionWithoutSettingsPageHasNoMenu(t *testing.T) {
+	f := fake.NewInstant()
+	f.SetPermission(perm.Shortcuts, perm.Allowed, false)
+	e, _ := testEnv(f)
+	e.Mac, e.Linux = false, true
+	p := New(e)
+	p.tab = tabPermissions
+	tt := ui.NewTester(p.View, 1000, 900)
+	tt.Frame()
+	if !tt.HasText("全局快捷键") || tt.Click("更多") == nil {
+		t.Fatalf("授权: %q", tt.Texts())
+	}
+}
+
+// Windows may ask about its firewall once other devices are let in; the row
+// says which network to allow, while the switch is on, on Windows alone.
+func TestAllowLANSaysWindowsFirewall(t *testing.T) {
+	const hint = "Windows 询问时，允许「专用网络」"
+	for _, windows := range []bool{true, false} {
+		f := fake.NewInstant()
+		s := f.Settings()
+		s.AllowLAN = false
+		if err := f.SaveSettings(s); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := testEnv(f)
+		e.Mac, e.Windows = !windows, windows
+		p := New(e)
+		p.tab = tabProxy
+		tt := ui.NewTester(p.View, 1000, 1200)
+		says := func() bool {
+			return slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, hint) })
+		}
+		if says() {
+			t.Fatalf("windows=%v off: %q", windows, tt.Texts())
+		}
+		clickRole(t, tt, ui.RoleSwitch, "允许局域网连接")
+		tt.Frame()
+		if says() != windows {
+			t.Fatalf("windows=%v on: %q", windows, tt.Texts())
 		}
 	}
 }

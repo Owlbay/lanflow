@@ -53,12 +53,12 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 					}
 					env.OneLine(c, env.Text(c, env.TextBody, file)).TextColor(color).MaxWidth(260).Tooltip(file)
 					if st.Core == model.CoreMissing && !dl.Active {
-						env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载内核"), OnClick: func() { p.updateCore("") }})
+						env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("下载内核"), Disabled: p.coresHeld(), OnClick: func() { p.updateCore("") }})
 					}
 					if s.CorePath != "" && s.CoreVersion == "" {
-						env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("恢复内置"), Disabled: dl.Active, OnClick: func() { p.useCore("") }})
+						env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("恢复内置"), Disabled: p.coresHeld(), OnClick: func() { p.useCore("") }})
 					}
-					env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("更改…"), Disabled: dl.Active, OnClick: func() { go p.chooseCore() }})
+					env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("更改…"), Disabled: p.coresHeld(), OnClick: func() { go p.chooseCore() }})
 				})
 			})
 		}
@@ -73,8 +73,10 @@ func (p *Page) kernel(c *ui.Context, t *ui.Theme, s model.Settings, st model.Sta
 		}
 		e.Kit.Row(c, "", "", func() {
 			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重启内核"),
-				Disabled: st.Core == model.CoreMissing || st.Core == model.CoreStarting,
-				OnClick:  func() { e.Run(e.API.RestartCore, i18n.T("内核已重启")) }})
+				Disabled: st.Core == model.CoreMissing || st.Core == model.CoreStarting || e.Mobile && !running,
+				OnClick: func() {
+					e.Try(i18n.T("内核没有重启"), e.RestartCore, func() { e.Toast(i18n.T("内核已重启"), false) })
+				}})
 		})
 	})
 	p.geoSection(c, s, running)
@@ -94,7 +96,7 @@ func (p *Page) checkUpdate(current string) {
 	}, func(err error) {
 		p.checking = false
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("没能检查内核更新"), err)
 			return
 		}
 		latest, msg := "", i18n.T("已是最新版本")
@@ -141,7 +143,7 @@ func (p *Page) chooseCore() {
 		s := p.current()
 		s.CorePath = chosen
 		s.CoreVersion = "" // a hand-picked file is not one of the installed versions
-		p.save(s, i18n.T("已更换内核文件，重启内核后生效"), nil)
+		p.save(s, i18n.T("已更换内核文件"), nil)
 	}
 	if p.e.RunThen != nil {
 		p.e.OnUI(apply)
@@ -221,7 +223,9 @@ func (p *Page) geoSection(c *ui.Context, s model.Settings, running bool) {
 			ui.Row(c).Gap(10).AlignItems(ui.Center).Children(func() {
 				env.Num(c, env.TextBody, geoUpdatedText(e.API.GeoDataInfo(), g.UpdatedAt)).TextColor(env.Tokens(c).Muted)
 				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("立即更新"), Disabled: !running,
-					OnClick: func() { e.Run(e.API.UpdateGeoData, i18n.T("地理数据库已更新")) }}).Tooltip(i18n.T("需要内核运行"))
+					OnClick: func() {
+						e.Try(i18n.T("地理数据库没有更新"), e.API.UpdateGeoData, p.sayAway(i18n.T("地理数据库已更新")))
+					}}).Tooltip(i18n.T("需要内核运行"))
 			})
 		})
 	})

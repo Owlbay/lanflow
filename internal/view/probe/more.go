@@ -18,7 +18,7 @@ const stabilityRounds = 3
 
 func (s state) moreGroup() group {
 	name := i18n.T("稳定性与历史")
-	g := group{id: groupMore, title: name + " · " + targetLabel(s.target), name: name, single: true,
+	g := group{id: groupMore, title: name + " · " + s.label, name: name, single: true,
 		checked: len(s.stable.Samples) > 0 || s.stable.Error != "" || s.history.Samples > 0,
 		rows:    []row{s.stabilityRow(), s.historyRow()}}
 	// 历史 is of the past anyway: only the line itself is out of date.

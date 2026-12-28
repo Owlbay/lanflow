@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"image"
 	"math"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -14,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
@@ -44,6 +44,15 @@ func click(t *testing.T, tt *ui.Tester, text string) {
 	if err := tt.Click(text); err != nil {
 		t.Fatalf("click %q: %v\ntexts: %q", text, err, tt.Texts())
 	}
+}
+
+// answer clicks a button of a confirmation, which takes no answer but 取消 as it
+// comes up.
+func answer(t *testing.T, tt *ui.Tester, text string) {
+	t.Helper()
+	pass(tt, 500*time.Millisecond)
+	tt.Frame()
+	click(t, tt, text)
 }
 
 func TestSidebarNavigation(t *testing.T) {
@@ -214,7 +223,7 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://example.com/fail")
 	pressDialog(t, tt, "导入")
-	if !tt.HasText("下载订阅失败：HTTP 403") {
+	if !tt.HasText("下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接") {
 		t.Fatalf("download error missing: %q", tt.Texts())
 	}
 	// A good link imports and closes the dialog; 导入后立即使用 is off by
@@ -222,7 +231,7 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	click(t, tt, "订阅链接")
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://example.com/sub")
-	click(t, tt, "订阅名称")
+	click(t, tt, "名称")
 	tt.Type("测试机场")
 	pressDialog(t, tt, "导入")
 	pass(tt, time.Second)
@@ -265,6 +274,27 @@ func TestSubscriptionDeleteCurrent(t *testing.T) {
 	}
 }
 
+// A failure a notice told is not shown again by the action that failed, and a
+// notice that is over before a frame is not shown at all.
+func TestToldAndWithdrawnShowNothing(t *testing.T) {
+	api, s, tt := newTest(t)
+	s.run(func() error { return app.AsTold(errors.New("告诉过了")) }, "成功")
+	s.run(func() error { return errors.New("没告诉过") }, "")
+	settleToast(tt)
+	if tt.HasText("告诉过了") || tt.HasText("成功") || !tt.HasText("没告诉过") {
+		t.Fatalf("toasts: %q", tt.Texts())
+	}
+	down := app.NewNotice(app.EvConnDown, "连接已中断", "")
+	over := app.NewNotice(app.EvConnDown, "", "")
+	over.Resolved = true
+	api.PushNotice(down)
+	api.PushNotice(over)
+	settleToast(tt)
+	if tt.HasText("连接已中断") {
+		t.Fatalf("shown after it was over: %q", tt.Texts())
+	}
+}
+
 func TestInvalidConfigNotice(t *testing.T) {
 	api, s, tt := newTest(t)
 	s.navigate(env.Subs, "")
@@ -274,13 +304,13 @@ func TestInvalidConfigNotice(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("配置无法使用") || !tt.HasText("line 42: proxy-groups[1]: proxy 'xx' not found") {
+	if !tt.HasText("「备用机场」的新内容无法使用") || !tt.HasText("line 42: proxy-groups[1]: proxy 'xx' not found") {
 		t.Fatalf("invalid-config dialog missing: %q", tt.Texts())
 	}
 	if api.Status().CurrentSubscription != "s1" {
 		t.Errorf("current subscription changed")
 	}
-	click(t, tt, "好")
+	click(t, tt, "关闭") // the ×
 	if tt.HasText("line 42") {
 		t.Errorf("dialog still open")
 	}
@@ -319,7 +349,7 @@ func TestDragRegionsTakeNoClick(t *testing.T) {
 // (docs/design.md §6.5).
 func TestErrorToastDetail(t *testing.T) {
 	_, s, tt := newSketch(t)
-	long := "下载订阅失败：Get \"https://example.com/sub\": dial tcp: lookup example.com: no such host。请检查链接是否正确，或稍后再试。"
+	long := "下载失败：Get \"https://example.com/sub\": dial tcp: lookup example.com: no such host。请检查链接是否正确，或稍后再试。"
 	s.run(func() error { return errors.New(long) }, "")
 	tt.Frame()
 	if tt.HasText(long) {
@@ -330,11 +360,12 @@ func TestErrorToastDetail(t *testing.T) {
 	}
 	click(t, tt, "查看详情")
 	tt.Frame()
-	if !tt.HasText("错误详情") || !tt.HasText(long) {
+	// Its title says what happened, and it has no button but 复制 and ×.
+	if s.detail == nil || !s.detailOpen || !tt.HasText(long) {
 		t.Fatalf("detail dialog missing: %q", tt.Texts())
 	}
-	click(t, tt, "好")
-	if tt.HasText("错误详情") {
+	click(t, tt, "关闭")
+	if s.detailOpen || tt.HasText(long) {
 		t.Error("detail dialog still open")
 	}
 }
@@ -355,44 +386,21 @@ func TestSplitError(t *testing.T) {
 	}
 }
 
-// The tray notice shows once ever: a marker file remembers it across launches.
-func TestHiddenToTrayOnceEver(t *testing.T) {
-	_, s, _ := newTest(t)
-	dir := t.TempDir()
-	s.hiddenFlag = filepath.Join(dir, "tray-notice-shown")
-	shown := 0
-	s.notify = func(title, body string, onClick func()) { shown++ }
-	s.HiddenToTray()
-	s.HiddenToTray()
-	if shown != 1 {
-		t.Fatalf("shown %d times in one run", shown)
-	}
-	if _, err := os.Stat(s.hiddenFlag); err != nil {
-		t.Fatalf("marker not written: %v", err)
-	}
-	// A new launch with the marker present says nothing.
-	_, s2, _ := newTest(t)
-	s2.hiddenFlag = s.hiddenFlag
-	s2.notify = func(string, string, func()) { shown++ }
-	s2.HiddenToTray()
-	if shown != 1 {
-		t.Fatalf("shown again in a later run: %d", shown)
-	}
-}
-
-// Notices flagged System become system notifications while still toasting.
-func TestSystemNoticeNotifies(t *testing.T) {
-	api, s, tt := newTest(t)
-	var titles []string
-	s.notify = func(title, body string, onClick func()) { titles = append(titles, title) }
-	api.PushNotice(app.Notice{Kind: "core-crash", Title: "Mihomo 内核意外退出", Detail: "exit status 2", System: true})
-	api.PushNotice(app.Notice{Kind: "toast", Title: "订阅已更新"})
-	tt.Frame()
-	if len(titles) != 1 || titles[0] != "Mihomo 内核意外退出" {
-		t.Fatalf("notifications = %q", titles)
-	}
-	if !tt.HasText("Mihomo 内核意外退出") || !tt.HasText("订阅已更新") {
-		t.Fatalf("toasts missing: %q", tt.Texts())
+// A recovery is shown each time it comes; a failure in the background that
+// repeats is not.
+func TestRepeatedNoticesShown(t *testing.T) {
+	api, _, tt := newTest(t)
+	api.PushNotice(app.NewNotice(app.EvConnRestarting, "正在重新连接", ""))
+	settleToast(tt)
+	again := app.NewNotice(app.EvConnRecovered, "连接中断过，已自动恢复", "")
+	again.Count = 2
+	api.PushNotice(again)
+	failed := app.NewNotice(app.EvSubFailed, "「备用机场」更新失败", "")
+	failed.Count = 2
+	api.PushNotice(failed)
+	settleToast(tt)
+	if !tt.HasText("连接中断过，已自动恢复") || tt.HasText("「备用机场」更新失败") {
+		t.Fatalf("toasts: %q", tt.Texts())
 	}
 }
 
@@ -539,7 +547,7 @@ func TestFileDropFirstImportStarts(t *testing.T) {
 func TestRecoveryPromptFollowsStatus(t *testing.T) {
 	api, s, tt := newSketch(t)
 	api.SetPendingRecovery(true)
-	api.PushNotice(app.Notice{Kind: "recovery", Title: "上次 Lanflow 未正常退出"})
+	api.PushNotice(app.NewNotice(app.EvRecovery, "上次的系统代理没有关闭", ""))
 	tt.Frame()
 	if !tt.HasText("恢复为关闭") {
 		t.Fatalf("recovery prompt not shown: %q", tt.Texts())
@@ -552,7 +560,7 @@ func TestRecoveryPromptFollowsStatus(t *testing.T) {
 	}
 
 	api.SetPendingRecovery(true)
-	api.PushNotice(app.Notice{Kind: "recovery"})
+	api.PushNotice(app.NewNotice(app.EvRecovery, "上次的系统代理没有关闭", ""))
 	tt.Frame()
 	s.ServiceConnection(true)
 	api.SetPendingRecovery(false)
@@ -658,6 +666,30 @@ func navNames() []string {
 		}
 	}
 	return names
+}
+
+// TestWindowMinHeight: on a Mac's low screen the window opens no lower than its
+// least height, which AppKit would make it as the appearance changes.
+func TestWindowMinHeight(t *testing.T) {
+	for _, tc := range []struct {
+		goos       string
+		work, want int
+	}{
+		{"darwin", 633, 599}, {"darwin", 680, 646}, {"darwin", 900, 646}, {"darwin", 0, 646}, // 0: not known
+		{"windows", 633, 600}, {"windows", 900, 600},
+		{"linux", 633, 680}, {"linux", 900, 680},
+	} {
+		if got := WindowMinHeight(tc.goos, mygo.Rectangle{Width: 1470, Height: tc.work}); got != tc.want {
+			t.Errorf("%s, a work area %d high: %d, want %d", tc.goos, tc.work, got, tc.want)
+		}
+	}
+	for high := 400; high <= 1400; high++ {
+		wa := mygo.Rectangle{Width: 1470, Height: high}
+		_, opens := FitWorkArea(wa)
+		if least := WindowMinHeight("darwin", wa) + macMinExtra; least > opens || least > high {
+			t.Fatalf("a work area %d high: the window opens %d high, and is at least %d", high, opens, least)
+		}
+	}
 }
 
 // TestShellSidebarFits: the smallest windows show every item and the status,

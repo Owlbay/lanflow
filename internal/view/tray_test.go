@@ -61,17 +61,19 @@ func (a *countTrayAPI) CaptureStatus() model.CaptureStatus {
 
 type testTrayHost struct{ api app.API }
 
-func (h testTrayHost) hostAPI() app.API             { return h.api }
-func (h testTrayHost) mac() bool                    { return false }
-func (h testTrayHost) runJob(func() error, string)  {}
-func (h testTrayHost) note(string)                  {}
-func (h testTrayHost) failed(string)                {}
-func (h testTrayHost) showWindow(string)            {}
-func (h testTrayHost) toggleWindow()                {}
-func (h testTrayHost) setTUN(bool)                  {}
-func (h testTrayHost) live() bool                   { return false }
-func (h testTrayHost) quit()                        {}
-func (h testTrayHost) extraItems() []*mygo.MenuItem { return nil }
+func (h testTrayHost) hostAPI() app.API                    { return h.api }
+func (h testTrayHost) mac() bool                           { return false }
+func (h testTrayHost) runJob(string, func() error, string) {}
+func (h testTrayHost) beginJob() func(string)              { return func(string) {} }
+func (h testTrayHost) note(string)                         {}
+func (h testTrayHost) failed(env.Note)                     {}
+func (h testTrayHost) showWindow(string)                   {}
+func (h testTrayHost) startWindow(string) error            { return nil }
+func (h testTrayHost) toggleWindow()                       {}
+func (h testTrayHost) setTUN(bool)                         {}
+func (h testTrayHost) live() bool                          { return false }
+func (h testTrayHost) quit()                               {}
+func (h testTrayHost) extraItems() []*mygo.MenuItem        { return nil }
 
 func TestTrayTrafficAndMetricsSkipProxiesClone(t *testing.T) {
 	inner := fake.NewInstant()
@@ -301,5 +303,118 @@ func TestTrayRefreshRebuildsWhenFixedChangesWithoutNowChange(t *testing.T) {
 	got := trayGroupLabel(model.ProxyGroup{Name: "自动选择", Type: model.GroupURLTest, Now: "东京 03", Fixed: "香港 01"})
 	if got != "自动选择：东京 03（固定 香港 01 不可用）" {
 		t.Fatalf("fallback trayGroupLabel = %q", got)
+	}
+}
+
+// decrypt turns HTTPS decryption on.
+func decrypt(t *testing.T, f *fake.Fake) {
+	t.Helper()
+	if err := f.SaveCaptureSettings(model.CaptureSettings{Domains: []string{"example.com"}, Acknowledged: true}); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetCapture(true); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// startingAPI reports a core on its way, with the download of it or without.
+type startingAPI struct {
+	*fake.Fake
+	starting, download atomic.Bool
+	cancels            chan struct{}
+}
+
+func (a *startingAPI) Status() model.Status {
+	st := a.Fake.Status()
+	if a.starting.Load() {
+		st.Core = model.CoreStarting
+	}
+	return st
+}
+
+func (a *startingAPI) CoreDownload() model.CoreDownload {
+	return model.CoreDownload{Active: a.download.Load()}
+}
+
+func (a *startingAPI) CancelStart() error {
+	a.cancels <- struct{}{}
+	return nil
+}
+
+// TestTrayMenuCancelsStart: 内核 of the menu gives a start up, as the switch of
+// the panel does, unless the core is still downloading.
+func TestTrayMenuCancelsStart(t *testing.T) {
+	api := &startingAPI{Fake: fake.NewInstant(), cancels: make(chan struct{}, 1)}
+	api.starting.Store(true)
+	var asked []string
+	tr := &tray{h: refusingTrayHost{testTrayHost{api: api}, &asked}}
+	item := func() *mygo.MenuItem {
+		t.Helper()
+		tr.refreshMenu(false)
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		it := tr.menu.ItemByID("core")
+		if it == nil {
+			t.Fatal("no 内核 in the menu")
+		}
+		return it
+	}
+	api.download.Store(true)
+	if !item().Disabled {
+		t.Error("内核 can be clicked while the core downloads")
+	}
+	api.download.Store(false)
+	it := item()
+	if it.Disabled || !it.IsChecked() {
+		t.Fatalf("starting: disabled %v, checked %v", it.Disabled, it.IsChecked())
+	}
+	it.SetChecked(false) // MyGo does, before Click
+	it.Click(it, nil)
+	select {
+	case <-api.cancels:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the start was not given up")
+	}
+	if len(asked) != 0 {
+		t.Errorf("asked the host for %q", asked)
+	}
+}
+
+// TestTrayMenuCapture: 「HTTPS 解密」 is in the menu only while decrypting; else
+// 打开抓包… is, which opens the page.
+func TestTrayMenuCapture(t *testing.T) {
+	f := fake.NewInstant()
+	var asked []string
+	tr := &tray{h: refusingTrayHost{testTrayHost{api: f}, &asked}}
+	items := func() (on, open *mygo.MenuItem) {
+		tr.refreshMenu(false)
+		tr.mu.Lock()
+		defer tr.mu.Unlock()
+		return tr.menu.ItemByID("capture"), tr.menu.ItemByID("open-capture")
+	}
+	enable := func(on bool) {
+		t.Helper()
+		set := f.Settings()
+		set.CaptureEnabled = on
+		if err := f.SaveSettings(set); err != nil {
+			t.Fatal(err)
+		}
+	}
+	enable(false)
+	if on, open := items(); on != nil || open != nil {
+		t.Fatal("抓包 is not enabled, yet it is in the menu")
+	}
+	enable(true)
+	on, open := items()
+	if on != nil || open == nil || open.Label != "打开抓包…" {
+		t.Fatalf("not decrypting: HTTPS 解密 %v, 打开抓包… %v", on != nil, open != nil)
+	}
+	open.Click(open, nil)
+	if len(asked) != 1 || asked[0] != OpenCapture {
+		t.Errorf("打开抓包… asked for %q", asked)
+	}
+	decrypt(t, f)
+	if on, open := items(); on == nil || !on.IsChecked() || open != nil {
+		t.Errorf("decrypting: HTTPS 解密 %v, 打开抓包… %v", on != nil, open != nil)
 	}
 }

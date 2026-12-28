@@ -3,6 +3,10 @@ package split
 import (
 	"fmt"
 	"log"
+	"os"
+	"slices"
+	"sync"
+	"sync/atomic"
 	"time"
 
 	"lanflow/internal/i18n"
@@ -139,6 +143,132 @@ func StopService(pid int, o StopOptions) error {
 	o.Logf("lanflow: the service %d was killed", pid)
 	return nil
 }
+
+// Services are the service processes a window knows: those it was connected to,
+// started, or was refused by. One may have ended since, and its pid gone to
+// another process, which End leaves alone.
+type Services struct {
+	// KeepOthers: leave a service another executable runs alone
+	// (ConnectOptions.KeepOthers).
+	KeepOthers bool
+
+	mu    sync.Mutex
+	known []knownService
+}
+
+type knownService struct {
+	pid     int
+	same    func() bool
+	release func()
+}
+
+func (k knownService) runs() bool { return k.same() && procOps.alive(k.pid) }
+
+// Know notes pid, of a service that runs now.
+func (l *Services) Know(pid int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.forget()
+	if pid <= 0 || pid == os.Getpid() || slices.ContainsFunc(l.known, func(k knownService) bool { return k.pid == pid }) {
+		return
+	}
+	k := knownService{pid, func() bool { return true }, func() {}}
+	if procOps.pin != nil {
+		k.same, k.release = procOps.pin(pid)
+	}
+	l.known = append(l.known, k)
+}
+
+// forget drops those that ended. Under the lock.
+func (l *Services) forget() {
+	l.known = slices.DeleteFunc(l.known, func(k knownService) bool {
+		if k.runs() {
+			return false
+		}
+		k.release()
+		return true
+	})
+}
+
+// End ends those that still run (StopService), asking only the service asks to
+// quit (0 for none), then has cleanup clear what they left. When none ran it does
+// not: a service that is not known may hold the lock, whose core that would stop.
+// The next service clears what is left of one that ended by itself.
+func (l *Services) End(o StopOptions, asks int, cleanup func()) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.forget()
+	if len(l.known) == 0 {
+		return nil
+	}
+	for _, k := range l.known {
+		if l.KeepOthers {
+			if err := otherCopy(k.pid, nil); err != nil {
+				return err
+			}
+		}
+	}
+	for _, k := range l.known {
+		if !k.runs() {
+			continue // it ended while another was being ended
+		}
+		so := o
+		if k.pid != asks {
+			so.Quit = nil
+		}
+		if err := StopService(k.pid, so); err != nil {
+			return err
+		}
+	}
+	l.forget()
+	cleanup()
+	return nil
+}
+
+// Restart ends the services a window knows, for the client to start another in
+// their place (ConnectOptions.Start): one that does not answer, or one of
+// another version.
+type Restart struct {
+	Services Services
+	// Connected is the pid of the service the window is connected to, 0 for
+	// none: that one is asked to quit first (Stop.Quit).
+	Connected func() int
+	Stop      StopOptions
+	Cleanup   func() // Services.End
+
+	ending atomic.Bool
+	due    atomic.Bool // the old one ended, and no other is connected to yet
+}
+
+// Run ends them. old says that the one connected to is meant too; otherwise it
+// answers by now, and is left alone. A second call while one is at work does
+// nothing.
+func (r *Restart) Run(old bool) error {
+	if !r.ending.CompareAndSwap(false, true) {
+		return nil
+	}
+	defer r.ending.Store(false)
+	pid := r.Connected()
+	if pid != 0 && !old {
+		return nil
+	}
+	r.Services.Know(pid)
+	err := r.Services.End(r.Stop, pid, r.Cleanup)
+	r.due.Store(err == nil)
+	return err
+}
+
+// Ending reports whether a service is being ended: nothing is to connect to it,
+// or to start another (ConnectOptions.Hold).
+func (r *Restart) Ending() bool { return r.ending.Load() }
+
+// Due reports whether another service is to come: that the old one quits does
+// not end the window.
+func (r *Restart) Due() bool { return r.Ending() || r.due.Load() }
+
+// Done is told that the window is connected again. While the old one is being
+// ended it is to that one, which answered after all, and Due stays.
+func (r *Restart) Done() { r.due.Store(false) }
 
 // waitGone waits up to d for pid to exit, reporting whether it did.
 func waitGone(pid int, d time.Duration) bool {

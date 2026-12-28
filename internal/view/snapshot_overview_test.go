@@ -10,12 +10,28 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 )
+
+// snapKeychain has the core wait for the keychain, with a click on the button.
+func snapKeychain(st perm.State, asked bool) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {
+	return func(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
+		api.NeedKeychain(app.PermissionStatus{State: st})
+		tt.Frame()
+		if asked {
+			click(t, tt, i18n.T("继续|授权"))
+			waitText(t, tt, i18n.T("需要访问钥匙串"))
+		}
+	}
+}
 
 // overviewSnapshots are those of 概览.
 var overviewSnapshots = []snapshot{
 	{name: "overview", page: env.Overview},
+	{name: "overview-keychain", page: env.Overview, desktop: true, prep: snapKeychain(perm.Denied, false)},
+	{name: "dialog-overview-keychain-asked", page: env.Overview, desktop: true, prep: snapKeychain(perm.Denied, true)},
+	{name: "overview-keychain-blocked", page: env.Overview, desktop: true, prep: snapKeychain(perm.Blocked, false)},
 	// After a check of the exit: its kind and quality.
 	{name: "overview-checked", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
 		if err := api.ProbeIP("东京 03", true); err != nil {
@@ -28,6 +44,7 @@ var overviewSnapshots = []snapshot{
 			t.Fatal(err)
 		}
 	}},
+	{name: "overview-notify-offer", page: env.Overview, prep: offerNotifications},
 	{name: "empty-overview-stopped", page: env.Overview, prep: stopCore},
 	{name: "overview-connecting", page: env.Overview, prep: connectSlowly},
 	{name: "overview-idle", page: env.Overview, desktop: true, prep: func(t *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) {
@@ -39,6 +56,9 @@ var overviewSnapshots = []snapshot{
 		const why = "代理端口 %d 已被其他程序占用（可能是另一款代理软件）。请在「设置 › 代理」中换一个端口，或先退出占用它的程序"
 		st.Core, st.CoreError, st.CoreErrorKind = model.CoreError, i18n.Tf(why, st.MixedPort), model.CoreErrorPort
 	})},
+	{name: "overview-reinstall", page: env.Overview, desktop: true, prep: helperStale},
+	{name: "overview-tun-waiting", page: env.Overview, desktop: true, prep: helperPrompt(false)},
+	{name: "overview-tun-failed", page: env.Overview, desktop: true, prep: helperPrompt(true)},
 	{name: "overview-error", page: env.Overview, prep: withStatus(func(st *model.Status) {
 		st.Core, st.CoreError = model.CoreError, "Parse config error: proxy 3: missing server"
 	})},
@@ -53,7 +73,7 @@ var overviewSnapshots = []snapshot{
 	{name: "first-run-downloading", page: env.Overview, prep: firstRunDownloading},
 	{name: "first-run-elsewhere", page: env.Overview, prep: firstRunElsewhere},
 	{name: "first-run-failed", page: env.Overview, prep: firstRunFailed},
-	{name: "first-run-no-link", page: env.Overview, prep: firstRunNoLink},
+	{name: "dialog-first-run-no-link", page: env.Overview, prep: firstRunNoLink},
 	{name: "guide-connect", page: env.Overview, prep: snapGuide(1)},
 	{name: "guide-node", page: env.Overview, prep: snapGuide(2)},
 	{name: "mode-direct-overview", page: env.Overview, prep: setMode(model.ModeDirect)},

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"lanflow/internal/app"
+	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 )
 
@@ -113,16 +114,16 @@ func (s *UIStateSaver) Close() {
 }
 
 // SaveUIState saves a change of the UI state: through e.UIState, the
-// shell's debounced single writer, or at once with Run where an Env has
+// shell's debounced single writer, or at once with Try where an Env has
 // none (tests).
 func (e *Env) SaveUIState(key string, apply func(*model.UIState)) {
 	if e.UIState != nil {
 		e.UIState.Save(key, apply)
 		return
 	}
-	e.Run(func() error {
+	e.Try(i18n.T("界面设置没有保存"), func() error {
 		u := e.API.UIState()
 		apply(&u)
 		return e.API.SaveUIState(u)
-	}, "")
+	}, nil)
 }

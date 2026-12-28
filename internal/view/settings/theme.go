@@ -278,8 +278,8 @@ func (p *Page) openFonts() {
 func (p *Page) fontsDialog(c *ui.Context) {
 	f := &p.theme.fonts
 	k, z := env.Tokens(c), env.Sizes(c)
-	env.Dialog(c.Key("fonts"), &f.open, env.DialogOptions{Title: i18n.T("字体"), Width: 420}, func() {
-		env.SearchBox(c.Key("font-search"), &f.query, i18n.T("搜索字体")).FillWidth().Background(k.Track).NoShadow()
+	env.Dialog(c.Key("fonts"), &f.open, env.DialogOptions{Title: i18n.T("字体")}, func() {
+		env.SearchBox(c.Key("font-search"), &f.query, i18n.T("搜索字体")).FillWidth().Background(env.Groove(c)).NoShadow()
 		if f.loading {
 			ui.Row(c).Height(z.SettingRow).Center().Children(func() { env.Spinner(c, z.Icon, i18n.T("正在读取字体…")) })
 			return
@@ -309,7 +309,7 @@ func (p *Page) fontsDialog(c *ui.Context) {
 					p.setFont(shown[i])
 				}
 			}
-		}).Height(h * float32(min(len(shown), 8))).Shrink(1).MinHeight(h).FillWidth().Background(k.Track).Label(i18n.T("字体"))
+		}).Height(h * float32(min(len(shown), 8))).Shrink(1).MinHeight(h).FillWidth().Background(env.Groove(c)).Label(i18n.T("字体"))
 		env.Frame(c, list)
 	}, nil)
 }

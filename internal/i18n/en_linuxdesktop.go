@@ -4,8 +4,6 @@ package i18n
 func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
-			// internal/view/settings/wifi.go
-			"当前 Wi-Fi 名称不可用：没有连接 Wi-Fi，或无法从 NetworkManager 读取": "The current Wi-Fi name is not available: not connected to Wi-Fi, or NetworkManager could not be read",
 			// internal/view/settings/advanced.go
 			// internal/view/logs/page.go
 			"在文件管理器中显示日志文件": "Show Log File in File Manager",

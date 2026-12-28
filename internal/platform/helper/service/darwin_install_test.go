@@ -57,6 +57,8 @@ func newInstallEnv(t *testing.T) *installEnv {
 		plistPath:  filepath.Join(daemons, Label+".plist"),
 		logDir:     filepath.Join(root, "Logs"),
 		logPath:    filepath.Join(root, "Logs", "helper.log"),
+		pidPath:    filepath.Join(root, "Support", "core.pid"),
+		socketPath: filepath.Join(root, "helper.sock"),
 		euid:       func() int { return 0 },
 		self:       func() (string, error) { return e.self, nil },
 		launchctl: func(_ context.Context, args ...string) error {
@@ -349,6 +351,135 @@ func TestDarwinInstallWaitsForOldHelper(t *testing.T) {
 			}
 			if got := strings.Join(order, " "); got != want {
 				t.Errorf("order = %q, want %q", got, want)
+			}
+		})
+	}
+}
+
+// Uninstall returns only once the helper that ran has ended, and with it the
+// core whose port Lanflow takes next. Its files go after that.
+func TestDarwinUninstallWaitsForHelper(t *testing.T) {
+	const running = "system/com.lanflow.helper = {\n\tstate = running\n\tpid = 4242\n}\n"
+	for _, tc := range []struct {
+		name     string
+		loaded   bool
+		hangs    bool
+		wantKill bool
+	}{
+		{name: "ends by itself", loaded: true},
+		{name: "killed when it hangs", loaded: true, hangs: true, wantKill: true},
+		{name: "not loaded"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newInstallEnv(t)
+			e.previous(t)
+			writeFile(t, e.in.pidPath, "77", 0o644)
+			writeFile(t, e.in.socketPath, "", 0o600)
+			writeFile(t, e.in.logPath, "log", 0o644)
+			if tc.loaded {
+				e.prints = []string{running}
+			}
+			if !tc.hangs {
+				e.in.exitWait = 10 * time.Second
+			}
+			alive, polls, killed := tc.loaded, 0, false
+			e.in.procs = procs{
+				alive: func(int) bool {
+					if polls++; polls > 3 && !tc.hangs {
+						alive = false
+					}
+					if alive && e.installed() != "helper v1|core v1|"+sha([]byte("core v1")) {
+						t.Error("files removed under the helper that runs")
+					}
+					return alive
+				},
+				exePath: func(int) (string, error) { return e.in.helperBin, nil },
+				signal: func(_ int, sig syscall.Signal) error {
+					killed, alive = sig == syscall.SIGKILL, false
+					return nil
+				},
+				poll: time.Millisecond,
+			}
+			if err := e.in.uninstall(context.Background(), t.Logf); err != nil {
+				t.Fatal(err)
+			}
+			if alive || killed != tc.wantKill || e.launchctlCalls() != "bootout" {
+				t.Errorf("still runs %v, killed %v, launchctl %s", alive, killed, e.launchctlCalls())
+			}
+			for _, p := range []string{e.in.plistPath, e.in.helperBin, e.in.coreBin, e.in.configDir, e.in.logDir, e.in.socketPath} {
+				if _, err := os.Lstat(p); !errors.Is(err, os.ErrNotExist) {
+					t.Errorf("%s is left: %v", p, err)
+				}
+			}
+		})
+	}
+	e := newInstallEnv(t)
+	e.previous(t)
+	e.in.euid = func() int { return 501 }
+	if err := e.in.uninstall(context.Background(), t.Logf); err == nil || len(e.calls) != 0 {
+		t.Errorf("not root: %v, %q", err, e.calls)
+	}
+}
+
+// A helper that had to be killed, by launchd or here, leaves the core it ran.
+// That one is ended before what tells of it is removed, or nothing is.
+func TestDarwinUninstallEndsTheCoreLeft(t *testing.T) {
+	const helperPid, corePid = 4242, 77
+	for _, tc := range []struct {
+		name      string
+		byLaunchd bool
+		stays     bool
+	}{
+		{name: "killed by launchd", byLaunchd: true},
+		{name: "killed here"},
+		{name: "the core cannot be ended", byLaunchd: true, stays: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := newInstallEnv(t)
+			e.previous(t)
+			before := e.installed()
+			writeFile(t, e.in.pidPath, "77\n", 0o644)
+			e.prints = []string{"system/com.lanflow.helper = {\n\tpid = 4242\n}\n"}
+			alive := map[int]bool{helperPid: true, corePid: true}
+			polls := 0
+			e.in.procs = procs{
+				alive: func(pid int) bool {
+					if polls++; tc.byLaunchd && polls > 3 {
+						alive[helperPid] = false
+					}
+					return alive[pid]
+				},
+				exePath: func(pid int) (string, error) {
+					if pid == corePid {
+						return e.in.coreBin, nil
+					}
+					return e.in.helperBin, nil
+				},
+				signal: func(pid int, _ syscall.Signal) error {
+					if pid == helperPid || !tc.stays {
+						alive[pid] = false
+					}
+					return nil
+				},
+				poll: time.Millisecond, grace: 20 * time.Millisecond,
+			}
+			if tc.byLaunchd {
+				e.in.exitWait = 10 * time.Second
+			}
+			err := e.in.uninstall(context.Background(), t.Logf)
+			if alive[helperPid] || alive[corePid] != tc.stays || errors.Is(err, errOrphanStays) != tc.stays {
+				t.Fatalf("err = %v, alive %v", err, alive)
+			}
+			_, perr := os.Stat(e.in.pidPath)
+			if !tc.stays {
+				if perr == nil || e.launchctlCalls() != "bootout" {
+					t.Errorf("pid file %v, launchctl %s", perr, e.launchctlCalls())
+				}
+				return
+			}
+			// It can be removed later: the helper is there as before.
+			if perr != nil || e.installed() != before || !strings.Contains(e.launchctlCalls(), "bootstrap") {
+				t.Errorf("pid file %v, installed %s, launchctl %s", perr, e.installed(), e.launchctlCalls())
 			}
 		})
 	}

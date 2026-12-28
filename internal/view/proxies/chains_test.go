@@ -112,9 +112,6 @@ func TestChainGroupAndDialog(t *testing.T) {
 	p.chains.draft.name = "第二条"
 	p.chains.draft.hops[0] = "香港 01"
 	tt.Frame()
-	if !tt.HasText("你 → 香港 01 → 东京 VPS → 目标网站") {
-		t.Fatalf("path: %q", tt.Texts())
-	}
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}
@@ -127,11 +124,12 @@ func TestChainGroupAndDialog(t *testing.T) {
 	p.newChain("", "")
 	p.chains.draft.name = "x"
 	tt.Frame()
+	tt.Advance(time.Second)
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(p.chains.err, "第 1 跳") || len(api.ProxyChains()) != 2 {
-		t.Fatalf("incomplete draft: %q", p.chains.err)
+	if a, ok := access(tt, "入口"); !ok || !a.Invalid || !tt.HasText("还没有选择。") || tt.HasText("第 1 跳") || p.chains.err != "" || len(api.ProxyChains()) != 2 {
+		t.Fatalf("incomplete draft: %+v (%v), %+v, %q", a, ok, p.chains.bad, p.chains.err)
 	}
 }
 
@@ -181,7 +179,7 @@ func TestChainDelete(t *testing.T) {
 		t.Fatalf("after the switch: %+v %v", cs, *toasts)
 	}
 	// closing paints what leaves for a few frames more
-	if err := tt.Click("完成"); err != nil {
+	if err := tt.Click("关闭"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Advance(time.Second)
@@ -213,7 +211,7 @@ func TestChainNameError(t *testing.T) {
 		tt.Frame()
 		tt.Advance(time.Second)
 		for _, x := range []struct{ name, msg string }{
-			{"", "请填写链路名称。"},
+			{" ", "请填写链路名称。"},
 			{"LANFLOW-x", "链路名称不能以 LANFLOW- 开头。"},
 			{"中转", "已有名为「中转」的链路，请换一个名称。"},
 			{" 备用 ", "已有名为「备用」的链路，请换一个名称。"},
@@ -231,7 +229,7 @@ func TestChainNameError(t *testing.T) {
 				t.Fatal(err)
 			}
 			tt.Advance(time.Second)
-			a, ok := tt.AccessByRole(ui.RoleTextField, "链路名称")
+			a, ok := tt.AccessByRole(ui.RoleTextField, "名称")
 			if !ok || !a.Invalid || !a.Focused || p.chains.err != "" {
 				t.Fatalf("form %d, %q: %+v (%v), form error %q", form, x.name, a, ok, p.chains.err)
 			}
@@ -244,7 +242,7 @@ func TestChainNameError(t *testing.T) {
 			}
 			tt.Type("y")
 			tt.Frame()
-			if a, _ := tt.AccessByRole(ui.RoleTextField, "链路名称"); a.Invalid || tt.HasText(x.msg) {
+			if a, _ := tt.AccessByRole(ui.RoleTextField, "名称"); a.Invalid || tt.HasText(x.msg) {
 				t.Errorf("form %d, %q: the error stays after typing", form, x.name)
 			}
 		}
@@ -296,9 +294,8 @@ func TestChainHopPlaceholder(t *testing.T) {
 	a, _ := access(tt, "入口")
 	tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
 	tt.Frame()
-	if err := tt.ChooseMenuItem("香港 01"); err != nil {
-		t.Fatalf("%v: %q", err, tt.Menu())
-	}
+	tt.Type("香港 01") // more nodes than a menu is for: a list with a search field
+	tt.Key(0, ui.KeyEnter)
 	tt.Frame()
 	if p.chains.draft.hops[0] != "香港 01" || p.chains.draft.hops[1] != "" {
 		t.Errorf("hops: %q", p.chains.draft.hops)

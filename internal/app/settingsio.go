@@ -8,6 +8,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"lanflow/internal/i18n"
@@ -121,6 +122,12 @@ func (s *Service) mergeSettings(name string, data []byte, rulesAsIs bool) (summa
 		return "", err
 	}
 
+	if importsSecrets(ex) {
+		if err := s.needKey(); err != nil {
+			return "", err
+		}
+	}
+
 	var done, skipped []string
 	skipped = append(skipped, notes...)
 
@@ -128,7 +135,7 @@ func (s *Service) mergeSettings(name string, data []byte, rulesAsIs bool) (summa
 		// from a file, not made here: machine-local choices stay as they
 		// are, and a WebDAV server it brings waits for a confirmation
 		// before automatic backups go to it
-		if err := s.saveLoadedSettings(copySettings(*ex.Settings)); err != nil {
+		if err := s.saveLoadedSettings(*ex.Settings); err != nil {
 			skipped = append(skipped, i18n.Tf("设置（%s）", err.Error()))
 		} else {
 			done = append(done, i18n.T("设置|项"))
@@ -378,6 +385,12 @@ func (s *Service) mergeCustomRules(in []model.CustomRule, asIs bool) (added int,
 	return added, bad, nil
 }
 
+// importsSecrets reports whether ex has anything that is sealed on the disk.
+func importsSecrets(ex model.SettingsExport) bool {
+	return len(ex.Subscriptions) > 0 || ex.Settings != nil && len(ex.Settings.Advanced.Authentication) > 0 ||
+		slices.ContainsFunc(ex.ManualNodes, func(n model.ManualNode) bool { return newNodeSecret(nil, n) })
+}
+
 // mergeProxyChains adds the imported chains whose names this machine does
 // not have yet, keeping their IDs where free.
 func (s *Service) mergeProxyChains(in []model.ProxyChain) (int, error) {
@@ -414,6 +427,7 @@ func (s *Service) mergeProxyChains(in []model.ProxyChain) (int, error) {
 func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 
 	old := s.d.store.ManualNodes()
 	names, ids := map[string]bool{}, map[string]bool{}
@@ -440,6 +454,7 @@ func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 	if added == 0 {
 		return 0, nil
 	}
+	profile.AssignNodeIDs(next)
 
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -456,8 +471,7 @@ func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 		p.discard()
 		return 0, fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 	}
-	s.refreshStore(TopicProxies, TopicStatus)
-	s.markSyncDirty()
+	s.nodesChanged()
 
 	_, hasSub := s.d.store.Current()
 	if s.running() {
@@ -469,13 +483,13 @@ func (s *Service) mergeManualNodes(in []model.ManualNode) (int, error) {
 		}
 		if err != nil {
 			_, _ = s.d.store.SetManualNodes(old)
-			s.refreshStore(TopicProxies, TopicStatus)
+			s.nodesChanged()
 			return 0, err
 		}
 		return added, nil
 	}
 	p.discard()
-	if !hasSub && len(old) == 0 && bin != "" && !onAndroid() {
+	if !hasSub && len(old) == 0 && bin != "" && s.mayStartItself(startFirst) {
 		_ = s.startLocked()
 	}
 	return added, nil

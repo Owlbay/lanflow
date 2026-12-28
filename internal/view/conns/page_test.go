@@ -1087,3 +1087,49 @@ func TestTopologyNodeKeepsNumber(t *testing.T) {
 		t.Errorf("no node is cut: %v", p.topo.elide)
 	}
 }
+
+// TestTopologyFiguresWhole: where the connections and the speed do not both
+// fit under a node's name, as beside the rail of an iPad mini held upright, the
+// speed stands alone, whole; screen readers have the connections.
+func TestTopologyFiguresWhole(t *testing.T) {
+	for w, both := range map[int]bool{656: false, 1500: true} {
+		f := fake.NewInstant()
+		p, tt := openForm(f, f, env.FormTablet, w, 1)
+		if err := tt.Click("拓扑"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Frame()
+		tt.Image()
+		alone, together := 0, 0
+		for _, n := range p.topo.graph.Nodes {
+			full, short := topoSub(n, false)
+			drawn := func(s string) bool {
+				for key, out := range p.topo.elide {
+					if key.s == s && out == s {
+						return true
+					}
+				}
+				return false
+			}
+			measured := false
+			for key := range p.topo.elide {
+				measured = measured || key.s == full
+			}
+			switch {
+			case drawn(full):
+				together++
+			case drawn(short):
+				alone++
+			case measured:
+				t.Errorf("%d wide: neither %q nor %q is whole", w, full, short)
+			}
+		}
+		if together+alone == 0 || both != (alone == 0) {
+			t.Errorf("%d wide: %d with the connections, %d without", w, together, alone)
+		}
+		a, _ := tt.Access("网络拓扑")
+		if !strings.Contains(a.Description, "东京 03 · ") {
+			t.Errorf("read out: %q", a.Description)
+		}
+	}
+}

@@ -75,7 +75,7 @@ func TestRecoveryDetection(t *testing.T) {
 		t.Fatal("PendingRecovery should be set")
 	}
 	ns := h.s.TakeNotices()
-	if len(ns) != 1 || ns[0].Kind != "recovery" {
+	if len(ns) != 1 || ns[0].Event != EvRecovery {
 		t.Fatalf("want one recovery notice, got %+v", ns)
 	}
 	if err := h.s.ResolveRecovery(true); err != nil {
@@ -492,7 +492,7 @@ func TestCrashOfUnknownStateWaitsForASilentHelper(t *testing.T) {
 	h.mgr.crash(fmt.Errorf("权限组件无响应，%w: i/o timeout", core.ErrStateUnknown))
 	if !waitFor(func() bool {
 		for _, n := range h.s.TakeNotices() {
-			if n.Kind == "core-crash" && strings.Contains(n.Detail, "自动重新启动内核") {
+			if n.Event == EvHelperSilent {
 				return true
 			}
 		}
@@ -564,13 +564,13 @@ func TestCrashRestartsOnceAndNotifies(t *testing.T) {
 	}
 	if !waitFor(func() bool {
 		for _, n := range h.s.TakeNotices() {
-			if n.Kind == "toast" {
+			if n.Event == EvConnRecovered {
 				return true
 			}
 		}
 		return false
 	}) {
-		t.Fatal("expected a toast about the automatic restart")
+		t.Fatal("expected the notice of the automatic restart")
 	}
 	// a second crash right away is not restarted
 	h.mgr.crash(errors.New("exit status 2"))
@@ -579,13 +579,13 @@ func TestCrashRestartsOnceAndNotifies(t *testing.T) {
 	}
 	if !waitFor(func() bool {
 		for _, n := range h.s.TakeNotices() {
-			if n.Kind == "core-crash" {
+			if n.Event == EvConnRestarting && !n.Resolved {
 				return true
 			}
 		}
 		return false
 	}) {
-		t.Fatal("expected a core-crash notice")
+		t.Fatal("not told that Lanflow is reconnecting")
 	}
 	h.mgr.mu.Lock()
 	starts := h.mgr.starts
@@ -646,7 +646,7 @@ func TestNoticesAndTakeNotices(t *testing.T) {
 		}
 	})
 	defer off()
-	h.s.notify(Notice{Kind: "toast", Title: "x"})
+	h.s.Raise(NewNotice(EvConnRecovered, "x", ""))
 	if atomic.LoadInt32(&got) != 1 {
 		t.Fatal("notice topic not emitted")
 	}
@@ -706,7 +706,7 @@ func TestUseSubscriptionRejectsInvalid(t *testing.T) {
 		t.Fatal("current subscription must not change")
 	}
 	ns := h.s.TakeNotices()
-	if len(ns) != 1 || ns[0].Kind != "invalid-config" || ns[0].Subject != bad.ID {
+	if len(ns) != 1 || ns[0].Event != EvSubInvalid || ns[0].Subject != bad.ID {
 		t.Fatalf("notices = %+v", ns)
 	}
 	h.core.validateErr = nil
@@ -727,12 +727,10 @@ func TestUseSubscriptionRejectsInvalid(t *testing.T) {
 func TestTUNRequiresHelperAndSwitchesRunner(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, nil)
-	if err := h.s.SetTUN(true); !errors.Is(err, ErrHelperRequired) {
-		t.Fatalf("want ErrHelperRequired, got %v", err)
+	if err := h.s.SetTUN(true); !lacksHelper(err) {
+		t.Fatalf("without the helper: %v", err)
 	}
-	if err := h.s.InstallTUNHelper(); err != nil {
-		t.Fatal(err)
-	}
+	installHelper(t, h)
 	if !h.s.TUNHelperInstalled() || !h.s.Status().TUNAvailable {
 		t.Fatal("helper should be installed")
 	}
@@ -1007,6 +1005,7 @@ func TestHelperVersionMismatchAsksForReinstall(t *testing.T) {
 		h.helper.checkErr = &helper.VersionError{Kind: helper.ErrVersionMismatch, Installed: "0.9.0", Bundled: "1.0.0"}
 	})
 	h.s.learnBundledHelper() // as bootstrap does
+	must(t, h.s.updateSettings(func(set *model.Settings) { set.TUN = true }))
 	h.s.refreshHelper()
 	if !h.s.Status().HelperReinstall {
 		t.Fatalf("status after a version mismatch: %+v", h.s.Status())
@@ -1020,15 +1019,15 @@ func TestHelperVersionMismatchAsksForReinstall(t *testing.T) {
 	if h.s.Status().TUNAvailable || h.s.TUNHelperInstalled() {
 		t.Fatal("a mismatched helper must not count as installed")
 	}
-	if err := h.s.SetTUN(true); err != ErrHelperRequired {
+	if err := h.s.SetTUN(true); !lacksHelper(err) {
 		t.Fatalf("SetTUN with a mismatched helper: %v", err)
 	}
 	count := func(ns []Notice) (n int) {
 		for _, x := range ns {
-			if x.Title == "需要重新安装权限组件" {
+			if x.Event == EvHelperReinstall && !x.Resolved {
 				n++
-				if !strings.Contains(x.Detail, "0.9.0") || !strings.Contains(x.Detail, "1.0.0") {
-					t.Fatalf("notice detail: %q", x.Detail)
+				if !strings.Contains(x.Raw, "0.9.0") || !strings.Contains(x.Raw, "1.0.0") {
+					t.Fatalf("what does not fit: %q", x.Raw)
 				}
 			}
 		}
@@ -1041,9 +1040,7 @@ func TestHelperVersionMismatchAsksForReinstall(t *testing.T) {
 	if n := count(h.s.TakeNotices()); n != 0 {
 		t.Fatalf("the reinstall notice repeated (%d)", n)
 	}
-	if err := h.s.InstallTUNHelper(); err != nil {
-		t.Fatalf("InstallTUNHelper: %v", err)
-	}
+	installHelper(t, h)
 	if st := h.s.Status(); st.HelperReinstall || !st.TUNAvailable {
 		t.Fatalf("status after reinstall: %+v", st)
 	}

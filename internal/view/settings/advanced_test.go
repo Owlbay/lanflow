@@ -3,11 +3,13 @@ package settings
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 )
 
 func TestAdvancedFormRoundTrip(t *testing.T) {
@@ -60,6 +62,8 @@ func TestAdvancedFormValidation(t *testing.T) {
 func TestAdvancedTabApplies(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
+	var notes []env.Note
+	e.Notify = func(n env.Note) { notes = append(notes, n) }
 	p := New(e)
 	// Tall enough for every control of the tab to be within reach.
 	tt := ui.NewTester(p.View, 1000, 4000)
@@ -85,8 +89,8 @@ func TestAdvancedTabApplies(t *testing.T) {
 	if err := tt.Click("应用"); err != nil {
 		t.Fatal(err)
 	}
-	if len(r.toasts) == 0 || !strings.Contains(r.toasts[len(r.toasts)-1], "不能与代理端口 7890 相同") {
-		t.Fatalf("invalid port should toast: %q", r.toasts)
+	if len(notes) != 1 || notes[0].Title != "高级设置没有保存" || !strings.Contains(notes[0].Detail, "不能与代理端口 7890 相同") || notes[0].Raw != "" {
+		t.Fatalf("invalid port should be told: %+v", notes)
 	}
 	if f.Settings().Advanced.UnifiedDelay || p.adv.httpPort != "7890" {
 		t.Fatal("nothing may be saved while the form is invalid, and the input stays")
@@ -146,6 +150,7 @@ func TestAllowLANWarnsWithoutAuth(t *testing.T) {
 	if !tt.HasText("没有设置代理认证") {
 		t.Fatalf("warning missing: %q", tt.Texts())
 	}
+	tt.Advance(time.Second) // the banner opens
 	if err := tt.Click("设置认证…"); err != nil {
 		t.Fatal(err)
 	}

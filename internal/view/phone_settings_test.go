@@ -16,7 +16,7 @@ import (
 
 // phoneSettingsTabs are the settings sections of a phone: TUN (the VPN is
 // the phone's TUN) and Agent (no local API on a phone) are left out.
-var phoneSettingsTabs = []string{"general", "theme", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync", "about"}
+var phoneSettingsTabs = []string{"general", "theme", "proxy", "dns", "sniffer", "override", "kernel", "advanced", "sync", "permissions", "about"}
 
 // sectionChips are the sections in the strip under 设置's title, by name.
 func sectionChips(tt *ui.Tester) map[string]ui.AccessInfo {
@@ -100,7 +100,7 @@ func testPhoneSettingsSections(t *testing.T) {
 		if chip := sectionChips(tt)[settings.TabTitleOf(key)]; !chip.Selected || chip.Bounds.X < 0 || chip.Bounds.X+chip.Bounds.W > 390 {
 			t.Fatalf("%s opened again: its chip is %+v", key, chip)
 		}
-		shown := map[string]string{"general": "语言", "theme": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置", "about": "主要功能"}
+		shown := map[string]string{"general": "语言", "theme": "外观", "proxy": "实测节点出口位置", "dns": "DNS 设置来源", "kernel": "日志级别", "advanced": "IPv6", "sync": "同步位置", "permissions": "还没有用到系统授权", "about": "主要功能"}
 		if want, ok := shown[key]; ok && !tt.HasText(i18n.T(want)) {
 			t.Fatalf("%s does not show %q: %q", key, want, tt.Texts())
 		}
@@ -403,7 +403,7 @@ func testPhoneSettingsGeneralKernel(t *testing.T) {
 		}
 	}
 
-	// An editor: 用户名 saves on 完成.
+	// An editor: 用户名 saves on 保存.
 	open("sync")
 	phoneClick(t, tt, i18n.T("用户名"))
 	if got := s.phoneTitle(); got != i18n.T("用户名") {
@@ -416,12 +416,12 @@ func testPhoneSettingsGeneralKernel(t *testing.T) {
 	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
 	tt.Type("alice")
 	tt.Frame()
-	phoneClick(t, tt, i18n.T("完成"))
+	phoneClick(t, tt, i18n.T("保存"))
 	if got := api.Settings().WebDAV.User; got != "alice" {
 		t.Fatalf("用户名 saved %q", got)
 	}
 	if got := s.phoneTitle(); got != i18n.T("设置") {
-		t.Fatalf("完成 left %q open", got)
+		t.Fatalf("保存 left %q open", got)
 	}
 
 	// A bad address keeps the editor open with its error.
@@ -430,7 +430,7 @@ func testPhoneSettingsGeneralKernel(t *testing.T) {
 	tt.ClickAt(in.Bounds.X+in.Bounds.W/2, in.Bounds.Y+in.Bounds.H/2)
 	tt.Type("ftp://nas")
 	tt.Frame()
-	phoneClick(t, tt, i18n.T("完成"))
+	phoneClick(t, tt, i18n.T("保存"))
 	if s.phoneTitle() != i18n.T("服务器地址") || !tt.HasText(i18n.T("WebDAV 地址须是以 http:// 或 https:// 开头的完整地址")) {
 		t.Fatalf("a bad address closed the editor: %q %q", s.phoneTitle(), tt.Texts())
 	}
@@ -610,6 +610,15 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 	tt.Frame()
 	phoneClick(t, tt, i18n.T("电池策略"))
 	phoneClick(t, tt, i18n.T("省电"))
+	// What the exemption is for, until it is given.
+	if !tt.HasText("锁屏后不容易断线") {
+		t.Fatalf("no reason for the exemption: %q", tt.Texts())
+	}
+	// It is said of asking for it, not of the restricted state above.
+	ask, _ := tt.Find(i18n.T("请求忽略电池优化…"))
+	if why, _ := tt.Find("锁屏后不容易断线"); why.Y <= ask.Y {
+		t.Fatalf("the reason is at %v, the request at %v", why, ask)
+	}
 	phoneClick(t, tt, i18n.T("请求忽略电池优化…"))
 	for range 20 {
 		set := api.Settings().Android
@@ -626,6 +635,10 @@ func TestAndroidMaterialUIAndFeatures(t *testing.T) {
 	}
 	if !api.AndroidBatteryStatus().IgnoringOptimizations {
 		t.Fatal("expected battery optimization exemption after clicking request")
+	}
+	tt.Frame()
+	if tt.HasText("锁屏后不容易断线") {
+		t.Fatalf("still said once exempt: %q", tt.Texts())
 	}
 
 	// 3. The first tabs, 更多, Settings and the pushed App-Proxy page in the other languages.

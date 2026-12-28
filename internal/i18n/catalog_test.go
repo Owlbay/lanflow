@@ -96,7 +96,7 @@ var keyTables = map[string]string{
 	// Constants handed to T where they are used, and the refusals the
 	// server words from a table.
 	"internal/core/binary.go":                    "notFoundHint",
-	"internal/platform/helper/install_darwin.go": "installPrompt uninstallPrompt verifyFailed",
+	"internal/platform/helper/install_darwin.go": "installPrompt uninstallPrompt registerPrompt verifyFailed",
 	"internal/platform/helper/install_linux.go":  "verifyFailed",
 	"internal/profile/script.go":                 "scriptGuardTexts",
 	"internal/rpc/server.go":                     "agentRefused mcpPathRefused",
@@ -627,7 +627,7 @@ func TestLangAndNormalize(t *testing.T) {
 	if T("规则|页") != "Rules" || T("规则") != "Rule" {
 		t.Errorf("context keys: %q %q", T("规则|页"), T("规则"))
 	}
-	if KeyOf("Cancel", []string{"取消", "好"}) != "取消" || Options("取消", "好")[1] != "OK" {
+	if KeyOf("Cancel", []string{"取消", "关闭"}) != "取消" || Options("取消", "关闭")[1] != "Close" {
 		t.Error("Options/KeyOf")
 	}
 	SetLang(ZH)
@@ -695,7 +695,7 @@ func TestFallback(t *testing.T) {
 		key, want string
 	}{
 		{1, "已导出 %d 条连接", "1 件の接続を書き出しました"}, {2, "已导出 %d 条连接", "2 件の接続を書き出しました"},
-		{1, "%d 个连接", "1 connection"}, {2, "%d 个连接", "2 connections"},
+		{1, "仅 %d 个应用", "Only 1 app"}, {2, "仅 %d 个应用", "Only 2 apps"},
 	} {
 		if got := Tn(c.n, c.key, c.n); got != c.want {
 			t.Errorf("Tn(%d, %q) = %q, want %q", c.n, c.key, got, c.want)

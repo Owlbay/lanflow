@@ -60,9 +60,8 @@ func TestPhonePullRefresh(t *testing.T) {
 	e, toasts := testEnv(api)
 	e.SetForm(env.FormPhone)
 	var pending []func()
-	run := e.Run
-	e.Run = func(job func() error, ok string) {
-		pending = append(pending, func() { run(job, ok) })
+	e.RunThen = func(job func() error, done func(error)) {
+		pending = append(pending, func() { done(job()) })
 	}
 	p := New(e)
 	tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), 390, 844)

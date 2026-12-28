@@ -1031,6 +1031,7 @@ func TestUpdateAllProxyProvidersButton(t *testing.T) {
 	e.API = api
 	p := New(e)
 	tt := open(p, 1000, 900)
+	e.Shows = func(env.Page) bool { return false } // the user has left by the end
 	if a, ok := tt.AccessByRole(ui.RoleButton, "更新全部代理集合"); !ok || !tt.HasText("全部更新") {
 		t.Fatalf("the button: %+v (%v), %q", a, ok, tt.Texts())
 	}
@@ -1200,7 +1201,7 @@ func TestFixedFallbackDisplayAndHideTimeout(t *testing.T) {
 	check("grid")
 
 	// 乐观 pending：unfix 应同时清掉尚未返回的 pending[group]。
-	e.Run = func(fn func() error, _ string) {} // 暂不执行异步回调，观察同步乐观态
+	e.RunThen = func(func() error, func(error)) {} // 暂不执行异步回调，观察同步乐观态
 	p.mu.Lock()
 	p.pending["自动选择"] = "香港 01"
 	p.mu.Unlock()
@@ -1233,7 +1234,7 @@ func TestFilterNodesPendingHideTimeout(t *testing.T) {
 			g := model.ProxyGroup{Name: "已移除的测试组", All: []string{"A", "B"}, Now: tc.now, Fixed: tc.fixed}
 			e, _ := testEnv(fake.NewInstant())
 			var run func() error
-			e.Run = func(job func() error, _ string) { run = job }
+			e.RunThen = func(job func() error, _ func(error)) { run = job }
 			p := New(e)
 			p.pxOK, p.hideTimeout = true, true
 			check := func(stage string, want []string) {
@@ -1257,7 +1258,7 @@ func TestFilterNodesPendingHideTimeout(t *testing.T) {
 func TestMatchesAfterUnfixFailure(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	var run func() error
-	e.Run = func(job func() error, _ string) { run = job }
+	e.RunThen = func(job func() error, _ func(error)) { run = job }
 	p := New(e)
 	p.pxOK, p.hideTimeout, p.query = true, true, "B"
 	g := model.ProxyGroup{Name: "已移除的测试组", Type: model.GroupURLTest, All: []string{"A", "B"}, Now: "A", Fixed: "B"}
@@ -1781,8 +1782,8 @@ func TestMainGroupFollowed(t *testing.T) {
 	}
 }
 
-// TestAddNodeMenu: the header's primary button opens the menu of protocols
-// under itself.
+// TestAddNodeMenu: the header's primary button opens the menu of the ways to
+// add a node under itself.
 func TestAddNodeMenu(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	p := New(e)
@@ -1804,7 +1805,7 @@ func TestAddNodeMenu(t *testing.T) {
 	}
 	tt.Advance(time.Second)
 	tt.Frame()
-	chooseIn(t, tt, "添加节点", protoOptionForType(model.ProxyTypeVLESS).label)
+	chooseIn(t, tt, "添加节点", "手动填写…")
 	if !p.manual.open {
 		t.Fatalf("no form: %q", tt.Texts())
 	}

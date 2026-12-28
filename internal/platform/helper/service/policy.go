@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"lanflow/internal/platform/helper/protocol"
 )
@@ -26,11 +27,61 @@ type Policy struct {
 	// socket hand-over later never re-resolves user-controlled symlinks).
 	// Nil means the platform default (set by policy_<os>.go).
 	CheckController func(p *Policy, controller string) (string, error)
+	// Reload reads the config as it is now; Run sets it. Only the cores are
+	// taken from it (cores), so that one registered while the helper runs
+	// (Register) needs no restart.
+	Reload func() (Config, error)
+
+	mu     sync.Mutex
+	latest []CoreFile // the cores of the last Reload; nil before the first
 }
 
 // NewPolicy returns a policy for c with platform defaults.
 func NewPolicy(c Config) *Policy {
 	return &Policy{Config: c, OwnerMatches: ownerMatches, CheckController: checkController}
+}
+
+// cores are the cores registered now. A config that cannot be read, or that
+// is another installation's, changes nothing.
+func (p *Policy) cores() []CoreFile {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.latest == nil {
+		p.latest = p.Config.Cores()
+	}
+	if p.Reload != nil {
+		if c, err := p.Reload(); err == nil && c.sameInstallation(p.Config) {
+			p.latest = c.Cores()
+		}
+	}
+	return p.latest
+}
+
+// core finds the registered core that bin names: by the path of the helper's
+// copy, or by the path the copy was taken from while that still has the same
+// content.
+func (p *Policy) core(bin string) (CoreFile, error) {
+	cores := p.cores()
+	named := false
+	for _, c := range cores {
+		if samePath(filepath.Clean(bin), filepath.Clean(c.Path)) {
+			return c, nil
+		}
+		named = named || c.Source != "" && samePath(filepath.Clean(bin), filepath.Clean(c.Source))
+	}
+	if !named {
+		return CoreFile{}, fmt.Errorf("权限组件拒绝运行未登记的内核: %s", bin)
+	}
+	sum, err := sourceSHA256(bin)
+	if err != nil {
+		return CoreFile{}, fmt.Errorf("无法读取内核 %s: %w", bin, err)
+	}
+	for _, c := range cores {
+		if c.Source != "" && samePath(filepath.Clean(bin), filepath.Clean(c.Source)) && strings.EqualFold(sum, c.SHA256) {
+			return c, nil
+		}
+	}
+	return CoreFile{}, errors.New("Mihomo 内核已更新，与权限组件记录的版本不一致，请重新安装权限组件")
 }
 
 // Validate checks spec and returns it with Bin replaced by the privileged
@@ -39,33 +90,21 @@ func NewPolicy(c Config) *Policy {
 // core there (stage.go), it does not run the core on them.
 func (p *Policy) Validate(spec protocol.Spec) (protocol.Spec, error) {
 	out := spec
-	c := p.Config
 
-	// Binary: only the recorded copy (or the source it was copied from,
-	// when that source is still byte-identical) is acceptable.
-	switch {
-	case samePath(filepath.Clean(spec.Bin), filepath.Clean(c.Core)):
-	case c.CoreSource != "" && samePath(filepath.Clean(spec.Bin), filepath.Clean(c.CoreSource)):
-		sum, err := sourceSHA256(spec.Bin)
-		if err != nil {
-			return out, fmt.Errorf("无法读取内核 %s: %w", spec.Bin, err)
-		}
-		if !strings.EqualFold(sum, c.SHA256) {
-			return out, errors.New("Mihomo 内核已更新，与权限组件记录的版本不一致，请重新安装权限组件")
-		}
-	default:
-		return out, fmt.Errorf("权限组件拒绝运行未登记的内核: %s", spec.Bin)
-	}
-	sum, err := FileSHA256(c.Core)
+	core, err := p.core(spec.Bin)
 	if err != nil {
-		return out, fmt.Errorf("无法读取已登记的内核 %s: %w", c.Core, err)
+		return out, err
 	}
-	if !strings.EqualFold(sum, c.SHA256) {
+	sum, err := FileSHA256(core.Path)
+	if err != nil {
+		return out, fmt.Errorf("无法读取已登记的内核 %s: %w", core.Path, err)
+	}
+	if !strings.EqualFold(sum, core.SHA256) {
 		return out, errors.New("已登记的 Mihomo 内核校验失败，请重新安装权限组件")
 	}
-	out.Bin = c.Core
+	out.Bin = core.Path
 
-	dataDir, err := filepath.EvalSymlinks(c.DataDir)
+	dataDir, err := filepath.EvalSymlinks(p.Config.DataDir)
 	if err != nil {
 		return out, fmt.Errorf("数据目录不可用: %w", err)
 	}

@@ -3,6 +3,7 @@
 package autostart
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -28,6 +29,17 @@ func TestLaunchAgent(t *testing.T) {
 		if !strings.Contains(string(b), want) {
 			t.Errorf("plist lacks %q:\n%s", want, b)
 		}
+	}
+	manifest, err := os.ReadFile("../../mygo.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var app struct{ Identifier string }
+	if err := json.Unmarshal(manifest, &app); err != nil {
+		t.Fatal(err)
+	}
+	if want := "<key>AssociatedBundleIdentifiers</key>\n\t<string>" + app.Identifier + "</string>"; app.Identifier == "" || !strings.Contains(string(b), want) {
+		t.Errorf("the agent is not of %q:\n%s", app.Identifier, b)
 	}
 	if !Enabled(exe) || Enabled("/elsewhere/Lanflow") {
 		t.Fatal("Enabled wrong")

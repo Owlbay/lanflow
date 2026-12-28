@@ -44,6 +44,9 @@ type customFilterCache struct {
 
 // Page holds page-local UI state.
 type Page struct {
+	low    bool       // both kinds of rules have no room: the page scrolls
+	window [4]float32 // its size, and the top and the bottom of its safe area, as last built
+
 	e *env.Env
 
 	query        string
@@ -111,8 +114,9 @@ type Page struct {
 	testing    bool
 	testResult *model.RuleMatch
 	testErr    string
-	testStale  bool   // the result was dropped: the rules changed since
-	testSig    uint64 // rulesSig of the rules tested, 0 = they were not read
+	testStale  bool             // the result was dropped: the rules changed since
+	testSig    uint64           // rulesSig of the rules tested, 0 = they were not read
+	testSaid   *model.RuleMatch // the result a screen reader was told of
 }
 
 // New returns the page.
@@ -490,29 +494,69 @@ func (p *Page) View(c *ui.Context) {
 // content is the page under its header. It does not scroll
 // (docs/design.md §4): the subscription's rules take the height left and
 // scroll inside their card, as a long list of custom rules does in its own.
+// Where both have no room for the least of theirs, as over the keyboard of a
+// tablet on its side, they have that and the page scrolls.
 func (p *Page) content(c *ui.Context, rules []model.Rule) {
 	s := env.Sizes(c)
 	p.loadCustomRules() // for the count of those disabled: what is being deleted is not
-	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(0, s.PagePad, s.PagePad, s.PagePad).Gap(16).Clip().Children(func() {
-		if p.filter == showSets {
-			p.providers(c)
-			return
+	box := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
+	w, h := c.Size()
+	top, _, bottom, _ := c.SafeArea()
+	if at := [4]float32{w, h, top, bottom}; at != p.window {
+		p.window = at
+		c.Invalidate() // the height is that of the frame before
+	}
+	room := box.LayoutBounds().H
+	p.low = p.filter == showAll && room > 0 && room < p.leastHeight(c, rules)
+	box.Children(func() {
+		page := ui.Column(c)
+		if p.low {
+			page = ui.Scroll(c.Key("low"))
 		}
-		if p.filter != showSub {
-			p.customSection(c, rules)
-		}
-		if p.filter != showCustom {
-			p.subSection(c, rules)
-		}
-		p.disabledNote(c, p.countDisabledRules(rules))
+		page.Grow(1).Basis(0).MinHeight(0).Padding(0, s.PagePad, s.PagePad, s.PagePad).Gap(16).Clip()
+		page.Children(func() { p.sections(c, rules) })
 	})
+}
+
+// leastHeight is what the page with both kinds of rules needs.
+func (p *Page) leastHeight(c *ui.Context, rules []model.Rule) float32 {
+	size, _ := env.TextStyle(c, env.TextSection)
+	_, title := c.MeasureText(0, ui.Span{Text: i18n.T("自定义规则"), Size: size})
+	custom, _ := p.customRows(rules)
+	return title + sectionGap + p.leastCustom(c, len(custom)) + pageGap + leastSub + env.Sizes(c).PagePad
+}
+
+// leastCustom is the least height of the card with n custom rules.
+func (p *Page) leastCustom(c *ui.Context, n int) float32 {
+	rowHeight := env.Sizes(c).TableRow * env.TextScale(c)
+	return headHeight(c) + 1 + float32(min(max(n, 1), leastRows))*rowHeight
+}
+
+func (p *Page) sections(c *ui.Context, rules []model.Rule) {
+	if p.filter == showSets {
+		p.providers(c)
+		return
+	}
+	if p.filter != showSub {
+		p.customSection(c, rules)
+	}
+	if p.filter != showCustom {
+		p.subSection(c, rules)
+	}
+	p.disabledNote(c, p.countDisabledRules(rules))
 }
 
 // stopped is the page while the core does not run.
 func (p *Page) stopped(c *ui.Context, st model.Status) {
 	e := p.e
+	if !st.HasSubscriptions { // nothing to start it with, as in 代理
+		e.Kit.Empty(c, "rules", i18n.T("还没有订阅"), "", func() {
+			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("导入订阅"), OnClick: func() { e.Navigate(env.Subs, "import-url") }})
+		})
+		return
+	}
 	e.Kit.Empty(c, "rules", i18n.T("内核未启动"), "", func() {
-		b := env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核"), OnClick: func() { e.Run(e.API.StartCore, "") }}
+		b := env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核"), OnClick: func() { e.Try(i18n.T("内核没有启动"), func() error { return e.StartCore(nil) }, nil) }}
 		if st.Core == model.CoreStarting {
 			b.Label, b.Busy, b.OnClick = i18n.T("启动中"), true, nil
 		}
@@ -566,7 +610,7 @@ func (p *Page) filterSegment(c *ui.Context, short []string) ui.Element {
 }
 
 func (p *Page) testButton(running bool) env.Btn {
-	return env.Btn{Icon: "filter", Label: i18n.T("测试地址"), Disabled: !running, OnClick: func() { p.testOpen = true }}
+	return env.Btn{Icon: "bolt", Label: i18n.T("测试地址"), Disabled: !running, OnClick: func() { p.testOpen = true }}
 }
 
 func (p *Page) addButton() *env.Btn {
@@ -690,7 +734,7 @@ func containsFold(s, lowerQuery string) bool {
 // section is a part of the page: while both kinds of rules show, its title
 // with a note, over its body.
 func (p *Page) section(c *ui.Context, title, note string, body func()) ui.Element {
-	return ui.Column(c.Key(title)).Gap(10).Shrink(1).MinHeight(0).Children(func() {
+	return ui.Column(c.Key(title)).Gap(sectionGap).Shrink(1).MinHeight(0).Children(func() {
 		if p.filter == showAll {
 			sectionTitle(c, title, note)
 		}
@@ -718,8 +762,12 @@ func emptyCard(c *ui.Context, msg string) {
 	})
 }
 
-// The least of a list that shows beside another: its header and two rows.
-const leastRows = 2
+const (
+	leastRows  = 2   // the least of a list that shows beside another: its header and two rows
+	leastSub   = 200 // the least height of the subscription's rules
+	sectionGap = 10  // between a section's title and its body
+	pageGap    = 16  // between the sections
+)
 
 func (p *Page) customSection(c *ui.Context, rules []model.Rule) {
 	list, hits := p.customRows(rules)
@@ -730,9 +778,15 @@ func (p *Page) customSection(c *ui.Context, rules []model.Rule) {
 		}
 		p.customList.Key = func(i int) any { return list[i].ID }
 		t := p.ruleTable(c, "custom", &p.customList, len(list), i18n.T("自定义规则"), func(i int) row { return p.customRow(list[i], hits) })
-		t.MinHeight(headHeight(c) + 1 + float32(min(len(list), leastRows))*p.customList.RowHeight)
+		t.MinHeight(p.leastCustom(c, len(list)))
+		if p.low {
+			t.Height(p.leastCustom(c, len(list)))
+		}
 	})
-	if p.filter == showAll {
+	switch {
+	case p.low:
+		sec.Shrink(0)
+	case p.filter == showAll:
 		// Beside the subscription's rules they take what their rows need,
 		// up to a share of the page, and scroll inside.
 		sec.MaxHeightPercent(40)
@@ -752,14 +806,19 @@ func (p *Page) noCustom() string {
 
 func (p *Page) subSection(c *ui.Context, rules []model.Rule) {
 	rows := p.subRows(rules)
-	p.section(c, i18n.T("订阅规则"), p.loadSubName(), func() {
+	sec := p.section(c, i18n.T("订阅规则"), p.loadSubName(), func() {
 		if len(rows) == 0 {
 			emptyCard(c, p.noSub())
 			return
 		}
 		p.table.Key = func(i int) any { return rules[rows[i]].Index }
 		p.ruleTable(c, "sub", &p.table, len(rows), i18n.T("订阅规则"), func(i int) row { return p.subRow(rules[rows[i]]) })
-	}).Grow(1).Basis(0).MinHeight(200)
+	})
+	if p.low {
+		sec.Shrink(0).Height(leastSub)
+		return
+	}
+	sec.Grow(1).Basis(0).MinHeight(leastSub)
 }
 
 // noSub says why no rule of the subscription shows.
@@ -839,17 +898,17 @@ func (p *Page) updateAllButton(c *ui.Context) {
 }
 
 func (p *Page) updateAll() {
-	p.updateSets(p.e.API.UpdateAllRuleProviders, i18n.T("全部规则集已更新"))
+	p.updateSets(p.e.API.UpdateAllRuleProviders, i18n.T("全部规则集已更新"), i18n.T("有规则集没有更新"))
 }
 
 // updateSets runs job, and says done if the rule sets, which show when they
-// were updated, are out of sight by then.
-func (p *Page) updateSets(job func() error, done string) {
+// were updated, are out of sight by then; failed is the title of a failure.
+func (p *Page) updateSets(job func() error, done, failed string) {
 	p.e.Then(job, func(err error) {
 		switch {
 		case err != nil:
-			p.e.Toast(err.Error(), true)
-		case p.filter != showSets:
+			p.e.Failed(failed, err)
+		case p.filter != showSets || p.e.Unseen(env.Rules):
 			p.e.Toast(done, false)
 		}
 	})
@@ -885,7 +944,7 @@ func (p *Page) providerRow(c *ui.Context, pr model.RuleProvider) {
 		})
 		api, name := p.e.API, pr.Name
 		env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("更新"), Busy: pr.Updating, Disabled: pr.Updating || pr.VehicleType != "HTTP", OnClick: func() {
-			p.updateSets(func() error { return api.UpdateRuleProvider(name) }, i18n.Tf("规则集「%s」已更新", name))
+			p.updateSets(func() error { return api.UpdateRuleProvider(name) }, i18n.Tf("规则集「%s」已更新", name), i18n.Tf("「%s」没有更新", name))
 		}}).Shrink(0)
 	})
 }
@@ -1034,7 +1093,7 @@ func (p *Page) restoreAllDisabled() {
 		return nil
 	}, func(err error) {
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("停用的规则没有恢复"), err)
 		} else if n > 0 { // most of them out of sight
 			e.Toast(i18n.Tf("已恢复 %d 条停用规则", n), false)
 		}

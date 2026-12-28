@@ -85,20 +85,20 @@ func (s *Shell) importFiles(paths []string) {
 		}
 	}
 	if len(yaml) == 0 {
-		s.toast(env.Note{Level: env.Attention, Title: i18n.T("只能导入 .yaml / .yml 配置文件")})
+		s.toast(env.Note{Level: env.Attention, Title: i18n.T("文件没有导入"), Detail: i18n.T("只能导入 .yaml / .yml 配置文件")})
 		return
 	}
 	// Without a subscription yet, the first dropped file becomes the
-	// current one and starts the core, like the other import paths
+	// current one and, but on a phone, starts the core, like the other import paths
 	// (docs/design.md §8.1: Toast「已导入并启动」).
 	none := !s.api.Status().HasSubscriptions
 	s.navigate(env.Subs, "")
 	s.env.FlushUndo()
 	for i, path := range yaml {
 		var r subs.Imported
-		s.env.Then(func() (err error) {
-			r, err = subs.ImportFile(s.api, path, none && i == 0)
+		s.env.WithKey(env.KeyWork{Do: func() (err error) {
+			r, err = subs.ImportFile(s.env, path, none && i == 0)
 			return err
-		}, func(err error) { subs.ToastFile(s.env, path, r, err, s.Page() == env.Subs) })
+		}, Refused: func(err error, again func()) { s.env.NoteRefused("import:"+path, err, again) }, Done: func(err error) { subs.ToastFile(s.env, path, r, err, s.Page() == env.Subs) }})
 	}
 }

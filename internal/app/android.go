@@ -5,6 +5,7 @@ import (
 	"slices"
 	"time"
 
+	"lanflow/internal/core"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/tunnel"
@@ -179,14 +180,13 @@ func (s *Service) pushAndroidNotification(force bool) {
 	}
 	node := resolveNodeMap(groupIndex(px), group)
 	ns := tunnel.NotificationStats{
-		Mode:        st.Mode,
-		Node:        node,
-		ShowSpeed:   set.NotifySpeed,
-		ProxyUp:     st.ProxyUp,
-		ProxyDown:   st.ProxyDown,
-		DirectUp:    st.DirectUp,
-		DirectDown:  st.DirectDown,
-		Connections: st.Connections,
+		Mode:       st.Mode,
+		Node:       node,
+		ShowSpeed:  set.NotifySpeed,
+		ProxyUp:    st.ProxyUp,
+		ProxyDown:  st.ProxyDown,
+		DirectUp:   st.DirectUp,
+		DirectDown: st.DirectDown,
 	}
 	s.goBackground(func() {
 		s.d.android.UpdateNotification(ns)
@@ -218,13 +218,15 @@ func (s *Service) handleAndroidCommand(cmd string) {
 		if st == model.CoreRunning || st == model.CoreStarting {
 			_ = s.StopCore()
 		} else {
-			_ = s.StartCore()
+			s.startFromOutside()
 		}
 	case "start":
 		st := s.Status().Core
 		if st != model.CoreRunning && st != model.CoreStarting {
-			_ = s.StartCore()
+			s.startFromOutside()
 		}
+	case "connect": // the VPN has yet to be allowed: that takes as long as the user does
+		s.goBackground(s.connectFromOutside)
 	case "stop":
 		st := s.Status().Core
 		if st == model.CoreRunning || st == model.CoreStarting {
@@ -242,16 +244,65 @@ func (s *Service) handleAndroidCommand(cmd string) {
 			next = model.ModeRule
 		}
 		_ = s.SetMode(next)
+	case "vpn_taken":
+		s.goBackground(s.vpnTaken)
 	case "refresh_status":
-		s.mu.Lock()
-		s.hasExtState = false
-		s.mu.Unlock()
-		s.pushAndroidExternalState()
+		s.pushAndroidExternalStateAnew()
 	case "screen_off":
 		s.setScreenOff(true)
 	case "screen_on":
 		s.setScreenOff(false)
 	}
+}
+
+// takenWait is how long the core may take to go after its VPN did.
+var takenWait = 5 * time.Second
+
+// vpnTaken tells that another app's VPN is up since ours was revoked, which
+// ends the core without a word (core.ErrVPNRevoked) and may be doing so still.
+// A core that stays has a VPN of its own again, one that failed was told of, and
+// one that the user has started or stopped since is no news.
+func (s *Service) vpnTaken() {
+	look := time.NewTicker(takenWait / 50)
+	defer look.Stop()
+	for range 50 {
+		s.opMu.Lock()
+		s.mu.Lock()
+		st, revoked := s.state.st.Core, s.state.vpnRevoked
+		s.mu.Unlock()
+		if revoked {
+			s.tellVPNTaken(core.ErrVPNRevoked)
+		}
+		s.opMu.Unlock()
+		if st != model.CoreRunning && st != model.CoreStarting {
+			return
+		}
+		select {
+		case <-look.C:
+		case <-s.rootCtx.Done():
+			return
+		}
+	}
+}
+
+// startFromOutside starts the core for a widget or a tile. They show already
+// that it starts: when nothing came of it for lack of the VPN's permission,
+// which is no change here, they are told so.
+func (s *Service) startFromOutside() {
+	err := s.StartCore()
+	if _, need := AuthNeeded(err); need {
+		s.pushAndroidExternalStateAnew()
+	}
+	s.failedOutside(err)
+}
+
+// pushAndroidExternalStateAnew is pushAndroidExternalState also when nothing
+// has changed.
+func (s *Service) pushAndroidExternalStateAnew() {
+	s.mu.Lock()
+	s.hasExtState = false
+	s.mu.Unlock()
+	s.pushAndroidExternalState()
 }
 
 func (s *Service) setScreenOff(off bool) {
@@ -279,15 +330,13 @@ func (s *Service) AndroidResumed() {
 		s.pushAndroidNotification(true)
 		s.pushAndroidExternalState()
 	}
-	if s.running() {
-		if !s.d.mgr.Running() {
-			s.goBackground(func() {
-				s.handleCrash(errors.New(i18n.T("核心进程已退出")))
-			})
-		} else {
-			s.goBackground(s.fetchYou)
-		}
+	if s.running() && !s.d.mgr.Running() {
+		s.goBackground(func() {
+			s.handleCrash(errors.New(i18n.T("核心进程已退出")))
+		})
+		return
 	}
+	s.goBackground(s.fetchYou) // it gave up in the background
 }
 
 func (s *Service) pushAndroidExternalState() {

@@ -256,6 +256,8 @@ type switchTile struct {
 	state                   env.SwitchState
 	on, disabled            bool
 	set                     func(on bool)
+	// helper is note, where that is about TUN's helper.
+	helper *env.PermissionNote
 }
 
 func (p *Page) switchCard(c *ui.Context, s switchTile) {
@@ -273,10 +275,16 @@ func (p *Page) switchCard(c *ui.Context, s switchTile) {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(1).Grow(1).Basis(0).MinWidth(0).Children(func() {
 				env.Text(c, env.TextBodyStrong, s.title)
-				if s.note != "" {
+				if s.helper != nil && s.note == s.helper.Text {
+					env.PermissionLine(c, *s.helper)
+				} else if s.note != "" {
 					env.Text(c, env.TextCaption, s.note).TextColor(env.Tokens(c).Muted)
 				}
 			})
+			if s.helper != nil && s.helper.Waiting {
+				env.PermissionSwitch(c, env.SwitchRow, false, s.label, *s.helper, nil).Shrink(0)
+				return
+			}
 			sw := env.Switch(c, env.SwitchRow, state, s.label, func() {
 				if p.turning[s.key] == env.SwitchOff { // it cannot be called off
 					s.set(!s.on)
@@ -302,10 +310,22 @@ func (p *Page) turn(key string, on bool) (settle func()) {
 	return func() { delete(p.turning, key) }
 }
 
+// switchWithKey has do turn the tile key on or off, which may need the keychain
+// for the core to be reloaded.
+func (p *Page) switchWithKey(key string, on bool, do func() error) {
+	settle := func() {}
+	p.e.WithKey(env.KeyWork{Name: "tile:" + key, Do: do, Busy: func(busy bool) {
+		settle()
+		if busy {
+			settle = p.turn(key, on)
+		}
+	}, Done: p.failed})
+}
+
 // setProxy turns the system proxy on or off. On starts the core first.
 func (p *Page) setProxy(on bool) {
 	settle := p.turn("proxy", on)
-	p.background(func() error { return p.e.API.SetSystemProxy(on) }, func(err error) {
+	p.background(func() error { return p.e.SetSystemProxy(on) }, func(err error) {
 		settle()
 		p.failed(err)
 	})
@@ -326,23 +346,19 @@ func (p *Page) proxyCard(c *ui.Context, st model.Status) {
 // tunCard is the switch of TUN, which guides through the installation of its
 // helper.
 func (p *Page) tunCard(c *ui.Context, st model.Status) {
-	note, none := i18n.T("接管全部流量"), !st.TUNAvailable && env.NoTUNHelper(p.e)
-	switch {
-	case st.HelperReinstall:
-		note = i18n.T("需要重新安装权限组件")
-	case none:
-		note = i18n.T("Linux 版暂不支持")
-	case !st.TUNAvailable:
-		note = i18n.T("首次开启需安装权限组件")
-	}
+	note := p.e.TUNNote(i18n.T("接管全部流量"), p.failed)
+	none := !st.TUNAvailable && env.NoTUNHelper(p.e)
 	on := st.TUN
 	if st.Core != model.CoreRunning { // it comes up with the core
 		on = st.TUNAvailable && p.e.API.Settings().TUN
 	}
 	way, busy := p.e.TUNTurning()
+	if note.Waiting {
+		way = env.SwitchOff // the note says more
+	}
 	p.switchCard(c, switchTile{
-		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note, state: way,
-		on: on, disabled: busy || busyCore(st) || none && !on, set: func(on bool) { env.SetTUN(p.e, on, p.failed) },
+		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note.Text, helper: &note, state: way,
+		on: on, disabled: busy || busyCore(st) || none && !on || note.Restricted, set: func(on bool) { env.SetTUN(p.e, on, p.failed) },
 	})
 }
 
@@ -350,12 +366,8 @@ func (p *Page) snifferCard(c *ui.Context) {
 	p.switchCard(c, switchTile{
 		key: "sniffer", title: i18n.T("嗅探"), label: i18n.T("嗅探"), note: i18n.T("读出域名"), state: p.turning["sniffer"],
 		on: p.e.API.Settings().Sniffer.Enable, set: func(on bool) {
-			settle := p.turn("sniffer", on)
-			p.e.Then(func() error {
+			p.switchWithKey("sniffer", on, func() error {
 				return app.EditSettings(p.e.API, func(s *model.Settings) { s.Sniffer.Enable = on })
-			}, func(err error) {
-				settle()
-				p.failed(err)
 			})
 		},
 	})
@@ -375,11 +387,7 @@ func (p *Page) captureCard(c *ui.Context) {
 				return
 			}
 			p.e.FlushUndo() // it starts or drops the records
-			settle := p.turn("capture", on)
-			p.e.Then(func() error { return p.e.API.SetCapture(on) }, func(err error) {
-				settle()
-				p.failed(err)
-			})
+			p.switchWithKey("capture", on, func() error { return p.e.API.SetCapture(on) })
 		},
 	})
 }
@@ -628,14 +636,19 @@ func countNodes(px model.ProxySnapshot) (ok, timeout, untested int) {
 // All of it opens 代理.
 func (p *Page) nodesCard(c *ui.Context) {
 	k, z := env.Tokens(c), env.Sizes(c)
-	ok, timeout, untested := countNodes(p.e.API.Proxies())
+	px := p.e.API.Proxies()
+	ok, timeout, untested := countNodes(px)
 	n := ok + timeout + untested
-	cd := env.Clickable(tile(c, "nodes"), i18n.Tn(n, "%d 个节点，打开代理页", n)).MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween)
+	label, number, unit := i18n.Tn(n, "%d 个节点，打开代理页", n), env.FmtInt(int64(n)), i18n.T("个|节点")
+	if len(px.Groups) == 0 { // the core, which tells of them, has not run yet
+		label, number, unit = i18n.T("节点，打开代理页"), "—", ""
+	}
+	cd := env.Clickable(tile(c, "nodes"), label).MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween)
 	hoverCard(c, cd)
 	cd.Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
 			tileHead(c, i18n.T("节点|概览"), true, nil)
-			figure(c, env.TextNumber, env.FmtInt(int64(n)), i18n.T("个|节点"))
+			figure(c, env.TextNumber, number, unit)
 		})
 		if n == 0 {
 			return

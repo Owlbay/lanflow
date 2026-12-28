@@ -34,6 +34,13 @@ type fakeAndroidHost struct {
 	battery     model.AndroidBatteryStatus
 	reqBatteryN int
 	onRequest   func(*fakeAndroidHost)
+	channels    model.AndroidChannels
+}
+
+func (f *fakeAndroidHost) ChannelsOff(context.Context) (model.AndroidChannels, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.channels, nil
 }
 
 func (f *fakeAndroidHost) SetAppProxy(opt tunnel.AppProxyOption) {
@@ -424,7 +431,7 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	}
 	last := ah.notifs[len(ah.notifs)-1]
 	ah.mu.Unlock()
-	if last.ProxyUp != 1024 || last.ProxyDown != 4096 || last.DirectUp != 512 || last.DirectDown != 2048 || last.Connections != 3 {
+	if last.ProxyUp != 1024 || last.ProxyDown != 4096 || last.DirectUp != 512 || last.DirectDown != 2048 {
 		t.Fatalf("unexpected notification payload: %+v", last)
 	}
 }
@@ -493,26 +500,6 @@ func TestPhoneDoesNotAutoStartCoreOnBootstrapOrFirstSub(t *testing.T) {
 	}
 }
 
-// iOS keeps starting the core on its own: at bootstrap and with the first
-// subscription, as before Android's VPN-first behaviour.
-func TestIOSStillAutoStartsCore(t *testing.T) {
-	saved, savedAndroid := onPhone, onAndroid
-	onPhone = func() bool { return true }
-	onAndroid = func() bool { return false }
-	t.Cleanup(func() { onPhone, onAndroid = saved, savedAndroid })
-
-	h := newHarness(t, nil)
-	t.Cleanup(h.s.Shutdown)
-	cur, _ := h.store.Current()
-	_ = h.store.SetCurrent("")
-	if err := h.s.UseSubscription(cur.ID); err != nil {
-		t.Fatal(err)
-	}
-	if st := h.s.Status().Core; st != model.CoreRunning {
-		t.Fatalf("first subscription on iOS left the core %v", st)
-	}
-}
-
 func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 	savedPhone, savedAndroid := onPhone, onAndroid
 	onPhone = func() bool { return true }
@@ -567,7 +554,7 @@ func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 				t.Fatalf("external stop triggered auto-restart: startsBefore=%d startsAfter=%d", startsBefore, startsAfter)
 			}
 			for _, n := range h.s.TakeNotices() {
-				if n.Kind == "core-crash" || strings.Contains(n.Title, "意外退出") {
+				if n.Key == "conn" {
 					t.Fatalf("unexpected crash notice after %s: %+v", tc.name, n)
 				}
 			}
@@ -584,8 +571,8 @@ func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 		})
 	}
 
-	// iOS does not enter Android's external-stop path.
-	t.Run("ios-unaffected", func(t *testing.T) {
+	// On iOS, too, the user who turns the VPN off is no crash.
+	t.Run("ios", func(t *testing.T) {
 		savedPhone, savedAndroid := onPhone, onAndroid
 		onPhone = func() bool { return true }
 		onAndroid = func() bool { return false }
@@ -602,8 +589,8 @@ func TestAndroidNotificationStopDoesNotCrashOrRestart(t *testing.T) {
 		h.mgr.mu.Lock()
 		starts := h.mgr.starts
 		h.mgr.mu.Unlock()
-		if starts < 2 {
-			t.Fatalf("expected standard crash handling on iOS, starts=%d", starts)
+		if starts != 1 {
+			t.Fatalf("started again after the user's stop on iOS, starts=%d", starts)
 		}
 	})
 

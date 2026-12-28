@@ -300,6 +300,9 @@ func (p *Page) loadSummaries(subs []model.Subscription) {
 	for i, s := range subs {
 		ids[i] = s.ID
 		sig.WriteString(s.ID + "@" + strconv.FormatInt(s.UpdatedAt.UnixNano(), 10) + ";")
+		if p.sourcesLocked(s) {
+			sig.WriteString("locked;")
+		}
 	}
 	if sig.String() == p.aggSumSig || p.aggSumBusy {
 		return

@@ -1,5 +1,7 @@
 package lanflow.internal.platform.tunnel.android
 
+import android.app.Activity
+import android.app.Application
 import android.app.PendingIntent
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
@@ -7,11 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
 import android.content.res.Resources
-import android.net.VpnService
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
+import android.os.SystemClock
 import android.service.quicksettings.TileService
 import android.widget.RemoteViews
 import dev.mygo.HostImpl
@@ -37,6 +39,9 @@ internal object LanflowControls {
     private const val KEY_TITLE = "title"
     private const val KEY_TOGGLE_LABEL = "toggle_label"
     private const val KEY_IDLE_HINT = "idle_hint"
+
+    /** How long after a click the app may take to come to the screen. */
+    private const val OPEN_WAIT_MS = 60_000L
 
     private val lock = Any()
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -66,8 +71,34 @@ internal object LanflowControls {
         commandChannel.trySend(action)
     }
 
+    /** Whether a start would lack the user's permission; for a click that starts the VPN. */
     fun needsVpnPermission(context: Context): Boolean {
-        return runCatching { VpnService.prepare(context) != null }.getOrDefault(false)
+        return runCatching { !VpnPermission.ready(context) }.getOrDefault(false)
+    }
+
+    private var waiting: WindowWatch? = null
+
+    /**
+     * Marks that the user clicked to connect and the VPN has yet to be
+     * allowed: "connect" goes to Go as the app comes to the screen, where the
+     * system can ask. The caller opens the app; when it does not come up
+     * soon, that click is over.
+     */
+    fun connectOnceOpen(context: Context) {
+        val app = context.applicationContext as? Application ?: return
+        mainHandler.post {
+            waiting?.let { app.unregisterActivityLifecycleCallbacks(it) }
+            val until = SystemClock.elapsedRealtime() + OPEN_WAIT_MS
+            val watch = object : WindowWatch() {
+                override fun onActivityResumed(a: Activity) {
+                    app.unregisterActivityLifecycleCallbacks(this)
+                    if (waiting === this) waiting = null
+                    if (SystemClock.elapsedRealtime() < until) commandChannel.trySend("connect")
+                }
+            }
+            waiting = watch
+            app.registerActivityLifecycleCallbacks(watch)
+        }
     }
 
     fun launchAppIntent(context: Context): Intent? {
@@ -88,8 +119,8 @@ internal object LanflowControls {
 
     /**
      * Executes a control action ("toggle", "start", "stop", "cycle_mode", "refresh_status")
-     * from a widget or Quick Settings tile. Returns true if the caller needed to
-     * open the app for first-time VPN permission.
+     * from a widget. A start that lacks the user's permission for the VPN only
+     * opens the app, which asks for it; returns true then.
      */
     fun requestAction(context: Context, action: String): Boolean {
         val appCtx = context.applicationContext
@@ -111,7 +142,7 @@ internal object LanflowControls {
         }
 
         if (resolved == "start" && needsVpnPermission(appCtx)) {
-            commandChannel.trySend("start")
+            connectOnceOpen(appCtx)
             launchAppIntent(appCtx)?.let { runCatching { appCtx.startActivity(it) } }
             return true
         }

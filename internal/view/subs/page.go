@@ -40,9 +40,14 @@ type Page struct {
 
 	// impSeq numbers the imports started (importDialog.session).
 	impSeq int
+	// editSeq numbers the saves of 编辑订阅 (editDialog.session).
+	editSeq int
 	// shown: the page is on the screen, where an import's outcome shows
 	// without a notification.
 	shown bool
+
+	refused env.Refusals // for KeyBanner
+	refill  bool         // the list of what is to be entered again is open (refill.go)
 
 	mu        sync.Mutex
 	switching string // subscription being switched to
@@ -54,6 +59,12 @@ type Page struct {
 	pickFile func() (string, bool)
 	// reveal opens a file's folder in the system file manager; tests replace it.
 	reveal func(path string)
+	// copyText copies once the link can be read; tests replace it.
+	copyText func(s string)
+
+	// readClip reads the clipboard for 粘贴, and nothing else does: iOS and
+	// Android tell the user of each time.
+	readClip func(c *ui.Context) string
 
 	// aggOnly: this is the 聚合订阅 page (NewAggregates), not 订阅.
 	aggOnly bool
@@ -77,7 +88,8 @@ func New(e *env.Env) *Page {
 	p := &Page{e: e, sel: -1}
 	p.list.Sort = &p.sort
 	p.async = func(fn func()) { go fn() }
-	p.reveal = env.RevealInFolder
+	p.reveal, p.copyText = env.RevealInFolder, copyText
+	p.readClip = func(c *ui.Context) string { return c.ReadClipboard() }
 	p.pickFile = PickFile
 	return p
 }
@@ -94,6 +106,9 @@ func PickFile() (path string, ok bool) {
 	}
 	return paths[0], true
 }
+
+// SetCopy replaces what copies a link that had to be waited for (tests).
+func (p *Page) SetCopy(copyText func(s string)) { p.copyText = copyText }
 
 // SetAsync replaces how background work runs (tests run it inline) and
 // how a file is picked.
@@ -133,10 +148,12 @@ func (p *Page) View(c *ui.Context) {
 	subs := p.listed()
 	switching := p.switchingTo()
 	switch arg := p.e.Arg(env.Subs); {
+	case arg == env.EnterAgain:
+		p.refill = true
 	case arg == "import-file":
 		p.importFile()
 	case arg == env.ImportFirst || arg == env.ImportNoLink:
-		p.openFirst(c, arg)
+		p.openFirst(arg)
 	case arg == "aggregate":
 		// The editor lives on the 聚合订阅 page.
 		p.e.Navigate(env.Aggregate, "new")
@@ -150,7 +167,7 @@ func (p *Page) View(c *ui.Context) {
 		// "import-url", or a deep link's "import-url:<url>[\n<name>]": the
 		// dialog opens prefilled; nothing imports by itself (docs/design.md §6.1).
 		if u, name, ok := env.ParseImportURL(arg); ok {
-			p.openImport(c)
+			p.openImport()
 			if u != "" {
 				p.imp.url, p.imp.name = u, name
 				p.imp.opened = p.imp.form()
@@ -163,7 +180,7 @@ func (p *Page) View(c *ui.Context) {
 		return
 	}
 
-	if len(subs) > 0 && c.Shortcut(ui.Cmd, ui.KeyR) {
+	if Updatable(subs) && c.Shortcut(ui.Cmd, ui.KeyR) {
 		p.updateAll()
 	}
 	if env.PhoneUI && p.e.Phone {
@@ -180,10 +197,11 @@ func (p *Page) View(c *ui.Context) {
 		}
 		env.HeaderTools(c, tools)
 	})
+	pad := env.Sizes(c).PagePad
+	p.keyBanner(c, env.BannerPlace{Side: pad, Bottom: 14}) // also of what is not a subscription
 	if len(subs) == 0 {
 		p.empty(c)
 	} else {
-		pad := env.Sizes(c).PagePad
 		ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(0, pad, pad, pad).Children(func() {
 			p.table(c, subs, switching)
 		})
@@ -224,13 +242,19 @@ func (p *Page) setSwitching(id string) {
 	p.mu.Unlock()
 }
 
+// Updatable reports whether 全部更新 has any of subs to update: not one from a
+// file, which has nowhere to come from again.
+func Updatable(subs []model.Subscription) bool {
+	return slices.ContainsFunc(subs, func(s model.Subscription) bool { return s.Source == "url" || s.Source == model.SourceAggregate })
+}
+
 // updateButton is 全部更新, which counts while it runs.
 func (p *Page) updateButton() env.Btn {
 	st := p.e.API.Status()
 	p.mu.Lock()
 	busy := p.updating || st.SubsUpdatingTotal > 0
 	p.mu.Unlock()
-	b := env.Btn{Icon: "refresh", Label: i18n.T("全部更新"), Busy: busy, Disabled: busy || !st.HasSubscriptions, OnClick: p.updateAll}
+	b := env.Btn{Icon: "refresh", Label: i18n.T("全部更新"), Busy: busy, Disabled: busy || !Updatable(p.kept(p.e.API.Subscriptions())), OnClick: p.updateAll}
 	if !b.Disabled {
 		b.Tip = p.e.KeyTip("R")
 	}
@@ -252,7 +276,7 @@ func (p *Page) empty(c *ui.Context) {
 		hint = ""
 	}
 	p.e.Kit.Empty(c, "subs", i18n.T("还没有订阅"), hint, func() {
-		env.Button(c, env.Btn{Label: i18n.T("从链接导入"), OnClick: func() { p.openImport(c) }})
+		env.Button(c, env.Btn{Label: i18n.T("从链接导入"), OnClick: p.openImport})
 		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("从文件导入"), OnClick: p.importFile})
 		env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("新建聚合订阅"), OnClick: func() { p.e.Navigate(env.Aggregate, "new") }})
 	})
@@ -540,10 +564,14 @@ func (p *Page) updated(c *ui.Context, s model.Subscription, when string) {
 			env.Spinner(c, env.Sizes(c).IconInline, i18n.T("更新中"))
 			env.OneLine(c, env.Text(c, level, i18n.T("更新中…"))).TextColor(k.Muted)
 		})
-	case s.LinkLocked:
-		// The link is here but cannot be decrypted now (app/vaultlock.go).
-		env.Text(c, env.TextCaption, i18n.T("链接暂时读不到")).TextColor(k.WarnText).
-			Tooltip(i18n.T("本机的加密密钥读不到，暂时不能使用这些加密内容。请完全退出 Lanflow 再重新打开，并允许它读取密钥。"))
+	case s.LinkLocked: // keyBanner says why
+		text := i18n.T("需要重新输入链接")
+		if p.e.API.Unreadable().Reason == model.UnreadableWaiting {
+			text = i18n.T("链接暂时读不到")
+		}
+		env.Text(c, env.TextCaption, text).TextColor(k.WarnText)
+	case p.sourcesLocked(s):
+		env.Text(c, env.TextCaption, i18n.T("来源读不到")).TextColor(k.WarnText)
 	case s.NeedsURL:
 		// From lanflow.yaml with a keychain reference this machine
 		// does not have (docs/config-sync.md): 编辑 asks for the link.
@@ -557,11 +585,8 @@ func (p *Page) updated(c *ui.Context, s model.Subscription, when string) {
 
 // needsURLTip says why the link has to be entered again.
 func (p *Page) needsURLTip() string {
-	switch {
-	case p.e.Mobile:
+	if !p.e.Windows {
 		return i18n.T("这个订阅来自配置同步，本机的安全存储里没有它的链接。请在「编辑」中重新输入订阅链接。")
-	case p.e.Mac:
-		return i18n.T("这个订阅来自配置同步，本机钥匙串里没有它的链接。请在「编辑」中重新输入订阅链接。")
 	}
 	return i18n.T("这个订阅来自配置同步，本机凭据管理器里没有它的链接。请在「编辑」中重新输入订阅链接。")
 }
@@ -570,7 +595,7 @@ func (p *Page) needsURLTip() string {
 // subscription.
 func (p *Page) importMenu(c *ui.Context, m *ui.Menu) {
 	if env.Item(m, i18n.T("从链接导入…")).Chosen() {
-		p.openImport(c)
+		p.openImport()
 	}
 	if env.Item(m, i18n.T("从文件导入…")).Chosen() {
 		p.importFile()
@@ -588,6 +613,15 @@ func (p *Page) openEdit(sub model.Subscription) {
 		p.e.Navigate(env.Aggregate, sub.ID)
 		return
 	}
+	if sub.LinkLocked {
+		p.reading("edit:"+sub.ID, sub.ID, p.showEdit, p.showEdit)
+		return
+	}
+	p.showEdit(sub)
+}
+
+// showEdit opens the 编辑 dialog.
+func (p *Page) showEdit(sub model.Subscription) {
 	p.edit = editDialog{open: true, id: sub.ID, name: sub.Name, url: sub.URL, isURL: sub.Source == "url",
 		auto: autoIndex(sub.AutoUpdateHours), ua: sub.UserAgent, viaProxy: sub.ViaProxy, timeout: timeoutText(sub.TimeoutSec)}
 	p.edit.opened = p.edit.form()
@@ -602,6 +636,7 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if p.e.CanUpdate(sub) && env.Item(m, i18n.T("更新")).Disabled(sub.Updating).Chosen() {
 		p.update(sub)
 	}
+	m.Separator()
 	if sub.Source == model.SourceAggregate {
 		if env.Item(m, i18n.T("编辑聚合…")).Chosen() {
 			p.openEdit(sub)
@@ -615,12 +650,18 @@ func (p *Page) rowMenu(c *ui.Context, m *ui.Menu, s model.Subscription) {
 	if env.Item(m, i18n.T("查看配置")).Chosen() {
 		p.openRaw(sub)
 	}
-	m.Separator()
-	if env.Item(m, i18n.T("复制链接")).Disabled(sub.Source != "url").Chosen() {
-		c.WriteClipboard(sub.URL)
-		p.e.Toast(i18n.T("已复制"), false)
+	if env.Item(m, i18n.T("复制链接")).Disabled(sub.Source != "url" || sub.NeedsURL && !p.linkWaits(sub)).Chosen() {
+		if !sub.LinkLocked {
+			c.WriteClipboard(sub.URL)
+			p.e.Toast(i18n.T("已复制"), false)
+			return
+		}
+		p.reading("copy:"+sub.ID, sub.ID, func(sub model.Subscription) {
+			p.copyText(sub.URL)
+			p.e.Toast(i18n.T("已复制"), false)
+		}, nil)
 	}
-	if env.Item(m, i18n.T("打开官网")).Disabled(sub.HomePage == "").Tooltip(sub.HomePage).Chosen() {
+	if sub.HomePage != "" && env.Item(m, i18n.T("打开官网")).Tooltip(sub.HomePage).Chosen() {
 		_ = mygo.Shell.OpenExternal(sub.HomePage)
 	}
 	if !p.e.Mobile { // no file manager to show it in
@@ -721,16 +762,18 @@ func (p *Page) neighbour(id string) string {
 // switchTo uses the subscription id, with a spinner on its row meanwhile,
 // and then calls done (nil for none), unless it could not be used.
 func (p *Page) switchTo(id string, done func()) {
-	p.setSwitching(id)
-	p.e.Then(func() error { return p.e.API.UseSubscription(id) }, func(err error) {
+	p.e.WithKey(env.KeyWork{Name: "use", Do: func() error { return p.e.API.UseSubscription(id) }, Busy: func(on bool) {
 		p.setSwitching("")
-		switch {
-		case err != nil:
-			p.e.Toast(err.Error(), true)
-		case done != nil:
-			done()
+		if on {
+			p.setSwitching(id)
 		}
-	})
+	}, Refused: p.refuses("use"), Done: func(err error) {
+		title := i18n.T("订阅没有切换")
+		if p.e.API.Status().CurrentSubscription == id { // the first one: only the core did not start
+			title = i18n.T("内核没有启动")
+		}
+		p.e.Ended(title, done)(err)
+	}})
 }
 
 // update re-downloads a link subscription or re-reads a file one. A
@@ -738,13 +781,14 @@ func (p *Page) switchTo(id string, done func()) {
 // is not toasted again.
 func (p *Page) update(s model.Subscription) {
 	p.e.FlushUndo()
-	p.e.Run(func() error {
+	name := "update:" + s.ID
+	p.e.WithKey(env.KeyWork{Name: name, Failed: i18n.Tf("「%s」没有更新", s.Name), Refused: p.refuses(name), Do: func() error {
 		err := p.e.API.UpdateSubscription(s.ID)
 		if errors.Is(err, app.ErrInvalidConfig) {
 			return nil
 		}
 		return err
-	}, "")
+	}})
 }
 
 // use switches to a subscription, one at a time.
@@ -762,16 +806,13 @@ func (p *Page) updateAll() {
 		p.mu.Unlock()
 		return
 	}
-	p.updating = true
 	p.mu.Unlock()
 	p.e.FlushUndo()
-	p.e.Run(func() error {
-		err := p.e.API.UpdateAllSubscriptions()
+	p.e.WithKey(env.KeyWork{Name: "update-all", Do: p.e.API.UpdateAllSubscriptions, Failed: i18n.T("有订阅没有更新"), Refused: p.refuses("update-all"), Busy: func(on bool) {
 		p.mu.Lock()
-		p.updating = false
+		p.updating = on
 		p.mu.Unlock()
-		return err
-	}, "")
+	}})
 }
 
 // importFile picks a YAML file and imports it.
@@ -784,11 +825,13 @@ func (p *Page) importFile() {
 			return
 		}
 		var r Imported
-		p.e.Then(func() (err error) {
-			defer p.e.DropTemp(path)
-			r, err = ImportFile(p.e.API, path, first)
-			return err
-		}, func(err error) { ToastFile(p.e, path, r, err, p.shown) })
+		p.e.OnUI(func() {
+			p.e.WithKey(env.KeyWork{Do: func() (err error) {
+				r, err = ImportFile(p.e, path, first)
+				p.e.UsedTemp(path, err)
+				return err
+			}, Refused: func(err error, again func()) { p.e.NoteRefused("import:"+path, err, again) }, Done: func(err error) { ToastFile(p.e, path, r, err, p.shown) }})
+		})
 	})
 }
 
@@ -805,14 +848,8 @@ type Imported struct {
 	StartErr error
 }
 
-// StartMessage says that the subscription is in, but the core does not run;
-// "" unless StartErr is set.
-func (r Imported) StartMessage() string {
-	if r.StartErr == nil {
-		return ""
-	}
-	return importedNotStarted(r.Sub.Name, r.StartErr)
-}
+// NotStarted is the card of StartErr.
+func (r Imported) NotStarted() env.Note { return importedNotStarted(r.Sub.Name, r.StartErr) }
 
 // Link is a subscription link to import.
 type Link struct {
@@ -833,15 +870,16 @@ func CheckLink(url string) error {
 }
 
 // ImportLink downloads a subscription, checks it and saves it. The first
-// subscription ever is used and the core is started right away
-// (docs/design.md §8.1 首次启动). The error is why nothing was imported; a
+// subscription ever is used and, but on a phone, the core is started right
+// away (docs/design.md §8.1 首次启动). The error is why nothing was imported; a
 // core that then does not start is no error (Imported.StartErr). Not for the
 // UI thread.
-func ImportLink(api app.API, l Link) (Imported, error) {
+func ImportLink(e *env.Env, l Link) (Imported, error) {
+	api := e.API
 	if err := CheckLink(l.URL); err != nil {
 		return Imported{}, err
 	}
-	return importSub(api, !api.Status().HasSubscriptions, func() (model.Subscription, error) {
+	return importSub(e, !api.Status().HasSubscriptions, func() (model.Subscription, error) {
 		return api.ImportSubscriptionURL(strings.TrimSpace(l.URL), strings.TrimSpace(l.Name), strings.TrimSpace(l.UserAgent), l.ViaProxy, l.Use)
 	})
 }
@@ -849,12 +887,15 @@ func ImportLink(api app.API, l Link) (Imported, error) {
 // ImportFile imports a YAML file as a subscription, as ImportLink does a
 // link; first tells that there was none before, for the first of several
 // files imported at once.
-func ImportFile(api app.API, path string, first bool) (Imported, error) {
-	return importSub(api, first, func() (model.Subscription, error) { return api.ImportSubscriptionFile(path, first) })
+func ImportFile(e *env.Env, path string, first bool) (Imported, error) {
+	return importSub(e, first, func() (model.Subscription, error) { return e.API.ImportSubscriptionFile(path, first) })
 }
 
-// importSub adds a subscription and, when it is the first, starts the core.
-func importSub(api app.API, first bool, add func() (model.Subscription, error)) (Imported, error) {
+// importSub adds a subscription and, when it is the first, starts the core. On
+// a phone that is the VPN, which only connecting starts
+// (specs/permission-on-use/spec.md §3.2).
+func importSub(e *env.Env, first bool, add func() (model.Subscription, error)) (Imported, error) {
+	api := e.API
 	before := api.Status()
 	// Whether the service started the core for it already.
 	var started atomic.Bool
@@ -869,20 +910,24 @@ func importSub(api app.API, first bool, add func() (model.Subscription, error)) 
 		return Imported{}, err
 	}
 	r := Imported{Sub: sub}
-	if first {
-		r.Started, r.StartErr = startFirst(api, before, started.Load())
-	} else {
+	switch {
+	case e.Mobile:
+	case first:
+		r.Started, r.StartErr = startFirst(e, before, started.Load())
+	default:
 		r.StartErr = coreNotStarted(api, before, sub.ID)
 	}
 	return r, nil
 }
 
 // importedNotStarted says that the subscription name is in but the core does
-// not run, for err. The service's error starts with the same words as the end
-// of this sentence: they are said once.
-func importedNotStarted(name string, err error) string {
+// not run, for err. The service's error starts by saying that too: it is said
+// once.
+func importedNotStarted(name string, err error) env.Note {
 	words, _, _ := strings.Cut(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), "%v")
-	return i18n.Tf("已导入 %s，但内核启动失败：%s", name, strings.TrimPrefix(err.Error(), words))
+	n := env.Failure(i18n.Tf("已导入 %s，但内核没有启动", name), err)
+	n.Detail = strings.TrimPrefix(n.Detail, words)
+	return n
 }
 
 // coreNotStarted is the error of the core that the service started with the
@@ -904,21 +949,22 @@ func coreNotStarted(api app.API, before model.Status, id string) error {
 }
 
 // startFirst starts the core for the first subscription, just imported, and
-// reports whether it runs; before is the status before the import. Except on
-// Android, the import has started it already: StartCore would then restart a
-// core that runs. When that start (tried) failed, or the user cancelled it, it
-// is not tried again, which on a phone would ask for the VPN's permission a
-// second time. A start cancelled is no error.
-func startFirst(api app.API, before model.Status, tried bool) (running bool, err error) {
+// reports whether it runs; before is the status before the import. The
+// import has started it already: StartCore would then restart a core that
+// runs. When that start (tried) failed, or the user cancelled it, it is not
+// tried again. A start cancelled is no error, nor is one that waits for the
+// keychain: the user is asked about that.
+func startFirst(e *env.Env, before model.Status, tried bool) (running bool, err error) {
+	api := e.API
 	switch st := api.Status(); {
 	case st.Core == model.CoreRunning:
 		return true, nil
 	case st.Core == model.CoreError && (tried || before.Core != model.CoreError):
 		return false, errors.New(st.CoreError)
-	case tried && st.Core == model.CoreStopped:
+	case tried && st.Core == model.CoreStopped && !st.NeedsKeychain:
 		return false, nil
 	}
-	if err := api.StartCore(); err != nil {
+	if err := e.StartCore(nil); err != nil {
 		return false, err
 	}
 	return api.Status().Core == model.CoreRunning, nil
@@ -930,9 +976,9 @@ func startFirst(api app.API, before model.Status, tried bool) (running bool, err
 func ToastFile(e *env.Env, path string, r Imported, err error, shown bool) {
 	switch {
 	case err != nil:
-		e.Toast(err.Error(), true)
+		e.Failed(i18n.T("文件没有导入"), err)
 	case r.StartErr != nil:
-		e.Toast(r.StartMessage(), true)
+		e.Note(r.NotStarted())
 	case r.Started:
 		e.Toast(i18n.T("已导入并启动"), false)
 	case !shown:
@@ -965,5 +1011,5 @@ func isURL(s string) bool {
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicSubs}
+	return []app.Topic{app.TopicStatus, app.TopicSubs, app.TopicPerms}
 }

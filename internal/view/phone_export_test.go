@@ -56,7 +56,7 @@ func testMobileExports(t *testing.T) {
 		{"settings", "lanflow.yaml", env.Settings, "general", func(t *testing.T, tt *ui.Tester) {
 			scrollTo(t, tt, "导出…") // Android has more rows above it
 			click(t, tt, "导出…")
-		}, "导出…", "选择位置并导出…"},
+		}, "导出…", "导出…"},
 		{"connections", "lanflow-connections.csv", env.Conns, "", more("导出 CSV…"), none, ""},
 		{"HAR", "lanflow-capture.har", env.Capture, "", more("导出 HAR（不含正文）"), "", ""},
 		{"root", "lanflow-ca.pem", env.Capture, "", more("导出根证书…"), "", ""},
@@ -70,7 +70,7 @@ func testMobileExports(t *testing.T) {
 			click(t, tt, "导出数据包…")
 			settlePhone(tt)
 			click(t, tt, "导出…")
-		}, "明文导出", none},
+		}, "不加密导出", none},
 		{"probe", "lanflow-probe-report-*.md", env.Probe, "", more("导出完整报告…"), "导出", "导出"},
 	} {
 		for _, d := range []struct {
@@ -93,7 +93,7 @@ func testMobileExports(t *testing.T) {
 				s := New(exportAPI{api}, Options{Mobile: true})
 				t.Cleanup(s.Close)
 				handed, said := make(chan string, 1), make(chan string, 1)
-				s.env.Toast = func(msg string, _ bool) { said <- msg }
+				s.env.Notify = func(n env.Note) { said <- n.Title }
 				s.env.SaveCopy = func(path, name string) (string, error) {
 					if b, err := os.ReadFile(path); err != nil || len(b) == 0 {
 						t.Errorf("handed over %q, %v", b, err)
@@ -122,7 +122,7 @@ func testMobileExports(t *testing.T) {
 				if ok, _ := filepath.Match(x.file, name); !ok {
 					t.Errorf("handed over as %q", name)
 				}
-				if msg := <-said; msg != "已导出到 "+name {
+				if msg := <-said; msg != "已导出" {
 					t.Errorf("said %q of %q", msg, name)
 				}
 			})

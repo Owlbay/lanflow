@@ -156,7 +156,7 @@ func TestLiveAggregate(t *testing.T) {
 		t.Fatalf("save with a failing source: %v", err)
 	}
 	t.Logf("after a failing source: LastError %q", agg.LastError)
-	if !strings.Contains(agg.LastError, "1 个来源失败") {
+	if !strings.Contains(agg.LastError, "1 个来源没有并入") {
 		t.Errorf("LastError = %q", agg.LastError)
 	}
 	if err := s.UpdateSubscription(agg.ID); err != nil {

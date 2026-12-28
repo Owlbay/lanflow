@@ -49,9 +49,16 @@ func (f *Fake) ConfigSyncStatus() model.ConfigSyncStatus {
 	}
 	if st.Dir != "" {
 		st.Path, st.State = filepath.Join(st.Dir, "lanflow.yaml"), model.SyncStateOK
+		if n := f.locked.newKeyFor(); n > 0 {
+			st.State, st.Paused, st.NewKeyBackups = model.SyncStateError, true, n
+			st.Error = "配置同步已暂停：本机的加密密钥不见了。请先新建密钥。"
+		}
 	}
 	return st
 }
+
+// LookForICloud: the status of the fake needs no looking.
+func (f *Fake) LookForICloud() {}
 
 func (f *Fake) SetConfigSync(mode, dir, choice string) error {
 	return f.do(func() error {

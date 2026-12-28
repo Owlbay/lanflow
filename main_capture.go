@@ -8,6 +8,7 @@ import (
 
 	"lanflow/internal/capture/agent"
 	"lanflow/internal/capture/ca"
+	"lanflow/internal/platform/keychain"
 )
 
 // `lanflow capture-agent`: the HTTPS decryption process the window starts
@@ -19,22 +20,34 @@ import (
 // other secrets and independent of how the binary was started.
 const captureSecretService = "Lanflow Capture CA"
 
-type captureSecrets struct{}
+// captureSecrets is the store of the key.
+type captureSecrets struct{ st secretBackend }
 
-func (captureSecrets) Get(key string) ([]byte, error) {
-	v, err := mygo.Secrets.Service(captureSecretService).Get(key)
+// Get has the system ask the user when there is no other way to the key: the
+// process is started for that. A refusal is keychain.ErrLocked, not ErrNoKey,
+// which would have the root made anew.
+func (c captureSecrets) Get(key string) ([]byte, error) {
+	v, err := c.st.Get(key)
+	if errors.Is(err, keychain.ErrLocked) {
+		v, err = c.st.Ask(key)
+	}
 	if errors.Is(err, mygo.ErrSecretNotFound) {
 		return nil, ca.ErrNoKey
 	}
 	return v, err
 }
 
-func (captureSecrets) Set(key string, value []byte) error {
-	return mygo.Secrets.Service(captureSecretService).Set(key, value)
+// Set has the user asked, too, where storing takes that: a locked keychain.
+func (c captureSecrets) Set(key string, value []byte) error {
+	err := c.st.Set(key, value)
+	if errors.Is(err, keychain.ErrLocked) {
+		err = c.st.AskSet(key, value)
+	}
+	return err
 }
 
-func (captureSecrets) Delete(key string) error {
-	err := mygo.Secrets.Service(captureSecretService).Delete(key)
+func (c captureSecrets) Delete(key string) error {
+	err := c.st.Delete(key)
 	if errors.Is(err, mygo.ErrSecretNotFound) {
 		return nil
 	}
@@ -42,5 +55,6 @@ func (captureSecrets) Delete(key string) error {
 }
 
 func captureAgentMain() int {
-	return agent.Main(os.Stdin, os.Stdout, ca.SystemKeys(captureSecrets{}))
+	st := secretGate.Store(mygo.Secrets.Service(captureSecretService))
+	return agent.Main(os.Stdin, os.Stdout, ca.SystemKeys(captureSecrets{st}))
 }

@@ -13,8 +13,8 @@ import (
 
 // The fake's side of the second feature batch: the WebDAV backup keeps
 // an in-memory list of remote files and a password "in the keychain";
-// the mirror test answers canned round trips. The Wi-Fi rules need no
-// fake behaviour beyond the settings (NetInfo reports "Home-5G").
+// the mirror test answers canned round trips. The Wi-Fi network is
+// in wifi.go.
 
 type feat2 struct {
 	password         string
@@ -62,7 +62,7 @@ func (f *Fake) WebDAVInfo() model.WebDAVInfo {
 }
 
 func (f *Fake) SetWebDAVPassword(pw string) error {
-	return f.do(func() error { f.f2state().password = pw; return nil }, app.TopicSettings)
+	return f.storePassword(model.UnreadableWebDAV, pw, func() { f.f2state().password = pw })
 }
 
 func (f *Fake) SetWebDAVBackupPassphrase(passphrase string) error {

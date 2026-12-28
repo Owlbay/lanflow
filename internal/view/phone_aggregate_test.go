@@ -87,13 +87,13 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 	click(t, tt, i18n.T("搜索规则集"))
 	tt.Type("netflix") // few enough that the list cuts none
 	check("rule library")
-	press(i18n.T("完成"))
+	press(i18n.T("关闭"))
 	press(i18n.Tf("更多 %s", i18n.T("节点链接")+" #2"))
 	if err := tt.ChooseMenuItem(i18n.T("展开编辑")); err != nil {
 		t.Fatal(err)
 	}
 	check("large source editor")
-	press(i18n.T("完成"))
+	press(i18n.T("关闭"))
 	press(i18n.T("更多"))
 	if err := tt.ChooseMenuItem(i18n.T("保存为模板")); err != nil {
 		t.Fatal(err)
@@ -107,7 +107,7 @@ func aggregateTouchTargets(t *testing.T, lang string) {
 }
 
 // TestPhoneAggregateValues: the value at the end of a row of the aggregate
-// editor shows in full, with its chevron beside it, and so does the label.
+// editor shows in full, with its arrows beside it, and so does the label.
 func TestPhoneAggregateValues(t *testing.T) { mobileLooks(t, testPhoneAggregateValues) }
 
 func testPhoneAggregateValues(t *testing.T) {
@@ -132,7 +132,7 @@ func testPhoneAggregateValues(t *testing.T) {
 					continue
 				}
 				var texts []*laidOut
-				var last *laidOut // the chevron
+				var last *laidOut // the arrows
 				for _, e := range page {
 					if e.control != row {
 						continue
@@ -156,13 +156,13 @@ func testPhoneAggregateValues(t *testing.T) {
 						t.Errorf("%s: %q: %v is cut, want %v wide", lang, label, e, full)
 					}
 				}
-				if name.box.X != row.box.X+20 {
+				if name.box.X != row.box.X+16 {
 					t.Errorf("%s: %q starts at %v in %v", lang, label, name.box.X, row.box)
 				}
 				// At the row's end, in its middle, also where the value is under
 				// the name.
 				if off := last.box.Y + last.box.H/2 - row.box.Y - row.box.H/2; off < -0.5 || off > 0.5 || last.box.X+last.box.W != row.box.X+row.box.W-16 || last.box.X < value.box.X+value.box.W {
-					t.Errorf("%s: %q: the chevron %+v is not at the end of %+v, after %v", lang, label, last.box, row.box, value)
+					t.Errorf("%s: %q: the arrows %+v is not at the end of %+v, after %v", lang, label, last.box, row.box, value)
 				}
 			}
 			if !slices.Equal(got, values) {
@@ -177,13 +177,20 @@ func testPhoneAggregateValues(t *testing.T) {
 		kind := i18n.T("规则类型")
 		shows(kind, model.AggRuleDomainSuffix)
 		// The rows of a card, a field's and a switch's too, start at one place.
+		// (The box of a field's label has the row's edge in it: the field is
+		// where both texts start.)
 		for _, card := range [][]string{{"规则类型", "规则值", "目标代理组"}, {"监听端口", "批量编辑"}} {
 			var at []float32
 			for _, e := range layoutOf(tt) {
 				for _, name := range card {
-					if e.text == i18n.T(name) {
-						at = append(at, e.box.X)
+					if e.text != i18n.T(name) {
+						continue
 					}
+					x := e.box.X
+					if in, ok := tt.AccessByRole(ui.RoleTextField, e.text); ok {
+						x = in.Bounds.X
+					}
+					at = append(at, x)
 				}
 			}
 			if len(at) != len(card) || slices.Min(at) != slices.Max(at) {
@@ -282,7 +289,7 @@ func testPhoneAggregateMenu(t *testing.T) {
 		t.Fatalf("not moved: %q", tt.Texts())
 	}
 
-	// Back, by the bar and by Android's key: it asks, 取消 stays.
+	// Back, by the bar and by Android's key: it asks, 继续编辑 stays.
 	for _, back := range []func(){
 		func() { click(t, tt, i18n.T("返回")) },
 		func() { tt.Key(0, ui.KeyBack) },
@@ -292,10 +299,10 @@ func testPhoneAggregateMenu(t *testing.T) {
 		if !tt.HasText(ask) {
 			t.Fatalf("back with unsaved changes did not ask: %q", tt.Texts())
 		}
-		click(t, tt, i18n.T("取消"))
+		click(t, tt, i18n.T("继续编辑"))
 		settle()
 		if tt.HasText(ask) || !tt.HasText(i18n.T("节点链接")+" #1") {
-			t.Fatalf("取消 did not keep the editor: %q", tt.Texts())
+			t.Fatalf("继续编辑 did not keep the editor: %q", tt.Texts())
 		}
 	}
 	if got := kinds(); got != stored {
@@ -335,7 +342,7 @@ func TestPhoneAggregateSubSource(t *testing.T) {
 		change func(api *fake.Fake) error
 		label  string // of the subscription, after it
 	}{
-		{"deleted", func(api *fake.Fake) error { return api.DeleteSubscription("s2") }, i18n.T("请选择")},
+		{"deleted", func(api *fake.Fake) error { return api.DeleteSubscription("s2") }, gone},
 		{"renamed", func(api *fake.Fake) error {
 			for _, s := range api.Subscriptions() {
 				if s.ID == "s2" {
@@ -385,8 +392,8 @@ func TestPhoneAggregateSubSource(t *testing.T) {
 				if !tt.HasText(tc.label) || tt.HasText(gone) != (tc.name == "deleted") {
 					t.Fatalf("the source shows %q", tt.Texts())
 				}
-				if _, ok := tt.AccessByRole(ui.RoleAlert, gone); ok != (tc.name == "deleted") {
-					t.Errorf("an alert that it is deleted: %v", ok)
+				if row, _ := tt.AccessByRole(ui.RolePopUpButton, i18n.T("订阅")); row.Invalid != (tc.name == "deleted") {
+					t.Errorf("the row is marked as wrong: %v", row.Invalid)
 				}
 				click(t, tt, i18n.T("返回"))
 				settle()

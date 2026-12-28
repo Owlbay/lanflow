@@ -10,6 +10,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
 
@@ -83,24 +84,19 @@ func TestProbeProviderNodeListed(t *testing.T) {
 			model.ProxyProvider{Name: "same", VehicleType: "HTTP", Proxies: []string{node, provided}})
 	}}
 	tt.Frame()
-	sel, ok := tt.Access("出口：" + node)
-	if !ok {
-		t.Fatal("no list of exits")
-	}
-	tt.ClickAt(sel.Bounds.X+sel.Bounds.W/2, sel.Bounds.Y+sel.Bounds.H/2)
-	settle(tt)
-	for _, n := range []string{"COMPATIBLE", "PASS", "PASS-RULE", "REJECT-DROP", "REJECT", "DIRECT", "LANFLOW-PROBE", "节点选择"} {
-		if slices.Contains(tt.Menu(), n) {
+	// The list builds the rows in view alone: a search finds each.
+	exits := p.exits()
+	for _, n := range []string{"COMPATIBLE", "PASS", "PASS-RULE", "REJECT-DROP", "REJECT", "LANFLOW-PROBE", "节点选择"} {
+		if slices.Contains(exits, n) {
 			t.Errorf("%s is listed", n)
 		}
 	}
 	for _, n := range []string{"韩国 02", provided} {
-		if once := slices.DeleteFunc(tt.Menu(), func(s string) bool { return s != n }); len(once) != 1 {
-			t.Errorf("%s: %q", n, tt.Menu())
+		if once := slices.DeleteFunc(slices.Clone(exits), func(s string) bool { return s != n }); len(once) != 1 {
+			t.Errorf("%s: %q", n, exits)
 		}
 	}
-	click(t, tt, provided)
-	settle(tt)
+	pickExit(t, tt, node, provided)
 	want(t, tt, "出口 IP · "+provided)
 }
 
@@ -145,13 +141,31 @@ func TestProbeProviderNodeMissing(t *testing.T) {
 	}
 }
 
+// A configuration without groups and providers has none of the latter to show:
+// they are read all the same, and a node that is gone is said to be missing.
+func TestProbeProviderNodeNoProviders(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		api, p, _, tt := openAt(t, phone, node)
+		p.choose(provided)
+		p.e.API = listed{api, func(_ *model.ProxySnapshot, provs *[]model.ProxyProvider) { *provs = nil }}
+		tt.Frame()
+		tt.Frame()
+		want(t, tt, "出口 IP · "+provided, "找不到节点「"+provided+"」，它可能已从订阅或代理集合中移除。请选择其他出口。")
+		if a, ok := tt.Access("开始检测"); !ok || !a.Disabled {
+			t.Errorf("phone %v: the button: %v %+v", phone, ok, a)
+		}
+	}
+}
+
 // Before the providers were read, or with the core stopped, a node is not
 // said to be missing, and the page stays with it.
 func TestProbeProviderNodeUnknown(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
 		api, p, _, tt := openAt(t, false, node)
 		p.choose(provided)
-		p.e.API = listed{api, func(_ *model.ProxySnapshot, provs *[]model.ProxyProvider) { *provs = nil }}
+		p.e.API = listed{api, func(snap *model.ProxySnapshot, provs *[]model.ProxyProvider) {
+			snap.ProvidersRead, *provs = stopped, nil // each keeps it from being told by itself
+		}}
 		if stopped {
 			if err := api.StopCore(); err != nil {
 				t.Fatal(err)
@@ -186,5 +200,39 @@ func TestProbeProviderNodeBeforeGroups(t *testing.T) {
 	tt.Frame()
 	if s := p.read(); s.target == "GLOBAL" {
 		t.Error("the exit is the group GLOBAL")
+	}
+}
+
+// A chain is an exit under its own name: neither that of the node made for it
+// nor the nodes for its hops before the last show.
+func TestProbeChain(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		api, p, _, tt := openAt(t, phone, node)
+		if _, err := api.SetProxyChains([]model.ProxyChain{{ID: "c1", Name: "家里绕一圈", Enabled: true, Hops: []string{node, provided, "韩国 02"}}}); err != nil {
+			t.Fatal(err)
+		}
+		last, before := profile.ChainCloneName("c1", 3), profile.ChainCloneName("c1", 2)
+		p.e.API = listed{api, func(snap *model.ProxySnapshot, _ *[]model.ProxyProvider) {
+			snap.Proxies[before] = model.Proxy{Name: before, Type: "Vmess"}
+		}}
+		tt.Frame()
+		if exits := p.exits(); !slices.Contains(exits, last) || slices.Contains(exits, before) {
+			t.Errorf("phone %v: %q", phone, exits)
+		}
+		p.choose(last)
+		tt.Frame()
+		want(t, tt, "出口 IP · 家里绕一圈")
+		click(t, tt, "开始检测")
+		if !slices.Equal(api.made, []string{"all " + last + " "}) {
+			t.Errorf("phone %v: asked for %q", phone, api.made)
+		}
+		for _, s := range tt.Texts() {
+			if strings.Contains(s, profile.ChainClonePrefix) {
+				t.Errorf("phone %v: shows %q", phone, s)
+			}
+		}
+		if s := p.read(); !slices.Contains(s.secrets().nodes, "家里绕一圈") {
+			t.Errorf("phone %v: a report for others would tell the chain's name", phone)
+		}
 	}
 }

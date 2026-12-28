@@ -134,14 +134,14 @@ func TestLeftoverProxyStaleMarkerReleasesDialUp(t *testing.T) {
 	h.sys.mu.Lock()
 	h.sys.state = sysproxy.State{PACURL: "http://127.0.0.1:11233/proxy.pac"}
 	h.sys.mu.Unlock()
-	if _, ours := h.s.leftoverProxy(); !ours {
+	if _, ours, _ := h.s.leftoverProxy(); !ours {
 		t.Fatal("the PAC proxy is ours")
 	}
 	if got := d.taken(); len(got) != 0 || !h.s.markerExists() {
 		t.Fatalf("ours: calls %+v", got)
 	}
 	foreignProxy(h)
-	if _, ours := h.s.leftoverProxy(); ours {
+	if _, ours, _ := h.s.leftoverProxy(); ours {
 		t.Fatal("the proxy is not ours any more")
 	}
 	want := []dialRelease{{`{"os":"windows"}`, "127.0.0.1", 7890, "http://127.0.0.1:11233/proxy.pac"}}

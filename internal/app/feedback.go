@@ -143,6 +143,7 @@ func (s *Service) DismissLastCrash() {
 	s.fb.mu.Lock()
 	s.fb.lastCrash = nil
 	s.fb.mu.Unlock()
+	s.Settle(UntilCrashSeen)
 	s.em.emit(TopicSettings)
 }
 
@@ -352,7 +353,7 @@ func (s *Service) SendFeedback(id string) (sent model.FeedbackSent, err error) {
 	}
 	sent, err = s.postReport(s.rootCtx, r, true)
 	if err != nil {
-		return sent, err
+		return sent, s.authNeeded(err)
 	}
 	s.fb.mu.Lock()
 	s.fb.lastSent = s.d.now()
@@ -400,6 +401,9 @@ func (s *Service) postReport(ctx context.Context, r *builtReport, user bool) (mo
 		}
 	}
 	token, err := s.readSecret(s.tokenSlot(), user)
+	if err == nil {
+		err = s.secretLost(s.tokenSlot())
+	}
 	if err != nil {
 		return model.FeedbackSent{}, err
 	}
@@ -525,9 +529,14 @@ func (s *Service) tokenSlot() *secretSlot {
 // SetFeedbackToken implements API.SetFeedbackToken: "" removes it.
 func (s *Service) SetFeedbackToken(token string) (err error) {
 	defer func() { s.logOp("set feedback token", err) }()
-	if err := s.writeSecret(s.tokenSlot(), strings.TrimSpace(token)); err != nil {
+	token = strings.TrimSpace(token)
+	if err := s.needKeyFor(feedbackTokenKey, token); err != nil {
 		return err
 	}
+	if err := s.writeSecret(s.tokenSlot(), token); err != nil {
+		return s.authNeeded(err)
+	}
+	s.keyEntered()
 	s.em.emit(TopicSettings)
 	return nil
 }

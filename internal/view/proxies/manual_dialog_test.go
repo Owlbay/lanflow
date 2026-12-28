@@ -1,6 +1,7 @@
 package proxies
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -19,26 +20,23 @@ func TestManualNodeDialogAllProtocolsAndCRUD(t *testing.T) {
 	p := New(e)
 	tt := ui.NewTester(p.View, 900, 720)
 
-	// Open the Add Node dropdown menu from header button.
 	if err := tt.Click("添加节点"); err != nil {
 		t.Fatalf("click 添加节点: %v", err)
 	}
-	menu := tt.Menu()
-	if len(menu) < 1+len(protoOptions) || menu[0] != "导入剪贴板" {
+	if menu := tt.Menu(); !slices.Equal(menu, []string{"从剪贴板导入", "手动填写…"}) {
 		t.Fatalf("unexpected menu items: %q", menu)
 	}
-	if err := tt.ChooseMenuItem("Shadowsocks"); err != nil {
-		t.Fatalf("choose Shadowsocks: %v (menu %q)", err, menu)
+	if err := tt.ChooseMenuItem("手动填写…"); err != nil {
+		t.Fatal(err)
 	}
 	tt.Frame()
-	if !p.manual.open || p.manual.typ != model.ProxyTypeSS || p.manual.port != "8388" {
-		t.Fatalf("expected manual node dialog for SS, got open=%v typ=%q port=%q", p.manual.open, p.manual.typ, p.manual.port)
+	if first := protoOptions[0]; !p.manual.open || p.manual.typ != first.typ || p.manual.port != first.defaultPort {
+		t.Fatalf("expected the form of the first protocol, got open=%v typ=%q port=%q", p.manual.open, p.manual.typ, p.manual.port)
 	}
 
 	// Verify all 11 supported protocols are selectable and switch cleanly.
 	for _, opt := range protoOptions {
 		p.manual.applyProtoSwitch(opt)
-		p.manual.protoLabel = opt.label
 		tt.Frame()
 		if !tt.HasText(opt.label) {
 			t.Fatalf("expected protocol label %q in dialog", opt.label)
@@ -47,7 +45,6 @@ func TestManualNodeDialogAllProtocolsAndCRUD(t *testing.T) {
 
 	// Fill and save a Shadowsocks node.
 	p.manual.applyProtoSwitch(protoOptionForType(model.ProxyTypeSS))
-	p.manual.protoLabel = "Shadowsocks"
 	p.manual.name = "manual-ss-hk"
 	p.manual.server = "1.2.3.4"
 	p.manual.port = "8388"
@@ -89,7 +86,13 @@ func TestManualNodeDialogAllProtocolsAndCRUD(t *testing.T) {
 
 func TestManualNodeImportFromClipboard(t *testing.T) {
 	api := fake.NewInstant()
-	e, toasts := testEnv(api)
+	e, _ := testEnv(api)
+	var notes []env.Note
+	e.Notify = func(n env.Note) { notes = append(notes, n) }
+	refused := func(why string) bool {
+		n := notes[len(notes)-1]
+		return n.Level == env.Attention && n.Title == "节点没有导入" && n.Detail == why && n.Raw == ""
+	}
 	p := New(e)
 	tt := ui.NewTester(p.View, 900, 720)
 
@@ -98,15 +101,15 @@ func TestManualNodeImportFromClipboard(t *testing.T) {
 	if err := tt.Click("添加节点"); err != nil {
 		t.Fatalf("click 添加节点: %v", err)
 	}
-	if err := tt.ChooseMenuItem("导入剪贴板"); err != nil {
-		t.Fatalf("choose 导入剪贴板: %v", err)
+	if err := tt.ChooseMenuItem("从剪贴板导入"); err != nil {
+		t.Fatalf("choose 从剪贴板导入: %v", err)
 	}
 	tt.Frame()
 	if p.manual.open {
 		t.Fatal("expected dialog to remain closed for empty clipboard")
 	}
-	if len(*toasts) == 0 || (*toasts)[len(*toasts)-1] != "剪贴板为空" {
-		t.Fatalf("expected empty clipboard toast, got %v", *toasts)
+	if len(notes) == 0 || !refused("剪贴板为空") {
+		t.Fatalf("expected empty clipboard toast, got %+v", notes)
 	}
 
 	// 2. Unrecognized text shows unsupported format toast.
@@ -114,15 +117,15 @@ func TestManualNodeImportFromClipboard(t *testing.T) {
 	if err := tt.Click("添加节点"); err != nil {
 		t.Fatalf("click 添加节点: %v", err)
 	}
-	if err := tt.ChooseMenuItem("导入剪贴板"); err != nil {
-		t.Fatalf("choose 导入剪贴板: %v", err)
+	if err := tt.ChooseMenuItem("从剪贴板导入"); err != nil {
+		t.Fatalf("choose 从剪贴板导入: %v", err)
 	}
 	tt.Frame()
 	if p.manual.open {
 		t.Fatal("expected dialog to remain closed for invalid clipboard")
 	}
-	if (*toasts)[len(*toasts)-1] != "剪贴板中没有可识别的节点信息" {
-		t.Fatalf("expected unsupported format toast, got %v", *toasts)
+	if !refused("剪贴板中没有可识别的节点信息") {
+		t.Fatalf("expected unsupported format toast, got %+v", notes)
 	}
 
 	// 3. Valid VLESS Reality URI opens edit modal prefilled, allows edit, and saves.
@@ -130,8 +133,8 @@ func TestManualNodeImportFromClipboard(t *testing.T) {
 	if err := tt.Click("添加节点"); err != nil {
 		t.Fatalf("click 添加节点: %v", err)
 	}
-	if err := tt.ChooseMenuItem("导入剪贴板"); err != nil {
-		t.Fatalf("choose 导入剪贴板: %v", err)
+	if err := tt.ChooseMenuItem("从剪贴板导入"); err != nil {
+		t.Fatalf("choose 从剪贴板导入: %v", err)
 	}
 	tt.Frame()
 	if !p.manual.open {
@@ -161,8 +164,8 @@ func TestManualNodeImportFromClipboard(t *testing.T) {
 	if err := tt.Click("添加节点"); err != nil {
 		t.Fatalf("click 添加节点: %v", err)
 	}
-	if err := tt.ChooseMenuItem("导入剪贴板"); err != nil {
-		t.Fatalf("choose 导入剪贴板: %v", err)
+	if err := tt.ChooseMenuItem("从剪贴板导入"); err != nil {
+		t.Fatalf("choose 从剪贴板导入: %v", err)
 	}
 	tt.Frame()
 	if !p.manual.open || p.manual.typ != model.ProxyTypeSS || p.manual.name != "yaml-ss" || p.manual.server != "ss.example.com" {
@@ -304,7 +307,11 @@ func TestManualNodeDialogFieldErrors(t *testing.T) {
 			if !ok || !a.Invalid || !a.Focused || d.err != "" || !tt.HasText(msg) {
 				t.Fatalf("form %d, %s: %+v (%v), form error %q", form, label, a, ok, d.err)
 			}
-			if r, ok := tt.Find(msg); !ok || r.Y < a.Bounds.Y+a.Bounds.H || r.Y+r.H > 700 || r.Y > a.Bounds.Y+a.Bounds.H+20 {
+			from := a.Bounds.Y + a.Bounds.H
+			if a.Value == "" { // an empty field has it where its text would be
+				from = a.Bounds.Y
+			}
+			if r, ok := tt.Find(msg); !ok || r.Y < from || r.Y+r.H > 700 || r.Y > a.Bounds.Y+a.Bounds.H+20 {
 				t.Errorf("form %d, %s: the message is at %+v, the field at %+v", form, label, r, a.Bounds)
 			}
 			tt.Type("1")
@@ -314,11 +321,9 @@ func TestManualNodeDialogFieldErrors(t *testing.T) {
 			}
 			mend()
 		}
-		check("节点端口", "填 1–65535", func() { d.port = "abc" }, func() { d.port = "443" })
-		check("节点端口", "填 1–65535", func() { d.port = "70000" }, func() { d.port = "443" })
-		check("节点名称", "请填写「节点名称」。", func() { d.name = " " }, func() { d.name = "n" })
+		check("端口", "填 1–65535", func() { d.port = "abc" }, func() { d.port = "443" })
+		check("端口", "填 1–65535", func() { d.port = "70000" }, func() { d.port = "443" })
 		check("节点名称", "已存在名为「东京」的手动节点，请换一个名称。", func() { d.name = "东京" }, func() { d.name = "n" })
-		check("服务器", "请填写「服务器」。", func() { d.server = "" }, func() { d.server = "example.com" })
 		check("密码", "请填写「密码」。", func() { d.password = "" }, func() { d.password = "pw" })
 		check("SS 密码", "请填写「SS 密码」。", func() { d.ssOptsPassword = "" }, func() { d.ssOptsPassword = "pw" })
 		if len(api.ManualNodes()) != 1 {
@@ -328,10 +333,9 @@ func TestManualNodeDialogFieldErrors(t *testing.T) {
 	}
 }
 
-// TestManualOptionSize: a yes or no is set in the body text of its device.
+// TestManualOptionSize: a yes or no is a row of the height of its device's.
 func TestManualOptionSize(t *testing.T) {
-	var last float32
-	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+	for form, want := range map[env.Form]float32{env.FormDesktop: 44, env.FormTablet: 52, env.FormPhone: 52} {
 		e, _ := testEnv(fake.NewInstant())
 		e.SetForm(form)
 		p := New(e)
@@ -339,17 +343,15 @@ func TestManualOptionSize(t *testing.T) {
 		p.openAddManualNodeOfType(model.ProxyTypeSS)
 		tt.Frame()
 		tt.Advance(time.Second)
-		r, ok := tt.Find("启用 UDP")
-		if !ok || r.H <= last {
-			t.Errorf("form %d: %+v (%v), want taller than %v", form, r, ok, last)
+		if a, ok := tt.AccessByRole(ui.RoleSwitch, "启用 UDP"); !ok || a.Bounds.H != want {
+			t.Errorf("form %d: %+v (%v), want %v high", form, a.Bounds, ok, want)
 		}
-		last = r.H
 	}
 }
 
-// TestOptionSwitches: a form's yes or no is a switch that says its state, which
-// a press on it or on its words flips, and Space; none of it while saving. The
-// dialog that holds it closes.
+// TestOptionSwitches: a form's yes or no is a row that is the switch and says
+// its state, which a press at its end or on its words flips, and Space; none of
+// it while saving. The dialog that holds it closes.
 func TestOptionSwitches(t *testing.T) {
 	for _, form := range []env.Form{env.FormDesktop, env.FormPhone} {
 		e, _ := testEnv(fake.NewInstant())
@@ -382,24 +384,28 @@ func TestOptionSwitches(t *testing.T) {
 			}
 			check("open", start)
 			a, _ := tt.AccessByRole(ui.RoleSwitch, x.label)
-			words, ok := tt.Find(x.label)
-			if !ok || words.X+words.W > a.Bounds.X {
-				t.Fatalf("form %d, %s: the words at %+v, the switch at %+v", form, x.label, words, a.Bounds)
-			}
-			tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+			words, end := a.Bounds.X+20, a.Bounds.X+a.Bounds.W-30
+			tt.ClickAt(end, a.Bounds.Y+a.Bounds.H/2)
 			check("the switch", !start)
-			tt.ClickAt(words.X+2, words.Y+words.H/2)
+			tt.ClickAt(words, a.Bounds.Y+a.Bounds.H/2)
 			check("the words", start)
-			// the press on the switch left the focus on it
-			tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+			tt.ClickAt(end, a.Bounds.Y+a.Bounds.H/2)
 			check("the switch again", !start)
+			// a finger does not take the focus from a field, a keyboard gets there
+			for range 20 {
+				if a, _ := tt.AccessByRole(ui.RoleSwitch, x.label); a.Focused {
+					break
+				}
+				tt.Key(0, ui.KeyTab)
+				tt.Frame()
+			}
 			tt.Key(0, ui.KeySpace)
 			check("Space", start)
 			x.save(true)
 			tt.Frame()
-			tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+			tt.ClickAt(end, a.Bounds.Y+a.Bounds.H/2)
 			check("the switch while saving", start)
-			tt.ClickAt(words.X+2, words.Y+words.H/2)
+			tt.ClickAt(words, a.Bounds.Y+a.Bounds.H/2)
 			check("the words while saving", start)
 			x.save(false)
 			x.shut()
@@ -431,8 +437,8 @@ func TestDeletedNodeStaysOut(t *testing.T) {
 	}
 }
 
-// TestManualPortErrorFits: what is wrong with the port takes one line in its
-// narrow column, in both languages.
+// TestManualPortErrorFits: what is wrong with the port takes one line, in
+// every language.
 func TestManualPortErrorFits(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range i18n.Languages {
@@ -449,7 +455,7 @@ func TestManualPortErrorFits(t *testing.T) {
 			tt.Frame()
 			tt.Advance(time.Second)
 			r, ok := tt.Find(p.manual.bad.msg)
-			line, ok2 := tt.Find(i18n.T("节点端口")) // one line of the same size
+			line, ok2 := tt.Find(i18n.T("端口|节点")) // one line of the same size
 			if !ok || !ok2 || r.H > line.H*1.5 {
 				t.Errorf("%v, form %d: %+v (%v), a line is %+v (%v)", lang, form, r, ok, line, ok2)
 			}

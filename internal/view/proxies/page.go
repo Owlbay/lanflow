@@ -10,6 +10,7 @@ import (
 	"maps"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 
 	"github.com/egoist/mygo/ui"
@@ -56,6 +57,7 @@ type Page struct {
 	chains        chainsDialog                // 链式代理 (chains.go)
 	chainList     []model.ProxyChain          // API.ProxyChains of this build
 	chainByName   map[string]model.ProxyChain // chains in force, by their group's name
+	unreadable    model.Unreadable            // what of the manual nodes cannot be read
 	leaving       map[string]string           // the nodes and chains being deleted: their names by env.Undo's Key (loadLists)
 	gone          map[string]bool             // the names in leaving
 	goneGen       uint64                      // incremented as gone changes
@@ -208,6 +210,8 @@ func (p *Page) takeArg() {
 	if arg := p.e.Arg(env.Proxies); arg != "" {
 		if q, ok := env.TakeQuery(arg); ok {
 			p.query = q
+		} else if id, ok := env.EditNode(arg); ok {
+			p.editManualNode(id)
 		} else {
 			p.sel, p.reveal, p.query = arg, true, ""
 		}
@@ -261,6 +265,7 @@ func (p *Page) View(c *ui.Context) {
 		p.testAll()
 	}
 
+	p.chainBanner(c.Key("chains"), st, env.BannerPlace{Side: s.PagePad, Bottom: 14})
 	switch {
 	case !st.HasSubscriptions:
 		p.noSubscriptions(c)
@@ -280,9 +285,7 @@ func (p *Page) View(c *ui.Context) {
 			})
 		})
 	default:
-		if st.Mode == model.ModeDirect {
-			ui.Column(c.Key("direct")).Shrink(0).Padding(0, s.PagePad, 14, s.PagePad).Children(func() { p.directBanner(c) })
-		}
+		p.directBanner(c.Key("direct"), st.Mode == model.ModeDirect, env.BannerPlace{Side: s.PagePad, Bottom: 14})
 		if !have {
 			ui.Column(c.Key("empty")).Grow(1).Children(func() { p.noGroups(c) })
 			break
@@ -363,11 +366,23 @@ func (p *Page) sortButton(c *ui.Context) {
 	env.Menu(c, b, p.sortMenu, env.MenuOptions{End: true})
 }
 
-// directBanner tells that the direct mode uses none of the nodes.
-func (p *Page) directBanner(c *ui.Context) {
-	p.e.Kit.Banner(c, "warn", i18n.T("直连模式下节点选择不生效。"), func() {
+// directBanner tells that the direct mode uses none of the nodes, shown while
+// direct.
+func (p *Page) directBanner(c *ui.Context, direct bool, place env.BannerPlace) {
+	env.BannerSlot(c, direct, place, "warn", i18n.T("直连模式下节点选择不生效。"), func() {
 		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("切换到规则模式")}).Clicked() {
-			p.e.Run(func() error { return p.e.API.SetMode(model.ModeRule) }, "")
+			p.e.Try(i18n.T("模式切换没有完成"), func() error { return p.e.API.SetMode(model.ModeRule) }, nil)
+		}
+	})
+}
+
+// chainBanner tells that some of the chains do not work, and why the first does
+// not; the list of them, which its button opens, says which.
+func (p *Page) chainBanner(c *ui.Context, st model.Status, place env.BannerPlace) {
+	why, _, _ := strings.Cut(st.ChainsBroken, "\n")
+	env.NoteBannerSlot(c, st.HasSubscriptions && why != "", place, "warn", i18n.T("有链路用不了"), why, func() {
+		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("查看")}).Clicked() {
+			p.openChains()
 		}
 	})
 }
@@ -418,6 +433,7 @@ func (p *Page) loadLists() []model.ManualNode {
 			p.listsLoaded, p.pxOK = false, false
 		}
 	}
+	p.unreadable = p.e.API.Unreadable()
 	stale := p.listsStale == nil || p.listsStale.Take()
 	if !p.listsLoaded || stale {
 		p.chainList = p.e.API.ProxyChains()
@@ -472,7 +488,7 @@ func (p *Page) coreStopped(c *ui.Context, st model.Status) {
 			return
 		}
 		if env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("启动内核")}).Clicked() {
-			p.e.Run(p.e.API.StartCore, "")
+			p.e.Try(i18n.T("内核没有启动"), func() error { return p.e.StartCore(nil) }, nil)
 		}
 	})
 }
@@ -520,7 +536,14 @@ func (p *Page) stoppedManualSection(c *ui.Context, nodes []model.ManualNode) {
 						env.OneLine(c, env.Text(c, env.TextCaption, node.Server+":"+strconv.Itoa(node.Port))).TextColor(k.Muted).Shrink(1)
 					}
 					name := func() { env.NodeName(c, env.Text(c, env.TextBodyStrong, node.Name)).Shrink(1) }
-					if phone {
+					if p.unreadable.NodeLocked(node.ID) {
+						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+							name()
+							lockedText(c)
+						})
+						label, act := p.lockedAct(node.ID)
+						env.Button(c.Key("locked"), env.Btn{Kind: env.Secondary, OnCard: true, Label: label, OnClick: act}).Shrink(0).Description(node.Name)
+					} else if phone {
 						ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 							name()
 							ui.Row(c).Gap(8).AlignItems(ui.Center).Children(about)
@@ -541,7 +564,7 @@ func (p *Page) stoppedManualSection(c *ui.Context, nodes []model.ManualNode) {
 // manualNodeMenu adds the items for a node of the user's own.
 func (p *Page) manualNodeMenu(m *ui.Menu, mn model.ManualNode) {
 	if env.Item(m, i18n.T("编辑…")).Chosen() {
-		p.openManualNode(mn)
+		p.editManualNode(mn.ID)
 	}
 	if env.DeleteItem(m, i18n.T("删除")).Chosen() {
 		p.deleteManualNode(mn.ID, mn.Name)
@@ -577,13 +600,13 @@ func (p *Page) pick(group, name string) {
 	p.mu.Lock()
 	p.pending[group] = name
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("节点没有切换"), func() error {
 		err := p.e.API.SelectProxy(group, name)
 		p.mu.Lock()
 		delete(p.pending, group)
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 // fix 强制固定非 selector 分组使用指定节点（乐观更新直到内核确认）。
@@ -593,7 +616,7 @@ func (p *Page) fix(group, name string) {
 	p.pending[group] = name
 	p.pendingFixed[group] = name
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("节点没有固定"), func() error {
 		err := p.e.API.SelectProxy(group, name)
 		p.mu.Lock()
 		if p.pending[group] == name {
@@ -604,7 +627,7 @@ func (p *Page) fix(group, name string) {
 		}
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 // unfix 取消非 selector 分组的固定节点，恢复自动选择。
@@ -615,7 +638,7 @@ func (p *Page) unfix(group string) {
 	delete(p.pending, group)
 	p.pendingFixed[group] = ""
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(i18n.T("没能取消固定"), func() error {
 		err := p.e.API.UnfixProxy(group)
 		p.mu.Lock()
 		if pf, ok := p.pendingFixed[group]; ok && pf == "" {
@@ -623,7 +646,7 @@ func (p *Page) unfix(group string) {
 		}
 		p.mu.Unlock()
 		return err
-	}, "")
+	}, nil)
 }
 
 // testAll tests every group's nodes, unless that goes on already.
@@ -649,7 +672,11 @@ func (p *Page) test(what string, job func() error) {
 	p.testing[what] = true
 	delete(p.tested, what)
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	failed := i18n.T("测速没有完成")
+	if what != allGroups {
+		failed = testFailed(what)
+	}
+	p.e.Try(failed, func() error {
 		err := job()
 		if errors.Is(err, app.ErrDelayTestsCancelled) {
 			err = nil // the results that came show
@@ -659,19 +686,23 @@ func (p *Page) test(what string, job func() error) {
 			p.tested[what] = err == nil
 		})
 		return err
-	}, "")
+	}, nil)
 }
+
+// testFailed is the title when the delay of name, a node or a group, was not
+// measured.
+func testFailed(name string) string { return i18n.Tf("「%s」测速没有完成", name) }
 
 // testNode tests one node; for a member that is a group, its nodes.
 func (p *Page) testNode(name string) {
 	p.mu.Lock()
 	p.nodeTests++
 	p.mu.Unlock()
-	p.e.Run(func() error {
+	p.e.Try(testFailed(name), func() error {
 		err := p.e.API.TestProxyDelay(name)
 		p.testOver(func() { p.nodeTests-- })
 		return err
-	}, "")
+	}, nil)
 }
 
 // testOver has fn note that a test started here is over. The snapshot is read
@@ -700,7 +731,7 @@ func (p *Page) testingAll() bool { return p.elsewhere || p.testingHere(allGroups
 
 // cancelTests ends the tests under way. The results that came stay, and the
 // other nodes keep the delay they had.
-func (p *Page) cancelTests() { p.e.Run(p.e.API.CancelDelayTests, "") }
+func (p *Page) cancelTests() { p.e.Try(i18n.T("测速没有停止"), p.e.API.CancelDelayTests, nil) }
 
 // testingHere reports whether the test of what, a group or allGroups, was
 // started on this page and goes on.
@@ -720,5 +751,5 @@ func (p *Page) testedHere(group string) bool {
 // Topics are the service topics this page's view reads; the shell
 // rebuilds it only for these (and its own).
 func (p *Page) Topics() []app.Topic {
-	return []app.Topic{app.TopicStatus, app.TopicProxies}
+	return []app.Topic{app.TopicStatus, app.TopicProxies, app.TopicPerms}
 }

@@ -1,6 +1,7 @@
 package trust
 
 import (
+	"context"
 	"crypto/x509"
 	"errors"
 	"fmt"
@@ -15,6 +16,27 @@ import (
 
 // Untested on a real Windows machine (docs/capture.md §15).
 
+// Supported: the system takes a root from a program, and asks the user.
+const Supported = true
+
+// canceled reports whether the user said no to the system's question.
+func canceled(err error) bool {
+	return errors.Is(err, windows.ERROR_CANCELLED) || errors.Is(err, windows.Errno(0x800704C7)) // as an HRESULT
+}
+
+// asked is the error of a call that asks the user. The question cannot be
+// taken back, so ctx counts before it alone.
+func asked(ctx context.Context, call func() error) error {
+	if ctx.Err() != nil {
+		return ctx.Err()
+	}
+	err := call()
+	if canceled(err) {
+		return ErrCanceled
+	}
+	return err
+}
+
 func openRoot() (windows.Handle, error) {
 	name, _ := windows.UTF16PtrFromString("ROOT")
 	h, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0,
@@ -26,7 +48,7 @@ func openRoot() (windows.Handle, error) {
 	return h, nil
 }
 
-func install(der []byte) error {
+func install(ctx context.Context, der []byte) error {
 	if len(der) == 0 {
 		return errors.New("empty certificate")
 	}
@@ -41,7 +63,9 @@ func install(der []byte) error {
 		return err
 	}
 	defer windows.CertFreeCertificateContext(c)
-	return windows.CertAddCertificateContextToStore(st, c, windows.CERT_STORE_ADD_REPLACE_EXISTING, nil)
+	return asked(ctx, func() error {
+		return windows.CertAddCertificateContextToStore(st, c, windows.CERT_STORE_ADD_REPLACE_EXISTING, nil)
+	})
 }
 
 func each(fn func(c *windows.CertContext, der []byte) bool) error {
@@ -65,9 +89,17 @@ func each(fn func(c *windows.CertContext, der []byte) bool) error {
 	}
 }
 
-func remove(der []byte) error { return removeByHash(SHA1(der)) }
+func remove(ctx context.Context, der []byte, leaf *x509.Certificate) error {
+	if err := removeByHash(ctx, SHA1(der)); err != nil {
+		return err
+	}
+	if leaf != nil && StillTrusted(leaf) { // by the store of the machine
+		return &StillTrustedError{}
+	}
+	return nil
+}
 
-func removeByHash(hash string) error {
+func removeByHash(ctx context.Context, hash string) error {
 	want := strings.ToUpper(strings.TrimSpace(hash))
 	if want == "" {
 		return nil
@@ -77,16 +109,20 @@ func removeByHash(hash string) error {
 		if !strings.EqualFold(SHA1(d), want) {
 			return true
 		}
-		dup := windows.CertDuplicateCertificateContext(c)
-		derr = windows.CertDeleteCertificateFromStore(dup) // frees dup
+		derr = asked(ctx, func() error {
+			return windows.CertDeleteCertificateFromStore(windows.CertDuplicateCertificateContext(c)) // frees the duplicate
+		})
 		return false
 	}); err != nil {
 		return err
 	}
-	if derr != nil && !errors.Is(derr, windows.ERROR_NOT_FOUND) {
+	switch {
+	case derr == nil || errors.Is(derr, windows.ERROR_NOT_FOUND):
+		return nil
+	case derr == ErrCanceled || ctx.Err() != nil && derr == ctx.Err():
 		return derr
 	}
-	return nil
+	return &StillTrustedError{derr} // trust and certificate are one here
 }
 
 func find() []string {

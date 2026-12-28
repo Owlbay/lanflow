@@ -58,23 +58,27 @@ func TestImportsDropCopies(t *testing.T) {
 	for name, x := range map[string]struct {
 		file string
 		run  func(*Page)
+		told string // the title of its failure
 	}{
-		"settings":         {"lanflow.yaml", (*Page).importSettings},
-		"aTrust":           {"atrust.yaml", (*Page).importATrust},
-		"override":         {"mine.yaml", (*Page).importOverrideFile},
-		"sync file":        {"lanflow.yaml", (*Page).pickSyncImportFile},
-		"data pack":        {"a.lanflow", (*Page).pickLanflowPack},
-		"data pack, phone": {"a.lanflow", (*Page).dbpPickImport},
+		"settings":         {file: "lanflow.yaml", run: (*Page).importSettings, told: "设置没有导入"},
+		"aTrust":           {file: "atrust.yaml", run: (*Page).importATrust, told: "文件没有导入"},
+		"override":         {file: "mine.yaml", run: (*Page).importOverrideFile, told: "「mine.yaml」没有生效"},
+		"sync file":        {file: "lanflow.yaml", run: (*Page).pickSyncImportFile, told: "文件没有导入"},
+		"data pack":        {file: "a.lanflow", run: (*Page).pickLanflowPack, told: "文件没有导入"},
+		"data pack, phone": {file: "a.lanflow", run: (*Page).dbpPickImport, told: "文件没有导入"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			e, r := testEnv(fake.NewInstant())
+			e, _ := testEnv(fake.NewInstant())
 			e.API = readAPI{e.API.(*fake.Fake)}
+			var said []env.Note
+			e.Notify = func(n env.Note) { said = append(said, n) }
 			p := New(e)
 			envtest.CheckImports(t, e, x.file, func(pick envtest.Pick) {
-				r.toasts = nil
+				said = nil
 				x.run(p)
-				if failed := len(r.toasts) == 1 && r.toasts[0] == envtest.ErrBad.Error(); failed != pick.Bad {
-					t.Errorf("%s: said %q", pick.Where, r.toasts)
+				// The fake may refuse what the good one holds, for another reason.
+				if failed := len(said) == 1 && said[0].Title == x.told && said[0].Raw == envtest.ErrBad.Error(); failed != pick.Bad {
+					t.Errorf("%s: said %+v", pick.Where, said)
 				}
 			})
 		})
@@ -255,5 +259,31 @@ func TestPhonePackWhileBusy(t *testing.T) {
 	}
 	if p.dbp.show != "" || !p.dbp.busy {
 		t.Errorf("shows %q, busy %v", p.dbp.show, p.dbp.busy)
+	}
+}
+
+// TestImportsAsk: an import that needs the keychain asks, and reads the file
+// then.
+func TestImportsAsk(t *testing.T) {
+	for name, x := range map[string]struct {
+		file string
+		run  func(*Page)
+	}{
+		"override":         {"mine.yaml", (*Page).importOverrideFile},
+		"data pack":        {"a.lanflow", (*Page).pickLanflowPack},
+		"data pack, phone": {"a.lanflow", (*Page).dbpPickImport},
+	} {
+		t.Run(name, func(t *testing.T) {
+			a := envtest.NewLocked()
+			e, _ := testEnv(a.Fake)
+			e.API = a
+			p := New(e)
+			envtest.CheckImportAsks(t, e, a, x.file, func() { x.run(p) })
+			switch {
+			case name == "data pack" && (p.sync.data.plan == nil || p.sync.data.busy),
+				name == "data pack, phone" && (p.dbp.show != "plan" || p.dbp.busy):
+				t.Errorf("no plan: %+v, %+v", p.sync.data, &p.dbp.show)
+			}
+		})
 	}
 }

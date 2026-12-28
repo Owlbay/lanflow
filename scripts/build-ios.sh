@@ -110,11 +110,11 @@ fi
 xcrun --sdk "$SDK" swiftc -target "$TARGET" -sdk "$SDK_PATH" \
 	-module-name PacketTunnel -parse-as-library -application-extension -O -wmo \
 	-import-objc-header "$EXT_SRC/Bridge.h" -I "$WORK" \
-	"$EXT_SRC/PacketTunnelProvider.swift" "$WORK/libtunnelcore.a" \
+	"$EXT_SRC/PacketTunnelProvider.swift" "$EXT_SRC/VPNEnding.swift" "$WORK/libtunnelcore.a" \
 	-o "$APPEX/PacketTunnel" \
 	-Xlinker -e -Xlinker _NSExtensionMain -Xlinker -dead_strip \
 	-framework NetworkExtension -framework Foundation -framework Security \
-	-framework CoreFoundation -framework SystemConfiguration -lresolv \
+	-framework CoreFoundation -framework SystemConfiguration -framework UserNotifications -lresolv \
 	${LINK_EXTRA[@]+"${LINK_EXTRA[@]}"}
 
 rm -rf "$APP/PlugIns/PacketTunnel.appex"
@@ -185,6 +185,13 @@ xcrun actool --compile "$APP" --platform "$SDK" --minimum-deployment-target "$MI
 for want in AppIcon LaunchBackground; do
 	grep -q "\"Name\" : \"$want\"" <<<"$(xcrun assetutil --info "$APP/Assets.car")" ||
 		{ echo "error: $APP/Assets.car has no $want" >&2; exit 1; }
+done
+
+# Why the system says Lanflow asks, in each language: MyGo takes no .lproj for
+# iOS (mygo.json has the English).
+for lproj in resources/darwin/*.lproj; do
+	mkdir -p "$APP/$(basename "$lproj")"
+	grep '^"NSLocalNetworkUsageDescription"' "$lproj/InfoPlist.strings" >"$APP/$(basename "$lproj")/InfoPlist.strings"
 done
 
 # --- 5. signing: the extension first, then the app around it ----------------

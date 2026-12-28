@@ -33,7 +33,7 @@ func (s state) hasReport() bool {
 // report writes the groups down as Markdown. Unless full it is redacted.
 func (s state) report(full bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", i18n.Tf("检测报告 · %s", targetLabel(s.target)))
+	fmt.Fprintf(&b, "# %s\n", i18n.Tf("检测报告 · %s", s.label))
 	for _, g := range s.groups() {
 		writeGroup(&b, g, full)
 	}
@@ -196,7 +196,12 @@ func (p *Page) exportReport(target string, full bool) {
 				{Name: "Markdown", Extensions: []string{"md"}},
 				{Name: i18n.T("文本文件"), Extensions: []string{"txt"}},
 			},
-			Write: func(path string) error { return os.WriteFile(path, []byte(content), 0o600) },
+			Write: func(path string) error {
+				if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+					return fmt.Errorf(i18n.T("导出失败：%w"), err)
+				}
+				return nil
+			},
 		})
 	})
 }

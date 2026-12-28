@@ -21,12 +21,21 @@ import (
 //
 //mygo:native
 type VPN interface {
+	// Permission says whether the user lets Lanflow set up a VPN: "allowed",
+	// "missing", or "restricted" by the administrator of the device. It
+	// neither prompts nor ends another app's VPN, which VpnService.prepare
+	// does.
+	Permission(ctx context.Context) (string, error)
 	// Prepare asks the user, the first time, to let Lanflow set up a VPN
-	// (VpnService.prepare), and reports whether it may. It also asks, without
-	// waiting for the answer, for the notification permission the VPN's
-	// foreground notice needs on Android 13 and later; a refusal there only
-	// hides the notice.
+	// (VpnService.prepare), and reports whether it may; the app has to be on
+	// the screen. The notification permission, without which the VPN runs and
+	// its notice does not show, is for Notifications to ask for.
 	Prepare(ctx context.Context) (bool, error)
+	// Ready reports, right before Start, whether Lanflow may set up its VPN.
+	// It does not prompt; another app's VPN ends with it.
+	Ready(ctx context.Context) (bool, error)
+	// OpenVPNSettings opens the system's list of VPNs.
+	OpenVPNSettings(ctx context.Context) error
 	// Start brings the VPN up as a foreground service with cfg, and returns
 	// the file descriptor of its interface, which the caller then owns and
 	// closes. A VPN already up is taken down first.
@@ -64,7 +73,10 @@ type VPN interface {
 	RequestIgnoreBatteryOptimizations(ctx context.Context) error
 	// Commands yields control commands initiated from Android widgets, Quick
 	// Settings tiles, or notification actions ("toggle", "start", "stop",
-	// "cycle_mode", "refresh_status").
+	// "cycle_mode", "refresh_status"). "connect" is a "start" that lacked the
+	// user's permission for the VPN: it comes once the app is on the screen,
+	// to ask for it. "vpn_taken" says that another app's VPN came up right
+	// after Lanflow's was "revoked" (Events).
 	Commands(ctx context.Context) iter.Seq2[string, error]
 	// UpdateWidgetState pushes the current proxy state, speed text, localized
 	// labels, and appearance preference to home screen widgets and Quick
@@ -72,16 +84,81 @@ type VPN interface {
 	UpdateWidgetState(st WidgetState) error
 	// InstallAPK verifies the APK at path (package name, version, signing
 	// certificate) and launches Android's system package installer via
-	// FileProvider, requesting the unknown-app-sources permission first when
-	// needed.
+	// FileProvider. Without the unknown-app-sources permission it fails with
+	// ERR_PERMISSION_DENIED and leaves the app where it is.
 	InstallAPK(ctx context.Context, path string) error
-	// Notify shows a system notification under the app's own small icon,
-	// which mygo.Notification cannot set. As that does, it asks for the
-	// notification permission when it is missing and the app is on screen,
-	// waits for the answer, and fails when notifications are not allowed. A
-	// tap opens the app, then runs onClick, at most once, while the
-	// process that posted the notification lives.
-	Notify(ctx context.Context, title, body string, onClick func()) error
+	// CanInstallAPK reports whether Lanflow has that permission.
+	CanInstallAPK() (bool, error)
+	// OpenInstallSettings opens the page of the system settings that gives
+	// it.
+	OpenInstallSettings() error
+	// Notify shows n under the app's own small icon, which mygo.Notification
+	// cannot set, and returns once the system has it. It never asks for the
+	// permission, which is for Notifications to do: without it, or with the
+	// app's notifications turned off, it fails. With the channel turned off
+	// the system drops n and says nothing (Notifications.Blocked).
+	//
+	// A tap opens the app and tells mygo.App.OnNotificationClick n's Key, also
+	// when it starts the process.
+	Notify(n Notice) error
+	// RemoveNotice takes away the notification with key, one of an earlier run
+	// too.
+	RemoveNotice(key string) error
+}
+
+// Notifications is whether Lanflow may show notifications, which the user is
+// asked on Android 13 and later. Package perm makes sense of what it tells.
+//
+//mygo:native
+type Notifications interface {
+	// Access tells how it stands, without asking.
+	Access(ctx context.Context) (NotificationAccess, error)
+	// Request has Android ask the user, or waits for the prompt that is still
+	// there, and tells whether they answered: not when the Activity that asked
+	// is gone for good. It fails while no Activity shows the app.
+	Request(ctx context.Context) (bool, error)
+	// SetRefused keeps NotificationAccess.Refused.
+	SetRefused(ctx context.Context, on bool) error
+	// OpenSettings opens the page of Lanflow's notifications in the system
+	// settings.
+	OpenSettings(ctx context.Context) error
+	// Blocked lists the channels (ChannelStatus, ChannelConn, ChannelSubs) that
+	// the user turned off in the system settings. It asks for nothing and is
+	// quick; the answer changes only there, so ask again as the app comes back
+	// to the screen. It does not tell of the switch of all of them, nor of the
+	// permission: see Access.
+	Blocked(ctx context.Context) ([]string, error)
+}
+
+// The channels of Lanflow's notifications, as the system settings list them.
+// Android keeps what the user sets for each by its ID, so an ID never changes.
+const (
+	ChannelStatus = "lanflow.vpn"  // 连接状态: the VPN's own, there while it is up
+	ChannelConn   = "lanflow.conn" // 连接中断
+	ChannelSubs   = "lanflow.subs" // 订阅与同步
+)
+
+// Notice is a notification of something that happened.
+type Notice struct {
+	Key     string // another one with it takes its place
+	Channel string // ChannelConn or ChannelSubs
+	Title   string
+	Body    string
+	// Locked is all of it that a locked screen shows whose user hides what
+	// is private: no name of a subscription, a node or a network.
+	Locked string
+	Silent bool
+}
+
+// NotificationAccess is what Android tells of Lanflow's notifications.
+type NotificationAccess struct {
+	Asks    bool // there is a permission: Android 13 and later
+	Granted bool // it is given
+	Enabled bool // the switch of the app's notifications in the system settings
+	// Rationale is shouldShowRequestPermissionRationale: the user said no
+	// once, and Android asks once more.
+	Rationale bool
+	Refused   bool // as SetRefused left it
 }
 
 // Config is the VPN's interface: the addresses Mihomo's TUN expects on it,
@@ -115,9 +192,8 @@ type AppInfo struct {
 // NotifyStats carries live status and speed text for the VPN notification.
 type NotifyStats struct {
 	Title     string
-	Text      string
-	SubText   string
-	ShowSpeed bool
+	Text      string // "" for a title alone
+	Locked    string // as Notice.Locked
 	StopLabel string // the stop action's text, in the app's language
 	ModeLabel string // the cycle-mode action's text, in the app's language
 }

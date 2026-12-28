@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"lanflow/internal/seqring"
+	"maps"
 	"net"
 	"net/netip"
 	"os"
@@ -29,7 +30,9 @@ import (
 	"lanflow/internal/model"
 	"lanflow/internal/platform/atrust"
 	"lanflow/internal/platform/helper"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/platform/procmem"
+	"lanflow/internal/platform/sysproxy"
 	"lanflow/internal/platform/tailscale"
 	"lanflow/internal/platform/tunnel"
 	"lanflow/internal/profile"
@@ -63,9 +66,18 @@ type Service struct {
 
 	opMu sync.Mutex
 
+	// subNoticeMu keeps settleSubs to one at a time. mu and the notices' lock
+	// are taken with it held; it is taken with opMu held, never with mu.
+	subNoticeMu sync.Mutex
+
 	// settingsMu serializes settings.json writes with the snapshot they
 	// write (persistSettings); taken before mu, never while mu is held.
 	settingsMu sync.Mutex
+
+	// refreshMu makes reading the store and caching what was read one step
+	// (refreshStore). mu and the store's lock are taken with it held; it is
+	// never taken with either.
+	refreshMu sync.Mutex
 
 	ruleMaps ruleMaps // rule positions of runtime.yaml and its backup (rulemap.go); guarded by opMu, nil until read
 
@@ -76,6 +88,9 @@ type Service struct {
 	// the starts requested since the last CancelStart (startScope; guarded by mu)
 	startCtx    context.Context
 	startCancel context.CancelFunc
+	wish        atomic.Int32                      // what the user last asked of the connection, a wish* (autostart.go)
+	openPlace   atomic.Pointer[func(NoticePlace)] // OnOpenPlace; nil: no window yet
+	stopping    atomic.Int32                      // StopCore calls not done, which may wait for opMu
 
 	// streams of the running core (guarded by mu)
 	streamCtx     context.Context // parent of every stream; nil while stopped
@@ -124,11 +139,25 @@ type Service struct {
 	cs    configSyncState               // configuration sync (configsync.go); its own locks
 	dbs   dataBundleState               // data bundle sync and .lanflow packs (databundle.go); its own locks
 	vault atomic.Pointer[profile.Vault] // optional local at-rest field cipher backed by OS keychain (configsecrets.go)
+	// secrets are the passwords sealed with it, nil where the system keeps
+	// them itself (localsecrets.go).
+	secrets *localSecrets
 
-	// sealed values the vault did not open at the start (vaultlock.go); set
-	// once in newServiceWith
-	lockedAuth lockedAuth
-	locked     bool // anything at all was unreadable
+	// what the vault does not open (vaultlock.go); unlock writes them, the
+	// second with opMu held.
+	lockedAuth lockedAuth   // guarded by mu
+	hadAuth    []string     // RestoreSettings; guarded by mu
+	locked     atomic.Bool  // anything at all was unreadable
+	vaultErr   error        // why there was no vault at the start; not written afterwards
+	rekeying   atomic.Int32 // the calls of keyEntered since the one at work began
+	unsealed   atomic.Int32 // model.Unreadable.Backups, as keyEntered saw it last
+	// settingsUnread: settings.json is there and could not be read at the
+	// start, so the settings are the defaults (writeSettings); settingsMu.
+	settingsUnread bool
+	// sealedAuth are the entries of Advanced.Authentication as settings.json has
+	// had them in this run: one that comes back is the same text (sealAuth).
+	// settingsMu.
+	sealedAuth []profile.Stored
 
 	// bgMu guards closing against wg.Add: once Shutdown sets closing, no
 	// new background goroutine or timer callback joins wg (Add racing Wait).
@@ -138,10 +167,15 @@ type Service struct {
 	stats   *statsStore    // 流量统计 (stats.go); its own lock
 	cores   coresState     // installed Mihomo versions and release lists (cores.go); its own lock
 	started time.Time      // when the service was created
+	notes   noticeState    // what is told and what of it stands (notices.go); its own lock
+	cuts    connCuts       // interruptions of the last hour (connnotices.go); its own lock
+	msgs    *MessageStore  // what was told, for 消息 (messages.go); its own lock
+	asked   atomic.Bool    // the operation that holds opMu is the user's (byUser)
 	fb      feedbackState  // reports built for 反馈问题 and the automatic report (feedback.go); its own lock
 	capst   captureState   // HTTPS 选择性解密 (capture.go); its own locks
 	tsb     tsBuiltinState // 内置 Tailscale (tailscale_builtin.go); its own lock
 	geoUpd  geoUpdateState // overdue geo database auto-update (geoupdate.go)
+	perms   permState      // the system's permissions (perms.go); its own lock
 
 	// Cold-start async gates (P2-1).
 	geoReady             chan struct{} // closed once bundled geo files are copied
@@ -157,10 +191,28 @@ type Service struct {
 	crashHealthyAfter time.Duration
 	crashDelayFirst   bool                                   // tests: also delay attempt 0 through afterFunc
 	crashBackoffHook  func(attempt int, delay time.Duration) // tests: observe scheduled backoff
+	vpnWaitEvery      time.Duration
+	vpnWaitFor        time.Duration
 	drainWait         time.Duration
 	drainPoll         time.Duration
 	drainCloseTimeout time.Duration
 	probeRoundGap     time.Duration // between two rounds of ProbeStability
+
+	// helperChanging: the helper is being installed or removed, which ends a
+	// core it runs (helperperm.go).
+	helperChanging atomic.Bool
+	// helperMissed: the core was started without TUN for lack of the helper
+	// while that was being changed. helperAwaited counts the waits for it to
+	// be back; the latest goes on.
+	helperMissed  atomic.Bool
+	helperAwaited atomic.Int64
+	// helperChangeEnds is that constant; tests shorten it.
+	helperChangeEnds time.Duration
+	// portOursUntil (Unix ns): until then a listener on the proxy port may be
+	// the core that ends with its helper (helperWent). Tests shorten
+	// helperCoreEnds.
+	portOursUntil  atomic.Int64
+	helperCoreEnds time.Duration
 }
 
 // state is everything the reads return. Every slice/map handed out is copied.
@@ -214,7 +266,9 @@ type state struct {
 	custom       []model.CustomRule
 	manualNodes  []model.ManualNode
 	chains       []model.ProxyChain
-	chainWarns   []string // what the last committed composition said of the chains (chains.go)
+	unreadable   model.Unreadable // but for Reason and Auth (vaultlock.go)
+	chainWarns   []string         // which chains the last committed composition could not use (chains.go)
+	chainHints   []string         // what it said of those it could
 	provs        []model.RuleProvider
 	provUpdating map[string]bool
 
@@ -243,26 +297,34 @@ type state struct {
 	geoInfo   model.GeoDataInfo // geo file times (geoinfo.go), re-read when geoInfoAt is stale
 	geoInfoAt time.Time
 
-	overrides    model.Overrides
-	runtimeHash  [32]byte
-	hasRuntime   bool
-	runtimeDNS   runtimeDNS // the dns keys of runtimeYAML, parsed once per commit (network.go)
-	runtimeLines []model.RuntimeLine
-	groupIcons   map[string]string // proxy-group name → icon reference of the runtime config (icons.go)
-	dialers      dialerMap         // the dialer-proxy settings of the runtime config (exits.go)
-	icons        *iconCache        // decoded / downloaded icons (icons.go), allocated lazily
-	procIcons    *procIconCache    // application icons by process path (procicon.go), allocated lazily
-
-	notices []Notice
+	overrides   model.Overrides
+	runtimeHash [32]byte
+	// runtimeLayers are the hashes of layersOf in runtime.yaml; nil: as
+	// runtimeInputs has them (keystart.go).
+	runtimeLayers map[string]string
+	hasRuntime    bool
+	runtimeDNS    runtimeDNS // the dns keys of runtimeYAML, parsed once per commit (network.go)
+	runtimeLines  []model.RuntimeLine
+	groupIcons    map[string]string // proxy-group name → icon reference of the runtime config (icons.go)
+	dialers       dialerMap         // the dialer-proxy settings of the runtime config (exits.go)
+	icons         *iconCache        // decoded / downloaded icons (icons.go), allocated lazily
+	procIcons     *procIconCache    // application icons by process path (procicon.go), allocated lazily
 
 	coreBin          string // resolved binary ("" when missing)
 	probePort        int
+	awaited          string                       // the CoreError with which awaitHelperLocked waits; "" for no wait
+	keyHeld          bool                         // the last start was held back for the keychain (keystart.go)
+	leftoverUnread   bool                         // whether the system proxy a previous run set is still there could not be read yet (leftoverProxy)
 	weSetProxy       bool                         // Lanflow pointed the system proxy at itself
 	tunRunner        bool                         // the manager currently uses the helper runner
+	oldHelperCore    bool                         // the core is of the helper that is being installed over (goesWithHelper)
+	helperInstalled  bool                         // the user has just installed the helper: what follows is not counted as a restart of our own
 	rootStoppedAt    time.Time                    // when a helper-run (root) core last went away; see portwait.go
 	stray            *strayRun                    // a core of the previous run found at start (takeover.go)
 	helperOK         bool                         // helper.Check passed at last check
 	helperStale      bool                         // last Check: installed helper of another version/protocol
+	helperWhy        string                       // what does not fit about the one that is helperStale
+	helperTold       bool                         // that TUN is off for it is told (tellHelperStale)
 	helperSlow       bool                         // last Check timed out: the helper may be there but slow to answer
 	runningTUN       bool                         // the running config has TUN enabled
 	coexist          atrust.Info                  // aTrust found beside Lanflow (coexist.go)
@@ -274,12 +336,15 @@ type state struct {
 	crashWindowStart time.Time                    // start of the current crash counting window
 	crashGen         uint64                       // bumped on manual Start/Stop/Restart/Shutdown to cancel pending retries
 	crashTimer       *time.Timer                  // pending exponential-backoff restart timer
+	vpnRevoked       bool                         // the core is down because Android revoked its VPN, and nothing was asked of it since
 	autoFail         map[string]autoUpdateFailure // subscription ID → failed auto updates (subs.go)
+	autoHeld         map[string]time.Time         // … → the last one whose content waits for the keychain (subs.go)
 	youDone          bool                         // You() fetched (or being fetched) for this start
 	youBusy          bool                         // a fetchYou loop is running
 	youGen           int                          // bumps to stop an older fetchYou loop
 	hintDone         bool                         // the system-proxy hint bubble was dismissed or the proxy was turned on once (hintFile)
 	hintSaving       bool                         // hintFile write in flight
+	androidChannels  model.AndroidChannels        // notifications turned off in Android's settings (notifyset.go)
 	androidBattery   model.AndroidBatteryStatus   // Android battery optimization and WakeLock state (android.go)
 	appIcons         map[string][]byte            // cached Android app PNG icons (android.go)
 }
@@ -329,6 +394,7 @@ func NewService(o Options) (*Service, error) {
 		return nil, err
 	}
 	s.ctrlAddr = addr
+	s.resumeNotices(o.Notices)
 	s.run()
 	return s, nil
 }
@@ -354,6 +420,9 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if d.now == nil {
 		d.now = time.Now
 	}
+	if d.dial == nil {
+		d.dial = (&net.Dialer{}).DialContext
+	}
 	if d.freePort == nil {
 		d.freePort = freeTCPPort
 	}
@@ -366,10 +435,39 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	if d.appDNS == nil {
 		d.appDNS = lookupVia
 	}
+	if d.wifi == nil {
+		d.wifi = func(context.Context) (string, error) { return "", nil }
+	}
+	if d.perms == nil {
+		d.perms = perm.Items{}
+	}
+	if d.permOps == nil {
+		d.permOps = map[PermissionOp]permOp{}
+	}
+	if d.permGiven == nil {
+		d.permGiven = map[Permission]permAfter{}
+	}
 	if err := os.MkdirAll(o.DataDir, 0o700); err != nil {
 		return nil, fmt.Errorf(i18n.T("无法创建数据目录：%v"), err)
 	}
-	vault, vaultErr := loadOrCreateLocalVault(Secrets, sealedOnDisk(o.DataDir, d.store))
+	// Without a prompt, and with an answer within seconds: without the key
+	// everything else starts all the same (vaultlock.go).
+	var secrets *localSecrets
+	st, asks := Secrets.(SecretAsker)
+	if asks = asks && d.perms[perm.Keychain] == nil; asks {
+		secrets = newLocalSecrets(o.DataDir, st)
+	}
+	hasSealed := sealedOnDisk(o.DataDir, d.store, secrets)
+	vault, vaultErr := loadOrCreateLocalVault(Secrets, hasSealed)
+	if asks {
+		d.perms = maps.Clone(d.perms)
+		k := &keychainItem{st: st, hasSealed: hasSealed, vault: vault}
+		if vaultErr != nil && keychainAtStart(vaultErr) == "" {
+			k.lost = vaultErr
+		}
+		d.perms[perm.Keychain] = k
+		secrets.k = k
+	}
 	var storeVaultErr error
 	if vault != nil {
 		if vs, ok := d.store.(interface{ SetVault(*profile.Vault) error }); ok {
@@ -411,6 +509,7 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		refreshWake: make(chan struct{}, 1),
 		watchWake:   make(chan struct{}, 1),
 	}
+	s.addHelper()
 	s.pauses = ipquality.NewPauses(func() time.Time { return s.d.now() })
 	s.registry = ipregistry.New(ipregistry.Options{
 		Dir:    filepath.Join(o.CacheDir, ipIntelDir),
@@ -419,16 +518,36 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	})
 	s.lists = iplist.New(iplist.Options{Dir: filepath.Join(o.CacheDir, ipIntelDir), Now: func() time.Time { return s.d.now() }})
 	s.vault.Store(vault)
+	if asks {
+		s.secrets, secrets.s = secrets, s
+		s.d.permOps = maps.Clone(d.permOps)
+		s.d.permOps[perm.MergeKeychain] = permOp{run: s.mergeKeychain,
+			needed: func(context.Context) bool { return len(secrets.waiting()) > 0 },
+			after:  func(context.Context) error { s.secretsCame(); return nil }}
+	}
+	if _, ok := d.perms[perm.Keychain].(*keychainItem); ok {
+		if d.permGiven[perm.Keychain] == nil {
+			s.d.permGiven = maps.Clone(d.permGiven)
+			s.d.permGiven[perm.Keychain] = s.keychainGiven
+		}
+		if st := keychainAtStart(vaultErr); st != "" {
+			// Known from the start, so that giving it is a change (permGiven).
+			s.perms.states = map[Permission]permSeen{perm.Keychain: {state: st, missing: true}}
+		}
+	}
 	s.lockedAuth = newLockedAuth(sealedAuth, set.Advanced.Authentication)
 	var lockedParts profile.Locked
 	if ls, ok := d.store.(lockedStore); ok {
 		lockedParts = ls.Locked()
 	}
-	s.locked = len(sealedAuth) > 0 || lockedParts != (profile.Locked{})
+	s.locked.Store(len(sealedAuth) > 0 || lockedParts != (profile.Locked{}) || len(secrets.unreadable(vault)) > 0)
+	s.vaultErr = vaultErr
+	s.initCertificate()
 	nw.clock = func() time.Time { return s.d.now() }
 	s.alog, _ = applog.Open(o.LogDir) // a failure keeps the log in memory only
 	s.alog.OnWrite(func() { s.em.emit(TopicLogs) })
 	s.alog.Infof("Lanflow starting (%s/%s), data %s", runtime.GOOS, runtime.GOARCH, o.DataDir)
+	s.openMessages()
 	if vaultErr != nil {
 		s.alog.Warnf("local vault: unavailable (%v); continuing without local encryption", vaultErr)
 	}
@@ -452,20 +571,23 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 	s.state.rootStoppedAt = readRootStopped(o.DataDir, s.started)
 	s.openErrorLog()
 	if loadErr != nil {
-		if len(sealedAuth) == 0 { // else lockedNotice says it
-			s.state.notices = append(s.state.notices, Notice{Kind: "error", Title: i18n.T("设置文件有问题"), Detail: loadErr.Error()})
+		s.settingsUnread = len(sealedAuth) == 0
+		if s.settingsUnread { // else Unreadable says it
+			s.Raise(NewNotice(EvSettingsFile, i18n.T("设置文件读不了"), i18n.T("已使用默认设置。")).Because(loadErr))
 		}
 		s.alog.Errorf("settings file: %v", loadErr)
-	}
-	refused := vaultErr != nil && !errors.Is(vaultErr, errVaultKeyMissing)
-	if n, ok := lockedNotice(len(sealedAuth) > 0, lockedParts, refused); ok {
-		s.state.notices = append(s.state.notices, n)
 	}
 	if port, err := d.freePort(); err == nil {
 		s.state.probePort = port
 	}
 	if _, err := os.Stat(s.hintPath()); err == nil {
 		s.state.hintDone = true
+	}
+	s.readAsked()
+	s.readWiFiSeen()
+	s.d.permGiven[perm.Location] = s.wifiGiven
+	if d.perms[perm.SyncFolder] == nil {
+		d.perms[perm.SyncFolder] = syncFolderItem{s} // syncdenied.go
 	}
 	s.migrateLegacyCore()
 	s.resolveBinaryLocked()
@@ -489,6 +611,8 @@ func newServiceWith(o Options, d deps) (*Service, error) {
 		s.alog.Errorf("traffic statistics: %v", err)
 	}
 	s.startBundledGeoCopy()
+	s.sealAtStart()
+	s.keyEntered() // by an earlier run
 	return s, nil
 }
 
@@ -583,13 +707,17 @@ func (s *Service) run() {
 		s.goBackground(s.watchTailscale)
 	}
 	s.goBackground(s.bootstrap)
+	s.goBackground(s.recheckSkipped)
+	s.goBackground(func() { s.lookAtPermission(perm.Notifications) }) // NotificationPermission
 	if !onAndroid() {
 		s.goBackground(s.coreUpdateLoop)
 		s.goBackground(s.captureLoop)
 	}
 	s.goBackground(s.geoAutoUpdateLoop)
 	s.goBackground(func() { s.stats.loop(s.rootCtx) })
+	s.tellVPNNotices()
 	if s.d.android != nil {
+		s.goBackground(s.lookAtChannels)
 		s.goBackground(s.refreshAndroidBattery)
 		s.goBackground(s.watchAndroidCommands)
 		s.pushAndroidExternalState()
@@ -635,6 +763,7 @@ func (s *Service) afterFunc(d time.Duration, fn func()) *time.Timer {
 // bootstrap runs once after creation: core version, helper availability,
 // network info, then starts the core when appropriate.
 func (s *Service) bootstrap() {
+	s.wish.Store(wishNone) // what the user asks from here on counts (adoptVPN)
 	helperDone := s.initHelperProbeDone()
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -684,8 +813,14 @@ func (s *Service) bootstrap() {
 			s.helperProbeCloseOnce.Do(func() { close(helperDone) })
 		}
 	}
-	s.goBackground(s.learnBundledVersion)
+	probed := make(chan struct{})
+	s.goBackground(func() {
+		s.learnBundledVersion()
+		<-probed // the version of the core in use
+		s.settleWaitingCore()
+	})
 	probeWG.Wait()
+	close(probed)
 
 	if s.takeOver() {
 		s.goBackground(func() { _ = s.RefreshNetwork() })
@@ -699,15 +834,18 @@ func (s *Service) bootstrap() {
 	if s.rootCtx.Err() != nil || pending {
 		return // the recovery answer decides whether to start
 	}
-	if onAndroid() {
-		// On Android the core IS the system VPN; never auto-start it on app open.
+	if !s.mayStartItself(startFirst) {
+		if !onPhone() {
+			return // it waits for the keychain, and the card says so
+		}
+		s.RecheckPermissions() // the connection card says whether the system will ask
+		s.adoptVPN()
 		return
 	}
-	_, hasSub := s.d.store.Current()
-	hasConfig := hasSub || len(s.d.store.ManualNodes()) > 0
+	hasConfig := s.hasConfig()
 	switch {
 	case set.AutoSystemProxy && hasConfig:
-		_ = s.SetSystemProxy(true)
+		_ = s.setSystemProxy(true, false)
 	case hasConfig:
 		_ = s.ensureStarted()
 	}
@@ -739,6 +877,10 @@ func (s *Service) refreshHelperAtStart() {
 	}
 }
 
+// isSlow reports whether err, of a check of the helper, is that it did not
+// answer in time.
+func isSlow(err error) bool { return errors.Is(err, context.DeadlineExceeded) || isTimeout(err) }
+
 // isTimeout reports whether err is a network timeout.
 func isTimeout(err error) bool {
 	var ne net.Error
@@ -748,8 +890,7 @@ func isTimeout(err error) bool {
 // refreshHelper re-checks whether the privileged helper is installed, of
 // this app's version and with the core in use. A helper left over from
 // another release, or from before the core was updated, counts as not
-// installed (TUN needs a reinstall); the first time that is seen the user is
-// told so.
+// installed (TUN needs a reinstall, tellHelperStale).
 func (s *Service) refreshHelper() bool {
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -763,8 +904,7 @@ func (s *Service) refreshHelperFor(bin string) bool {
 	s.mu.Lock()
 	// A core that the helper runs goes on: what replaced its file matters at
 	// the next start, which checks it.
-	runs := s.state.tunRunner && s.state.st.Core == model.CoreRunning ||
-		s.state.stray != nil && s.state.stray.tun // about to be taken over
+	runs := s.helperCoreUpLocked()
 	s.mu.Unlock()
 	ctx, cancel := s.svcCtx(5 * time.Second)
 	err := s.d.helper.Check(ctx)
@@ -775,39 +915,77 @@ func (s *Service) refreshHelperFor(bin string) bool {
 	return s.noteHelper(err)
 }
 
-// helperTakes reports whether the helper, which answered before, starts bin.
-// It would not after an update of the app replaced the core: the start then
-// goes on without TUN and the user is asked to reinstall the helper.
+// helperTakes asks the helper anew whether it starts bin. It would not after an
+// update of the app replaced the core, nor once it is removed: the start then
+// goes on without TUN. A slow one counts as before: the start waits for it.
 func (s *Service) helperTakes(ctx context.Context, bin string) bool {
 	cctx, cancel := s.ctrlCtx(ctx, 5*time.Second)
-	err := s.d.helper.CheckCore(cctx, bin)
-	cancel()
-	return err == nil || s.noteHelper(err)
+	defer cancel()
+	err := s.d.helper.Check(cctx)
+	if err == nil {
+		err = s.d.helper.CheckCore(cctx, bin)
+	}
+	if ctx.Err() != nil || isSlow(err) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.state.helperSlow = s.state.helperSlow || ctx.Err() == nil
+		return s.state.helperOK
+	}
+	return s.noteHelper(err)
 }
 
 // noteHelper records the outcome of a check of the helper.
 func (s *Service) noteHelper(err error) bool {
 	ok := err == nil
-	slow := errors.Is(err, context.DeadlineExceeded) || isTimeout(err)
 	stale := errors.Is(err, helper.ErrVersionMismatch) || errors.Is(err, helper.ErrProtocolMismatch) || errors.Is(err, helper.ErrCoreMismatch)
 	s.mu.Lock()
 	changed := s.state.helperOK != ok || s.state.helperStale != stale
-	becameStale := stale && !s.state.helperStale
 	s.state.helperOK = ok
 	s.state.helperStale = stale
-	s.state.helperSlow = slow
+	s.state.helperSlow = isSlow(err)
 	s.state.st.TUNAvailable = ok
 	s.state.st.HelperReinstall = stale
-	tun := s.state.settings.TUN
+	if stale {
+		s.state.helperWhy = helperStaleText(err)
+	}
 	s.mu.Unlock()
-	if becameStale {
-		// With TUN on, traffic goes unhandled until then, window or not.
-		s.notify(Notice{Kind: NoticeHelperReinstall, Title: i18n.T("需要重新安装权限组件"), Detail: helperStaleText(err), System: tun})
+	s.tellHelperStale()
+	if ok {
+		s.Settle(UntilHelperFits)
+	}
+	if ok || stale {
+		s.Settle(UntilHelperAnswers)
 	}
 	if changed {
 		s.em.emit(TopicStatus)
+		s.lookHeldAgain()
 	}
 	return ok
+}
+
+// tellHelperStale tells the user, once, that TUN is set to be on and is not,
+// until the helper is installed anew. With TUN off nothing is missing: it is
+// installed along with turning TUN on. Nor is it while TUN goes on with the
+// helper of before an update (takeover.go).
+func (s *Service) tellHelperStale() {
+	s.mu.Lock()
+	up := s.state.runningTUN && s.state.st.Core == model.CoreRunning || s.state.stray != nil && s.state.stray.tun
+	missing := s.state.helperStale && s.state.settings.TUN && !up
+	tell := missing && !s.state.helperTold
+	s.state.helperTold = missing
+	why := s.state.helperWhy
+	s.mu.Unlock()
+	if tell {
+		n := NewNotice(EvHelperReinstall, i18n.T("TUN 模式未开启"), i18n.T("Lanflow 或内核更换版本后，要重装组件才能用 TUN 模式。需要管理员密码。"))
+		n.Raw = why
+		s.Raise(n)
+	}
+}
+
+// helperCoreUpLocked reports whether the helper runs the core, or one of
+// before that is about to be taken over; mu must be held.
+func (s *Service) helperCoreUpLocked() bool {
+	return s.state.tunRunner && s.state.st.Core == model.CoreRunning || s.state.stray != nil && s.state.stray.tun
 }
 
 // helperStaleText explains why the helper needs a reinstall.
@@ -874,6 +1052,7 @@ type storeView struct {
 	custom      []model.CustomRule
 	manualNodes []model.ManualNode
 	chains      []model.ProxyChain
+	unreadable  model.Unreadable // but for Reason and Auth
 }
 
 // readStore reads the store's lists; call without mu.
@@ -886,6 +1065,7 @@ func (s *Service) readStore() storeView {
 		chains:      s.d.store.ProxyChains(),
 	}
 	v.cur, v.hasCur = s.d.store.Current()
+	v.unreadable = s.unreadableIn(v)
 	return v
 }
 
@@ -897,8 +1077,9 @@ func (s *Service) applyStoreLocked(v storeView) {
 		subs[i].Current = hasCur && subs[i].ID == cur.ID
 		subs[i].Updating = s.state.subsUpdating[subs[i].ID]
 		subs[i].NeedsURL = subs[i].Source == urlSubscriptionK && subs[i].URL == ""
-		subs[i].LinkLocked = subs[i].NeedsURL && s.locked && s.linkLocked(subs[i].ID)
+		subs[i].LinkLocked = slices.ContainsFunc(v.unreadable.Links, func(it model.UnreadableItem) bool { return it.ID == subs[i].ID })
 	}
+	s.state.unreadable = v.unreadable
 	s.state.subs = subs
 	s.state.st.HasSubscriptions = len(subs) > 0 || len(v.manualNodes) > 0
 	s.state.st.CurrentSubscription = ""
@@ -913,67 +1094,109 @@ func (s *Service) applyStoreLocked(v storeView) {
 
 // refreshStore reloads the store caches and emits. The store and the
 // effective dns / sniffer sections (effective.go, cached by content) are
-// read first, outside mu; only the assignment happens under it.
+// read first, outside mu; only the assignment happens under it. Calls take
+// turns, so that one that read the store earlier does not write its old lists
+// over a later one's. Call without mu.
 func (s *Service) refreshStore(topics ...Topic) {
+	s.refreshMu.Lock()
 	v := s.readStore()
 	dns, snf := s.subscriptionSections(v)
 	s.mu.Lock()
 	s.applyStoreLocked(v)
 	s.state.effDNS, s.state.effSnf = dns, snf
 	s.mu.Unlock()
+	s.refreshMu.Unlock() // what follows may refresh again
 	s.em.emit(append(topics, TopicStatus)...)
+	s.lookHeldAgain()
+	s.keyEntered()
 }
 
 // detectRecovery checks whether a previous run left the system proxy
 // pointing at Lanflow (marker present, proxy at 127.0.0.1:<our port>) and
 // queues the "recovery" notice; it reports whether it did. Call without mu.
 func (s *Service) detectRecovery() bool {
-	port, ok := s.leftoverProxy()
-	if !ok || s.d.mgr.Running() {
+	port, left, err := s.leftoverProxy()
+	if err != nil {
+		s.alog.Warnf("read the system proxy, which the previous run may have left on: %v; trying again", err)
+	}
+	if !left || s.d.mgr.Running() {
 		return false
+	}
+	if _, asked := s.standing(EvRecovery); asked {
+		return true
 	}
 	m, _ := s.readMarker()
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, n := range s.state.notices {
-		if n.Kind == "recovery" {
-			return true
-		}
-	}
 	s.state.st.PendingRecovery = true
-	detail := fmt.Sprintf(i18n.T("系统代理仍指向 127.0.0.1:%d。可以恢复为关闭，或保持开启并启动内核。"), port)
+	s.mu.Unlock()
+	n := NewNotice(EvRecovery, i18n.T("上次的系统代理没有关闭"), i18n.T("可能打不开网页。"))
+	n.Raw = i18n.Tf("系统代理仍指向 127.0.0.1:%d。可以恢复为关闭，或保持开启并启动内核。", port)
 	if m.PAC != "" {
-		detail = i18n.T("系统代理仍使用 Lanflow 的 PAC 文件。可以恢复为关闭，或保持开启并启动内核。")
+		n.Raw = i18n.T("系统代理仍使用 Lanflow 的 PAC 文件。可以恢复为关闭，或保持开启并启动内核。")
 	}
-	s.state.notices = append(s.state.notices, Notice{
-		Kind:   "recovery",
-		Title:  i18n.T("上次 Lanflow 未正常退出"),
-		Detail: detail,
-	})
+	s.Raise(n)
 	return true
+}
+
+// proxyLook is what the system proxy is now, seen from Lanflow.
+type proxyLook struct {
+	marker proxyMarker
+	marked bool // there is a marker
+	port   int  // the one Lanflow pointed the proxy at
+	cur    sysproxy.State
+	ours   bool // it points at Lanflow
+}
+
+// lookAtProxy reads the system proxy. With an error nothing is known of it.
+// Call without mu.
+func (s *Service) lookAtProxy() (l proxyLook, err error) {
+	l.marker, l.marked = s.readMarker()
+	if l.port = l.marker.Port; l.port == 0 {
+		s.mu.Lock()
+		l.port = s.state.settings.MixedPort
+		s.mu.Unlock()
+	}
+	if l.cur, err = s.d.sys.Get(); err != nil {
+		return l, err
+	}
+	l.ours = proxyIsOurs(l.cur, l.marker, l.port) || !l.marked && isLanflowProxy(l.cur, l.port)
+	return l, nil
 }
 
 // leftoverProxy reports whether the system proxy still points at Lanflow
 // as a previous run set it (the marker), with the port; a stale marker is
-// removed. Call without mu.
-func (s *Service) leftoverProxy() (port int, ours bool) {
-	m, ok := s.readMarker()
-	if !ok {
-		return 0, false
+// removed. When the system proxy cannot be read, the marker stays, with the
+// settings it keeps, and recheckStuckProxy looks again. Call without mu.
+func (s *Service) leftoverProxy() (port int, left bool, err error) {
+	if !s.markerExists() {
+		return 0, false, nil
 	}
-	st, err := s.d.sys.Get()
-	port = m.Port
-	if port == 0 {
-		s.mu.Lock()
-		port = s.state.settings.MixedPort
-		s.mu.Unlock()
+	l, err := s.lookAtProxy()
+	s.mu.Lock()
+	s.state.leftoverUnread = err != nil
+	s.mu.Unlock()
+	switch {
+	case err != nil:
+		return 0, false, err
+	case !l.ours: // something else changed the proxy since; our marker is stale
+		s.abandonProxy(l.marker, l.port)
+		s.Settle(UntilProxyFree)
+		return 0, false, nil
 	}
-	if err != nil || !proxyIsOurs(st, m, port) {
-		// Something else changed the proxy since; our marker is stale.
-		s.abandonProxy(m, port)
-		return 0, false
+	return l.port, true, nil
+}
+
+// leftoverUnknown reports whether a previous run may have left the system
+// proxy on, which could not be read then and cannot now.
+func (s *Service) leftoverUnknown() bool {
+	s.mu.Lock()
+	unread := s.state.leftoverUnread
+	s.mu.Unlock()
+	if !unread {
+		return false
 	}
-	return port, true
+	_, _, err := s.leftoverProxy()
+	return err != nil
 }
 
 func isLoopback(host string) bool {
@@ -1040,6 +1263,12 @@ func visibleGroupCount(groups []model.ProxyGroup) int {
 }
 
 func (s *Service) Status() model.Status {
+	st := s.status()
+	st.NeedsKeychain = s.waitsForKey()
+	return st
+}
+
+func (s *Service) status() model.Status {
 	s.mu.RLock()
 	needHintSave := s.state.st.SystemProxy && !s.state.hintDone
 	if !needHintSave {
@@ -1133,6 +1362,7 @@ func (s *Service) Proxies() model.ProxySnapshot {
 	if t := s.state.delayTests; t != nil {
 		out.TestDone, out.TestTotal = t.done, t.total
 	}
+	out.ProvidersRead = s.state.pprovsOK
 	return out
 }
 
@@ -1320,51 +1550,10 @@ func (s *Service) Overrides() model.Overrides {
 	return out
 }
 
-func (s *Service) TakeNotices() []Notice {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	n := s.state.notices
-	s.state.notices = nil
-	return n
-}
-
 func (s *Service) ConfigDir() string { return s.opt.DataDir }
 func (s *Service) LogDir() string    { return s.opt.LogDir }
 
 func (s *Service) OnChange(fn func(Topic)) (off func()) { return s.em.add(fn) }
-
-// maxNotices bounds the notices waiting for TakeNotices: with no window
-// process to take them (the service runs on) a failure that repeats would
-// otherwise queue without end.
-const maxNotices = 100
-
-// notify queues a notice for the UI.
-func (s *Service) notify(n Notice) {
-	s.logNotice(n)
-	s.mu.Lock()
-	s.state.notices = queueNotice(s.state.notices, n)
-	s.mu.Unlock()
-	s.em.emit(TopicNotice)
-}
-
-// queueNotice appends n to the waiting notices. A notice that already
-// waits with the very same content is moved to the end instead of queued
-// twice, and beyond maxNotices the oldest goes; the "recovery" notice,
-// which asks a question the user still has to answer, is never dropped.
-func queueNotice(q []Notice, n Notice) []Notice {
-	if i := slices.Index(q, n); i >= 0 {
-		q = slices.Delete(q, i, i+1)
-	}
-	q = append(q, n)
-	for i := 0; len(q) > maxNotices && i < len(q)-1; {
-		if q[i].Kind == "recovery" {
-			i++
-			continue
-		}
-		q = slices.Delete(q, i, i+1)
-	}
-	return q
-}
 
 // Shutdown restores the system proxy if Lanflow set it, stops the core and
 // every background goroutine. Safe to call more than once.
@@ -1395,7 +1584,7 @@ func (s *Service) Shutdown() {
 		hadCore := s.state.st.Core == model.CoreRunning || s.state.st.Core == model.CoreStarting
 		port, lan := s.state.st.MixedPort, s.state.st.AllowLAN
 		s.mu.Unlock()
-		if ours || s.markerExists() {
+		if ours || !s.leftoverUnknown() && s.markerExists() { // unknown: left to the next run
 			if err := s.releaseProxy(); err != nil {
 				s.alog.Errorf("quit: restore the system proxy: %v", err)
 			}
@@ -1436,6 +1625,7 @@ func (s *Service) Shutdown() {
 		s.bgMu.Unlock()
 		s.wg.Wait()
 		s.closeHistory()
+		_ = s.msgs.Flush() // failures are in the log
 		s.alog.Infof("Lanflow exited cleanly (system proxy restored: %v)", ours)
 		s.alog.Close()
 		s.em.close()

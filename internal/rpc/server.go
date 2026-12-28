@@ -52,6 +52,8 @@ type Server struct {
 	done  bool
 	ui    *session // the window process that attached (AttachUI), nil when none
 
+	frontMu sync.Mutex // one setFront at a time
+
 	// the limits, as they were when the server was made
 	handshakeTimeout time.Duration
 	maxConns         int
@@ -202,6 +204,8 @@ type session struct {
 	exe         string          // and its executable, "" when unknown
 	subs        map[string]bool // nil = not subscribed, empty = all
 	off         func()
+	win         context.Context // window(), while a call has asked for it
+	winGone     context.CancelFunc
 
 	// consent remembered for this connection (guard.go)
 	askMu     sync.Mutex
@@ -307,7 +311,75 @@ func (s *Server) safeDispatch(ss *session, method string, params json.RawMessage
 			res, err = nil, &Error{Code: CodeApp, Message: i18n.Tf("Lanflow 内部错误（%s）: %v", method, r)}
 		}
 	}()
-	return s.dispatch(ss, method, params)
+	res, err = s.dispatch(ss, method, params)
+	if err != nil && ss.identity().Agent() {
+		s.skippedForAgent(err)
+	}
+	return res, err
+}
+
+// skippedForAgent tells the service that an agent's call lacked a permission
+// of the system: the agent gets the error, and the user is not asked
+// (specs/permission-on-use/spec.md §3.5).
+func (s *Server) skippedForAgent(err error) {
+	a, ok := app.AuthNeeded(err)
+	if !ok {
+		return
+	}
+	if n, ok := s.service().(interface{ SkippedForAgent(*app.AuthError) }); ok {
+		n.SkippedForAgent(a)
+	}
+}
+
+// service is the API without what wraps it in the service process
+// (split.Notices), for what only app.Service has.
+func (s *Server) service() app.API {
+	if w, ok := s.o.API.(interface{ Unwrap() app.API }); ok {
+		return w.Unwrap()
+	}
+	return s.o.API
+}
+
+// promptFor runs the methods that make the system prompt for as long as the
+// window ss is there; ok is false for the others. Closing the window quits
+// its process, and a prompt after that would be about nothing the user sees.
+func (s *Server) promptFor(ss *session, method string, args []reflect.Value) (res []any, err error, ok bool) {
+	p, ok := s.service().(interface {
+		RequestPermissionsFrom(window context.Context, ids []app.Permission) error
+		RunPermissionOpFrom(window context.Context, op app.PermissionOp) error
+		SwitchCoreFrom(window context.Context, version string) error
+	})
+	if !ok {
+		return nil, nil, false
+	}
+	switch method {
+	case "RequestPermissions":
+		return []any{}, p.RequestPermissionsFrom(ss.window(), args[0].Interface().([]app.Permission)), true
+	case "RunPermissionOp":
+		return []any{}, p.RunPermissionOpFrom(ss.window(), args[0].Interface().(app.PermissionOp)), true
+	case "SwitchCore":
+		return []any{}, p.SwitchCoreFrom(ss.window(), args[0].Interface().(string)), true
+	}
+	return nil, nil, false
+}
+
+// window ends when the window of ss closes (DetachUI) or is gone.
+func (ss *session) window() context.Context {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.win == nil {
+		ss.win, ss.winGone = context.WithCancel(ss.ctx)
+	}
+	return ss.win
+}
+
+func (ss *session) windowGone() {
+	ss.mu.Lock()
+	defer ss.mu.Unlock()
+	if ss.win != nil {
+		ss.winGone()
+		ss.win = nil
+	}
 }
 
 func (s *Server) reply(ss *session, m message, res any, err error) {
@@ -472,8 +544,16 @@ func toError(err error) *Error {
 		return e
 	}
 	out := &Error{Code: CodeApp, Message: err.Error()}
-	if kind := errKind(err); kind != "" {
-		out.Data = &ErrorData{Kind: kind}
+	d := ErrorData{Kind: errKind(err), Reason: app.Reason(err), Told: app.Told(err)}
+	if a, ok := app.AuthNeeded(err); ok {
+		d.Permission, d.State, d.Op = a.Permission, a.State, a.Op
+	}
+	d.Host, _ = app.LocalNetworkHost(err)
+	if n, ok := app.NewKeyNeeded(err); ok {
+		d.Backups = n.Backups
+	}
+	if d != (ErrorData{}) {
+		out.Data = &d
 	}
 	return out
 }
@@ -485,7 +565,7 @@ func (s *Server) hello(ss *session, params json.RawMessage) (any, error) {
 	}
 	if h.Protocol != ProtocolVersion {
 		return nil, &Error{Code: CodeHandshake, Message: i18n.Tf("本机接口协议版本不一致（Lanflow %s 为 %d，客户端为 %d）：请重启 Lanflow，或使用同一版本的 lanflow 命令", s.o.Version, ProtocolVersion, h.Protocol),
-			Data: &ErrorData{Kind: "protocol", PID: pid()}}
+			Data: &ErrorData{Kind: "protocol", PID: pid(), Version: s.o.Version}}
 	}
 	id, err := ParseIdentity(h.Client)
 	if err != nil {
@@ -502,7 +582,7 @@ func (s *Server) hello(ss *session, params json.RawMessage) (any, error) {
 		// as it does after an update (split.Connect). Any other program
 		// learns a pid it could list anyway.
 		return nil, &Error{Code: CodeHandshake, Message: i18n.T("只有这份 Lanflow 自己的界面可以使用 ui 身份：其他程序请用 lanflow ctl 或 lanflow mcp"),
-			Data: &ErrorData{Kind: "protocol", PID: pid()}}
+			Data: &ErrorData{Kind: "protocol", PID: pid(), Version: s.o.Version}}
 	}
 	ss.mu.Lock()
 	ss.hello, ss.id, ss.reveal = true, id, h.Reveal && id.Kind == KindCtl
@@ -617,6 +697,9 @@ func (s *Server) callAPI(ss *session, m Method, params json.RawMessage) (any, er
 	}
 	id := ss.identity()
 	if !id.Agent() {
+		if res, err, ok := s.promptFor(ss, m.Name, args); ok {
+			return res, err
+		}
 		return s.invoke(m.Name, args)
 	}
 	if why, ok := agentRefused[m.Name]; ok {

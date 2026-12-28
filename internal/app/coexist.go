@@ -109,6 +109,7 @@ func (s *Service) scanCoexist() atrust.Info {
 // the setting was on is dropped when it has been turned off since. Never
 // call with mu held.
 func (s *Service) storeCoexist(info atrust.Info) bool {
+	ran := s.ranLayers()
 	s.mu.Lock()
 	on := s.state.settings.ATrustCompat
 	if !on {
@@ -120,8 +121,8 @@ func (s *Service) storeCoexist(info atrust.Info) bool {
 		return false
 	}
 	s.state.coexist = info
-	co := coexistInput(info, s.state.settings, s.state.net.DNS)
-	s.state.st.ATrust = coexistStatus(info, co)
+	was := s.state.st.ATrust.Applied
+	is := s.setCoexistStatusLocked(info, s.coexistLocked(), ran)
 	s.mu.Unlock()
 	if info.Running() {
 		s.alog.Infof("aTrust: processes %v, interfaces %v, ranges %v, domains %v, DNS %v, gateways %v", info.Processes, info.Ifaces, info.CIDRs, info.Domains, info.DNS, info.Gateways)
@@ -130,18 +131,57 @@ func (s *Service) storeCoexist(info atrust.Info) bool {
 	}
 	s.em.emit(TopicStatus)
 	switch {
+	case !is: // for want of the keychain the core runs what it ran before
 	case info.Running() && !prev.Running():
-		ranges := len(co.ExcludeCIDRs) + len(co.DirectCIDRs)
-		domains := len(co.CorpDomains) + len(co.DirectDomains)
-		detail := i18n.Tf("内网网段 %d 个、内网域名 %d 个将直接连接，不经过 Lanflow 的节点和 TUN。", ranges, domains)
-		if ranges == 0 && domains == 0 {
-			detail = i18n.T("aTrust 自身的流量将直接连接。aTrust 连上后，内网网段和域名会自动加入。")
-		}
-		s.notify(Notice{Kind: "toast", Title: i18n.T("检测到 aTrust，已启用兼容模式"), Detail: detail})
-	case !info.Running() && prev.Running() && on:
-		s.notify(Notice{Kind: "toast", Title: i18n.T("aTrust 已退出，兼容模式已关闭")})
+		s.Raise(NewNotice(EvCoexist, i18n.T("检测到 aTrust，已启用兼容模式"), ""))
+	case !info.Running() && prev.Running() && on && was:
+		s.Raise(NewNotice(EvCoexist, i18n.T("aTrust 已退出，兼容模式已关闭"), ""))
 	}
 	return true
+}
+
+// setCoexistStatusLocked stores Status.ATrust for a detection result and the
+// layer built from it, and reports whether the core has that layer, or comes to
+// (ranLayers): only then it is applied. Call with mu held.
+func (s *Service) setCoexistStatusLocked(i atrust.Info, co profile.Coexist, ran runLayers) bool {
+	has := ran.has(layerCoexist, layersOf(co, profile.Tailscale{}))
+	st := coexistStatus(i, co)
+	st.Applied = st.Applied && has
+	s.state.st.ATrust = st
+	return has
+}
+
+// layersLocked returns what puts the detected state of both layers, and what
+// Status says of them, back to what they are now: for settings that are taken
+// back. What the log of the built-in Tailscale node, which ran on, has told
+// meanwhile stays. Call with mu held, and what it returns without.
+func (s *Service) layersLocked() (putBack func()) {
+	co, ts := s.state.coexist, s.state.tailscale
+	coStatus, tsStatus := s.state.st.ATrust, s.state.st.Tailscale
+	return func() {
+		s.mu.Lock()
+		s.state.coexist, s.state.tailscale = co, ts
+		if b := s.state.st.Tailscale.Builtin; b.Hostname != "" && b.Hostname == tsStatus.Builtin.Hostname {
+			tsStatus.Builtin = b // else those settings began it anew (builtinStatus)
+		}
+		s.state.st.ATrust, s.state.st.Tailscale = coStatus, tsStatus
+		s.mu.Unlock()
+		s.em.emit(TopicStatus)
+	}
+}
+
+// coexistAfterConfig runs after every start and reload, which may be the first
+// with a layer that had to wait.
+func (s *Service) coexistAfterConfig() {
+	ran := s.ranLayers()
+	s.mu.Lock()
+	was := s.state.st.ATrust.Applied
+	s.setCoexistStatusLocked(s.state.coexist, s.coexistLocked(), ran)
+	changed := s.state.st.ATrust.Applied != was
+	s.mu.Unlock()
+	if changed {
+		s.em.emit(TopicStatus)
+	}
 }
 
 // coexistStatus is the Status.ATrust for a detection result and the layer
@@ -278,20 +318,23 @@ func (s *Service) bypassLocked() []string {
 }
 
 // coexistSettingsChanged reports whether going from old to in (already
-// stored) changes the layer, and refreshes Status.ATrust when it does.
-// Never call with mu held.
+// stored) changes the layer, and refreshes Status.ATrust when it does. So does
+// going to another layer than the core has while that waits for the keychain:
+// the one it has may be of an aTrust that has gone since. Never call with mu
+// held.
 func (s *Service) coexistSettingsChanged(old, in model.Settings) bool {
 	if reflect.DeepEqual(old.ATrust, in.ATrust) && old.ATrustCompat == in.ATrustCompat {
 		return false
 	}
+	ran := s.ranLayers()
 	s.mu.Lock()
 	info, sysDNS := s.state.coexist, s.state.net.DNS
 	before, after := coexistInput(info, old, sysDNS), coexistInput(info, in, sysDNS)
 	if reflect.DeepEqual(before, after) {
 		s.mu.Unlock()
-		return false
+		return !ran.has(layerCoexist, layersOf(after, profile.Tailscale{}))
 	}
-	s.state.st.ATrust = coexistStatus(info, after)
+	s.setCoexistStatusLocked(info, after, ran)
 	s.mu.Unlock()
 	s.em.emit(TopicStatus)
 	return true
@@ -316,7 +359,7 @@ func (s *Service) recheckCoexist() {
 		return
 	}
 	if s.storeCoexist(info) {
-		s.reapplyLayers(i18n.T("aTrust 兼容设置未能生效"))
+		s.reapplyLayers(i18n.T("aTrust 兼容设置没有生效"))
 	}
 }
 
@@ -324,8 +367,12 @@ func (s *Service) recheckCoexist() {
 // Tailscale) touch; failTitle names a failed reload. Call with opMu held.
 func (s *Service) reapplyLayers(failTitle string) {
 	if s.running() {
-		if err := s.reloadLocked(); err != nil {
-			s.notify(Notice{Kind: "error", Title: failTitle, Detail: err.Error()})
+		if err := s.reloadLocked(); err != nil && !heldBack(err) { // the last config has to do
+			n := NewNotice(EvApplyLayer, failTitle, "").Because(err)
+			if n.Detail == "" {
+				n.Detail = i18n.T("仍在使用上次的配置。")
+			}
+			s.raiseTried(n)
 		}
 	}
 	s.mu.Lock()
@@ -336,7 +383,7 @@ func (s *Service) reapplyLayers(failTitle string) {
 		// bypass list by itself and the marker keeps saying what was set,
 		// where a plain Set would replace the PAC URL behind the marker.
 		if err := s.applySystemProxy(); err != nil {
-			s.notify(Notice{Kind: "error", Title: i18n.T("更新系统代理例外列表失败"), Detail: err.Error()})
+			s.raiseTried(NewNotice(EvProxyBypass, i18n.T("系统代理例外没有更新"), "").Because(err))
 		}
 	}
 	s.syncDNS()

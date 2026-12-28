@@ -1,6 +1,8 @@
 package probe
 
 import (
+	"errors"
+	"io/fs"
 	"net/netip"
 	"os"
 	"path/filepath"
@@ -13,6 +15,7 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
 
@@ -101,7 +104,7 @@ func TestReportRedaction(t *testing.T) {
 	if s := p.readFor(node, api.Status()).secrets(); !slices.Contains(s.exits, netip.MustParseAddr("104.28.157.42")) {
 		t.Errorf("secrets: %v", s.exits)
 	}
-	if last := r.toasts[len(r.toasts)-1]; last != "已导出到 report.md" {
+	if last := r.toasts[len(r.toasts)-1]; last != "已导出" {
 		t.Errorf("toast %q", last)
 	}
 }
@@ -230,5 +233,23 @@ func TestReportSaved(t *testing.T) {
 	for _, full := range []bool{false, true} {
 		envtest.CheckExport(t, p.e, envtest.ExportCheck{Name: "lanflow-probe-report-*.md", Has: []string{p.reportOf(node, full)},
 			Run: func() { p.exportReport(node, full) }})
+	}
+}
+
+// A report that is not written says first that the export failed.
+func TestReportNotSaved(t *testing.T) {
+	api, p, _, tt := open(t, 1180, 1100)
+	p.SetReportIO(func(fn func()) { fn() })
+	api.ShowProbe(node, fake.ProbeTwoAddresses)
+	tt.Frame()
+	path := filepath.Join(t.TempDir(), "no", "x.md")
+	p.e.SaveDialog = func(mygo.SaveDialogOptions) (string, error) { return path, nil }
+	var err error
+	p.e.RunThen = func(job func() error, done func(error)) { err = job(); done(err) }
+	var said env.Note
+	p.e.Notify = func(n env.Note) { said = n }
+	p.exportReport(node, false)
+	if !errors.Is(err, fs.ErrNotExist) || said.Title != "文件没有导出" || !strings.HasPrefix(said.Detail, "导出失败：open ") {
+		t.Errorf("%v, said %+v", err, said)
 	}
 }

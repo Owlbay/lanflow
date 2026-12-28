@@ -3,6 +3,8 @@ package env
 import (
 	"sync"
 	"time"
+
+	"lanflow/internal/i18n"
 )
 
 // lookStore stores the appearances the user chooses, one at a time and the
@@ -154,8 +156,8 @@ func (e *Env) storeLooks() {
 		}
 		if err := e.API.UpdateSettings(base, next); err == nil {
 			e.looks.know(a)
-		} else if e.Toast != nil {
-			e.Toast(err.Error(), true)
+		} else {
+			e.Failed(i18n.T("外观没有保存"), err)
 		}
 
 		s.mu.Lock()

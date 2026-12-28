@@ -12,6 +12,7 @@
 //	                    source.yaml (the app's runtime config, handed over
 //	                    here) and config.yaml (what the extension runs)
 //	<group>/c.sock      the controller's unix socket
+//	<group>/vpn-*       how the VPN ended (ending.go)
 //
 // The files of this package that only iOS builds are *_ios.go; the rest
 // (handing the config over, checking it) is plain Go, tested on desktops.
@@ -28,6 +29,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"lanflow/internal/core"
 	"lanflow/internal/i18n"
 )
 
@@ -43,6 +45,7 @@ const AppGroupKey = "LanflowAppGroup"
 // File names in the core's home, shared with tunnelcore.
 const (
 	sourceName = "source.yaml"
+	stagedName = "config.yaml"
 	logName    = "mihomo.log"
 )
 
@@ -54,15 +57,38 @@ const maxSocketPath = 103
 // traffic can go through the VPN: it is disconnected, or there is none.
 func confirmedDown(status string) bool { return status == "disconnected" || status == "invalid" }
 
+// The plugin's codes of an error (ios/LanflowTunnelPlugin.swift).
+const (
+	codeNoVPN  = "NoVPN"  // a start with no configuration of ours in the system, or with one that is not enabled
+	codeConfig = "Config" // iOS did not read or save the configurations
+)
+
+// coded is err, which the plugin gave code, as the app knows it.
+func coded(code string, err error) error {
+	switch code {
+	case codeNoVPN:
+		return core.ErrVPNMissing
+	case codeConfig:
+		return &core.VPNConfigError{Err: err}
+	}
+	return err
+}
+
 // Paths are where the core's files live in the App Group container.
 type Paths struct {
 	Home       string // Mihomo's home directory
 	Controller string // the controller's unix socket
+
+	Notices, End, EndSeen string // ending.go
 }
 
 // PathsIn returns the paths in an App Group container.
 func PathsIn(group string) Paths {
-	return Paths{Home: filepath.Join(group, "core"), Controller: filepath.Join(group, "c.sock")}
+	return Paths{
+		Home: filepath.Join(group, "core"), Controller: filepath.Join(group, "c.sock"),
+		Notices: filepath.Join(group, "vpn-notices.json"),
+		End:     filepath.Join(group, "vpn-end.json"), EndSeen: filepath.Join(group, "vpn-end.seen"),
+	}
 }
 
 // errSocketPath: the container's path is too long for a unix socket. On a
@@ -89,11 +115,13 @@ func geoFile(name string) bool {
 // handOver gives the extension's core what it runs on: the runtime config
 // as source.yaml, with paths into the app's core directory moved into the
 // container, and the geodata of that directory, copied where it is missing
-// or older.
+// or older. It also gets the texts of its notifications, which it can do
+// without.
 func handOver(p Paths, workDir, config string) error {
 	if err := os.MkdirAll(p.Home, 0o700); err != nil {
 		return fmt.Errorf(i18n.T("无法创建系统 VPN 的内核目录：%w"), err)
 	}
+	_ = handNotices(p)
 	data, err := os.ReadFile(config)
 	if err != nil {
 		return err
@@ -106,6 +134,46 @@ func handOver(p Paths, workDir, config string) error {
 	}
 	return syncGeo(workDir, p.Home)
 }
+
+// kept returns the config the extension runs, as the app had handed it over:
+// with its paths back in workDir. The extension stages what it loads right
+// after it was handed over, or as it starts; one handed over since is not what
+// it runs.
+func kept(p Paths, workDir string) ([]byte, error) {
+	source := filepath.Join(p.Home, sourceName)
+	handed, err := os.Stat(source)
+	if err != nil {
+		return nil, err
+	}
+	staged, err := os.Stat(filepath.Join(p.Home, stagedName))
+	if err != nil {
+		return nil, err
+	}
+	if staged.ModTime().Before(handed.ModTime()) {
+		return nil, errNotStaged
+	}
+	data, err := os.ReadFile(source)
+	if err != nil || workDir == "" {
+		return data, err
+	}
+	return rebase(data, p.Home, filepath.Clean(workDir)), nil
+}
+
+// stagedTUN are the keys of the tun section that the extension writes or drops
+// itself (tunnelcore's stage.Apply): what the app says of them does not count.
+var stagedTUN = []string{"enable", "stack", "file-descriptor", "mtu", "auto-route", "auto-redirect",
+	"auto-detect-interface", "strict-route", "dns-hijack", "device"}
+
+// KeepsTUN is core.TUNKeeper for the extension, whose network settings have
+// the addresses of the config that it started on.
+func KeepsTUN(runs, next []byte) bool {
+	return core.SameTUN(runs, next, stagedTUN...) || !stages(next)
+}
+
+// stages reports whether the extension can make a tunnel for config.
+func stages(config []byte) bool { return core.SameTUN(config, config) }
+
+var errNotStaged = errors.New("the system VPN has not taken its last config") // logged only
 
 // rebase moves absolute paths under from to under to.
 func rebase(data []byte, from, to string) []byte {

@@ -119,6 +119,13 @@ func downloadConditional(ctx context.Context, client *http.Client, rawURL string
 		return f, nil
 	}
 	if resp.StatusCode < 200 || resp.StatusCode > 299 {
+		if resp.StatusCode == http.StatusBadGateway || resp.StatusCode == http.StatusGatewayTimeout {
+			at := u
+			if resp.Request != nil {
+				at = resp.Request.URL
+			}
+			return Fetched{}, netx.Fail(statusError(resp.StatusCode), netx.ErrProxyFailed, at)
+		}
 		return Fetched{}, statusError(resp.StatusCode)
 	}
 
@@ -155,7 +162,31 @@ func sanitizeErr(err error, u *url.URL) string {
 // depends on the core, which the caller knows.
 var ErrTimeout = i18n.Error("下载超时：服务器长时间没有响应")
 
+// transportError is err, of the request for u, in the words for the user. It
+// keeps what netx.Unreachable and netx.ProxyFailed tell, and where the request
+// that failed was for.
 func transportError(err error, u *url.URL) error {
+	out := transportWords(err, u)
+	var mark error
+	switch {
+	case netx.Unreachable(err):
+		mark = netx.ErrUnreachable
+	case netx.ProxyFailed(err):
+		mark = netx.ErrProxyFailed
+	default:
+		return out
+	}
+	at := u
+	var ue *url.Error
+	if errors.As(err, &ue) { // of a redirect, maybe
+		if to, perr := url.Parse(ue.URL); perr == nil && to.Host != "" {
+			at = to
+		}
+	}
+	return netx.Fail(out, mark, at)
+}
+
+func transportWords(err error, u *url.URL) error {
 	if errors.Is(err, context.Canceled) {
 		return errors.New(i18n.T("下载已取消"))
 	}
@@ -168,15 +199,49 @@ func transportError(err error, u *url.URL) error {
 		return ErrTimeout
 	}
 	msg := sanitizeErr(err, u)
+	var said string
 	switch {
-	case strings.Contains(msg, "no such host"):
-		return fmt.Errorf(i18n.T("下载失败：无法解析域名 %s，请检查订阅链接或网络"), u.Hostname())
-	case strings.Contains(msg, "connection refused"):
-		return fmt.Errorf(i18n.T("下载失败：%s 拒绝连接，请稍后重试"), u.Host)
+	case errors.As(err, new(*net.DNSError)) || strings.Contains(msg, "no such host"):
+		said = i18n.Tf("下载失败：无法解析域名 %s，请检查订阅链接或网络", u.Hostname())
+	case netx.Refused(err) || strings.Contains(msg, "connection refused"):
+		said = i18n.Tf("下载失败：%s 拒绝连接，请稍后重试", u.Host)
 	case strings.Contains(msg, "certificate") || strings.Contains(msg, "x509") || strings.Contains(msg, "tls:"):
 		return fmt.Errorf(i18n.T("下载失败：%s 的 TLS 证书无效（%s）"), u.Host, msg)
+	case cutOff(err):
+		said = i18n.Tf("下载失败：%s 中断了连接，请检查网络后重试", u.Host)
+	default:
+		said = i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", u.Host)
 	}
-	return fmt.Errorf(i18n.T("下载失败：无法连接到 %s（%s）"), u.Host, msg)
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err // the link stays out
+	}
+	return &downloadError{said: said, raw: msg, err: err}
+}
+
+// downloadError is a failed download in the words for the user, which leave out
+// what the library said of it.
+type downloadError struct {
+	said string
+	raw  string // what it said, without the link
+	err  error
+}
+
+func (e *downloadError) Error() string { return e.said }
+func (e *downloadError) Unwrap() error { return e.err }
+
+// Original is what failed in the words of the library, for the log and the
+// details.
+func (e *downloadError) Original() string { return e.raw }
+
+// cutOff reports whether err is of a connection that ended before the answer was
+// all there.
+func cutOff(err error) bool {
+	if netx.CutOff(err) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "connection reset") || strings.Contains(msg, "forcibly closed") // the second is Windows
 }
 
 func statusError(code int) error {

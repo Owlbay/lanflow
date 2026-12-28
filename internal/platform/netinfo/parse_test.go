@@ -77,9 +77,6 @@ func TestParseHardwarePorts(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("got %v, want %v", got, want)
 	}
-	if !isWiFiPort(got["en0"]) || isWiFiPort(got["en4"]) {
-		t.Fatal("isWiFiPort misclassified")
-	}
 }
 
 const scutilDNSSample = `DNS configuration
@@ -136,98 +133,6 @@ func TestParseScutilDNS(t *testing.T) {
 	}
 	if got := parseScutilDNS(""); got != nil {
 		t.Fatalf("empty: got %v", got)
-	}
-}
-
-const ipconfigRedacted = `<dictionary> {
-  BSSID : <redacted>
-  InterfaceType : WiFi
-  LinkStatusActive : TRUE
-  SSID : <redacted>
-  Security : WPA3_SAE
-}
-`
-
-const ipconfigVisible = `<dictionary> {
-  BSSID : aa:bb:cc:dd:ee:ff
-  InterfaceType : WiFi
-  SSID : Home Net 5G
-  Security : WPA2_PSK
-}
-`
-
-const ipconfigEthernet = `<dictionary> {
-  InterfaceType : Ethernet
-  LinkStatusActive : TRUE
-}
-`
-
-func TestParseIPConfigSummary(t *testing.T) {
-	if got := parseIPConfigSummary(ipconfigRedacted); got != (ipconfigSummary{WiFi: true}) {
-		t.Fatalf("redacted: got %+v", got)
-	}
-	if got := parseIPConfigSummary(ipconfigVisible); got != (ipconfigSummary{SSID: "Home Net 5G", WiFi: true}) {
-		t.Fatalf("visible: got %+v", got)
-	}
-	if got := parseIPConfigSummary(ipconfigEthernet); got != (ipconfigSummary{}) {
-		t.Fatalf("ethernet: got %+v", got)
-	}
-}
-
-func TestParseAirportNetwork(t *testing.T) {
-	cases := map[string]string{
-		"Current Wi-Fi Network: Home Net 5G\n":                     "Home Net 5G",
-		"Current Wi-Fi Network: <redacted>\n":                      "",
-		"You are not associated with an AirPort network.\n":        "",
-		"en4 is not a Wi-Fi interface.\n** Error: Error obtaining": "",
-		"": "",
-	}
-	for in, want := range cases {
-		if got := parseAirportNetwork(in); got != want {
-			t.Errorf("parseAirportNetwork(%q) = %q, want %q", in, got, want)
-		}
-	}
-}
-
-const netshSample = `
-There are 2 interfaces on the system:
-
-    Name                   : Wi-Fi 2
-    Description            : Intel(R) Wi-Fi 6 AX201 160MHz
-    GUID                   : 0b4d...
-    Physical address       : 00:11:22:33:44:55
-    State                  : disconnected
-    Radio status           : Hardware On
-                             Software On
-
-    Name                   : Wi-Fi
-    Description            : Intel(R) Wi-Fi 6 AX201 160MHz
-    GUID                   : 1c5e...
-    Physical address       : 00:11:22:33:44:66
-    Interface type         : Primary
-    State                  : connected
-    SSID                   : Office: Guest
-    BSSID                  : aa:bb:cc:dd:ee:ff
-    Network type           : Infrastructure
-    Radio type             : 802.11ax
-    Authentication         : WPA2-Personal
-    Signal                 : 90%
-
-Hosted network status  : Not started
-`
-
-func TestParseNetshWlan(t *testing.T) {
-	if got := parseNetshWlan(netshSample, "Wi-Fi"); got != "Office: Guest" {
-		t.Fatalf("named: got %q", got)
-	}
-	if got := parseNetshWlan(netshSample, ""); got != "Office: Guest" {
-		t.Fatalf("first connected: got %q", got)
-	}
-	if got := parseNetshWlan(netshSample, "Wi-Fi 2"); got != "" {
-		t.Fatalf("disconnected adapter should give empty SSID, got %q", got)
-	}
-	if got := parseNetshWlan("The Wireless AutoConfig Service (wlansvc) is not running.\n", "Wi-Fi"); got != "" {
-		t.Fatalf("service down: got %q", got)
 	}
 }
 

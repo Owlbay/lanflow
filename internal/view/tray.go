@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 	"unicode/utf16"
+	"unicode/utf8"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/transfer"
@@ -51,7 +52,13 @@ type tray struct {
 	look          trayart.Look                     // what the icon shows
 	drawn         string                           // look.key() + ink of the icon set last
 	node          string                           // the main group's current node, for the title
-	title         string                           // text beside the icon (macOS)
+	title         string                           // text beside the icon (macOS), as last set
+	rest          string                           // that text but for a flash
+	flash         string                           // what Flash has there for a moment, "" for nothing
+	flashes       int                              // how often it did
+	setText       func(string)                     // sets that text, nil without an icon
+	say           func(sysNote)                    // has the system tell something, nil for nobody
+	later         func(time.Duration, func())      // time.AfterFunc, replaced in tests
 	tip           string                           // notification area tooltip (Windows)
 	tipAt         time.Time                        // last live speed tooltip update
 	icons         map[groupIconKey]*mygo.MenuIcon  // group icons (traycmd.go)
@@ -60,6 +67,8 @@ type tray struct {
 	panelIcons    map[string]ui.ImageSource        // cached flyout group icons across toggles
 	panelIconFail map[string]bool                  // flyout group icons that failed to decode
 	panelIconInk  map[string][2]procicon.Ink       // what they are painted in, light and dark
+	work          *trayWork                        // what the panel has under way, UI thread only
+	ranSub        string                           // the subscription the core last ran with; "" for none seen
 
 	// The node delays the menu shows: a change of them alone rebuilds the
 	// menu at most every trayDelayGap (refresh).
@@ -124,18 +133,19 @@ func (s *Shell) StartTray() error {
 	if err != nil {
 		return err
 	}
+	tr.say = s.sys.direct
 	s.tray = tr
 	settings.SetMenuBarDark(tr.barDark)
 	return nil
 }
 
 func startTray(h host) (*tray, error) {
-	tr := &tray{h: h}
+	tr := &tray{h: h, later: func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }}
 	t, err := mygo.NewTray(mygo.TrayOptions{ID: "lanflow", ToolTip: "Lanflow"})
 	if err != nil {
 		return nil, err
 	}
-	tr.t = t
+	tr.t, tr.setText = t, t.SetTitle
 	t.OnAppearanceChange(func() {
 		tr.mu.Lock()
 		tr.icons = nil
@@ -287,8 +297,11 @@ func (tr *tray) changed(t app.Topic) {
 			tr.refresh(false)
 		}
 		tr.invalidatePanel()
-	case app.TopicStatus, app.TopicProxies, app.TopicSubs, app.TopicSettings:
+	case app.TopicStatus, app.TopicProxies, app.TopicSubs, app.TopicSettings,
+		app.TopicPerms: // the menu's TUN goes by it (env.HelperAsked)
 		tr.refresh(false)
+		tr.invalidatePanel()
+	case app.TopicCoreDownload: // the panel alone shows it
 		tr.invalidatePanel()
 	}
 }
@@ -303,7 +316,12 @@ func (tr *tray) refresh(force bool) {
 	acc := api.Settings().GlobalShortcut
 	capOn := api.CaptureStatus().Enabled
 	g, ok := mainGroup(px, st)
+	asks := len(tr.h.extraItems()) > 0
 	tr.mu.Lock()
+	tr.look.Ask = asks
+	if st.Core == model.CoreRunning {
+		tr.ranSub = st.CurrentSubscription
+	}
 	tr.look.State, tr.look.TUN, tr.look.Capture = trayart.StateOf(st), st.Core == model.CoreRunning && st.TUN, capOn
 	if ok {
 		tr.node = g.Now
@@ -327,6 +345,14 @@ func (tr *tray) refresh(force bool) {
 	tr.refreshMenuWith(force, st, px, subs, acc, capOn)
 }
 
+// ranWith reports whether the core, as far as is known, last ran with the
+// subscription id: a stopped core's groups are still those it had.
+func (tr *tray) ranWith(id string) bool {
+	tr.mu.Lock()
+	defer tr.mu.Unlock()
+	return tr.ranSub == "" || tr.ranSub == id
+}
+
 func (tr *tray) refreshMenu(force bool) {
 	api := tr.h.hostAPI()
 	tr.refreshMenuWith(force, api.Status(), api.Proxies(), api.Subscriptions(), api.Settings().GlobalShortcut, api.CaptureStatus().Enabled)
@@ -341,8 +367,11 @@ func (tr *tray) refreshMenuWith(force bool, st model.Status, px model.ProxySnaps
 	// and nothing says when the app's appearance changed.
 	fmt.Fprintf(&sig, "%p|", k)
 	fmt.Fprintf(&sig, "%s|%v|%v|%s|%s|%s|%s|%s|%v|%d|", st.Core, st.SystemProxy, st.TUN, st.TUNChanging, st.Mode, st.CurrentSubscription, acc, i18n.Lang(), capOn, len(extra))
+	fmt.Fprintf(&sig, "%v|", env.HelperAsked(tr.h.hostAPI()))
+	// What only decides an item: 打开抓包…, and whether a start can be given up.
+	fmt.Fprintf(&sig, "%v|%v|", tr.h.hostAPI().Settings().CaptureEnabled, env.CanCancelStart(st, tr.h.hostAPI().CoreDownload()))
 	for _, it := range extra {
-		sig.WriteString(it.Label + ";")
+		sig.WriteString(it.ID + "=" + it.Label + ";") // its click is of that request
 	}
 	// The delays beside the node names are kept out of the signature:
 	// they change one node at a time while a group is tested.
@@ -547,39 +576,48 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 		items = append(items, mygo.Separator())
 	}
 	items = append(items, []*mygo.MenuItem{
-		{ID: "core", Label: i18n.T("内核"), Type: mygo.MenuItemCheckbox, Checked: run || st.Core == model.CoreStarting, Disabled: busy,
+		{ID: "core", Label: i18n.T("内核"), Type: mygo.MenuItemCheckbox, Checked: run || st.Core == model.CoreStarting,
+			Disabled: st.Core == model.CoreMissing || st.Core == model.CoreStarting && !env.CanCancelStart(st, api.CoreDownload()),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				if it.Checked {
-					h.runJob(api.StartCore, i18n.T("内核已启动"))
-				} else {
-					h.runJob(api.StopCore, i18n.T("内核已停止"))
+				switch {
+				case wanted(it):
+					h.runJob(i18n.T("内核没有启动"), startsCore(api, func() error { return askInWindow(api.StartCore(), h.startWindow, OpenConnect) }), i18n.T("内核已启动"))
+				case api.Status().Core == model.CoreStarting:
+					// At once, not by runJob, which may first wait for a
+					// deletion to be carried out (the panel's cancelStart).
+					go func() {
+						if err := api.CancelStart(); err != nil {
+							h.failed(env.Failure(i18n.T("启动没有取消"), err))
+						}
+					}()
+				default:
+					h.runJob(stopFailed(), api.StopCore, i18n.T("内核已停止"))
 				}
 			}},
 		{ID: "sysproxy", Label: i18n.T("系统代理"), Type: mygo.MenuItemCheckbox, Checked: run && st.SystemProxy, Disabled: busy, Accelerator: acc,
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				on := it.Checked
-				msg := i18n.T("系统代理已关闭")
-				if on {
-					msg = i18n.T("系统代理已开启")
-				}
-				h.runJob(func() error { return api.SetSystemProxy(on) }, msg)
+				runSystemProxy(h, wanted(it))
 			}},
-		{ID: "tun", Label: i18n.T("TUN 模式"), Type: mygo.MenuItemCheckbox, Checked: st.TUN, Disabled: busy || st.TUNChanging != "",
+		{ID: "tun", Label: i18n.T("TUN 模式"), Type: mygo.MenuItemCheckbox, Checked: st.TUN, Disabled: busy || st.TUNChanging != "" || env.HelperAsked(api),
 			Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-				h.setTUN(it.Checked)
+				h.setTUN(wanted(it))
 			}},
 		{Label: i18n.T("模式"), Submenu: tr.modeItems(st)},
 	}...)
-	// HTTPS 解密 only while 抓包 is enabled (or still decrypting).
-	if api.Settings().CaptureEnabled || api.CaptureStatus().Enabled {
+	// HTTPS 解密 only while decrypting; else, with 抓包 enabled, the way to it.
+	if api.CaptureStatus().Enabled {
 		items = append(items, tr.captureItem())
+	} else if api.Settings().CaptureEnabled {
+		// Turning it on asks in the window, never from the menu alone.
+		items = append(items, &mygo.MenuItem{ID: "open-capture", Label: i18n.T("打开抓包…"),
+			Click: func(*mygo.MenuItem, *mygo.Window) { h.showWindow(OpenCapture) }})
 	}
 	if hasGroup {
 		items = append(items,
 			&mygo.MenuItem{Label: trayGroupLabel(g), Disabled: !run, Icon: tr.menuIcon(g.Icon, k), Submenu: tr.nodeItems(g, px, k)},
 			&mygo.MenuItem{Label: i18n.T("测试当前组延迟"), Disabled: !run, Click: func(*mygo.MenuItem, *mygo.Window) {
 				name := g.Name
-				h.runJob(func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
+				h.runJob(testFailed(name), func() error { return api.TestGroupDelay(name) }, i18n.Tf("「%s」测速完成", name))
 			}},
 		)
 	}
@@ -612,24 +650,25 @@ func (tr *tray) build(st model.Status, px model.ProxySnapshot, subs []model.Subs
 	return mygo.NewMenu(items)
 }
 
-// captureItem is 「HTTPS 解密」: unchecking turns decryption off at once;
-// checking opens the 抓包 page, where turning on is confirmed.
+// captureItem is 「HTTPS 解密」, in the menu while decrypting: unchecking turns
+// decryption off at once.
 func (tr *tray) captureItem() *mygo.MenuItem {
 	h := tr.h
 	api := h.hostAPI()
-	on := api.CaptureStatus().Enabled
-	return &mygo.MenuItem{ID: "capture", Label: i18n.T("HTTPS 解密"), Type: mygo.MenuItemCheckbox, Checked: on,
+	return &mygo.MenuItem{ID: "capture", Label: i18n.T("HTTPS 解密"), Type: mygo.MenuItemCheckbox, Checked: true,
 		Click: func(it *mygo.MenuItem, _ *mygo.Window) {
-			if !it.Checked {
-				h.runJob(func() error { return api.SetCapture(false) }, i18n.T("已关闭解密"))
-				return
-			}
-			// Turning it on asks in the window (the 抓包 page), never from
-			// the menu alone.
-			it.Checked = false
-			tr.refresh(true)
-			h.showWindow(OpenCapture)
+			wanted(it) // puts the check back until it is off
+			h.runJob(captureOffFailed(), endCapture(api, h.startWindow), i18n.T("已关闭解密"))
 		}}
+}
+
+// wanted is what the click on the checkbox it asks for. The click has turned the
+// check over already: it is put back to what is so, for the user may cancel, or
+// it fails, and nothing would build the menu anew then.
+func wanted(it *mygo.MenuItem) bool {
+	on := it.IsChecked()
+	it.SetChecked(!on)
+	return on
 }
 
 // commandItems is the 复制终端代理命令 submenu: one entry per shell family.
@@ -654,7 +693,7 @@ func (tr *tray) modeItems(st model.Status) []*mygo.MenuItem {
 		mode := m
 		out = append(out, &mygo.MenuItem{Label: env.ModeName(m), Type: mygo.MenuItemRadio, Checked: st.Mode == m,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				h.runJob(func() error { return h.hostAPI().SetMode(mode) }, i18n.Tf("已切换到%s模式", env.ModeName(mode)))
+				h.runJob(modeFailed(), func() error { return h.hostAPI().SetMode(mode) }, i18n.Tf("已切换到%s模式", env.ModeName(mode)))
 			}})
 	}
 	return out
@@ -685,7 +724,7 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot, k *env.Tok
 		out = append(out, &mygo.MenuItem{
 			Label: i18n.Tf("取消固定（%s）", g.Fixed),
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				h.runJob(func() error { return h.hostAPI().UnfixProxy(g.Name) }, i18n.T("已取消固定，恢复自动选择"))
+				h.runJob(i18n.T("没能取消固定"), func() error { return h.hostAPI().UnfixProxy(g.Name) }, i18n.T("已取消固定，恢复自动选择"))
 			},
 		}, mygo.Separator())
 	}
@@ -702,11 +741,11 @@ func (tr *tray) nodeItems(g model.ProxyGroup, px model.ProxySnapshot, k *env.Tok
 			Disabled: g.Type != model.GroupSelect && !fixable,
 			KeepOpen: true,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				msg := i18n.Tf("已切换到 %s", name)
+				failed, msg := i18n.T("节点没有切换"), i18n.Tf("已切换到 %s", name)
 				if fixable {
-					msg = i18n.Tf("已固定到 %s", name)
+					failed, msg = i18n.T("节点没有固定"), i18n.Tf("已固定到 %s", name)
 				}
-				h.runJob(func() error { return h.hostAPI().SelectProxy(g.Name, name) }, msg)
+				h.runJob(failed, func() error { return h.hostAPI().SelectProxy(g.Name, name) }, msg)
 			},
 		}
 		if p, ok := px.Proxies[n]; ok && p.Delay != 0 {
@@ -758,7 +797,7 @@ func (tr *tray) subItems(subs []model.Subscription) []*mygo.MenuItem {
 		id, name := sub.ID, sub.Name
 		out = append(out, &mygo.MenuItem{Label: sub.Name, Type: mygo.MenuItemRadio, Checked: sub.Current,
 			Click: func(*mygo.MenuItem, *mygo.Window) {
-				h.runJob(func() error { return h.hostAPI().UseSubscription(id) }, i18n.Tf("已切换到 %s", name))
+				h.runJob(switchFailed(), useSubscription(h.hostAPI(), id, h.startWindow), i18n.Tf("已切换到 %s", name))
 			}})
 	}
 	return out
@@ -770,7 +809,7 @@ func (tr *tray) subItems(subs []model.Subscription) []*mygo.MenuItem {
 // (macOS only, docs/design.md §7) while the core runs. Decryption shows as
 // a dot on the icon (docs/capture.md §7.2 指示).
 func (tr *tray) setTitle(st model.Status) {
-	if tr.t == nil || !tr.h.mac() {
+	if tr.setText == nil || !tr.h.mac() {
 		return
 	}
 	tr.mu.Lock()
@@ -779,12 +818,71 @@ func (tr *tray) setTitle(st model.Status) {
 	set := tr.h.hostAPI().Settings()
 	title := trayart.TitleForBar(st, node, set, true)
 	tr.mu.Lock()
-	same := title == tr.title
-	tr.title = title
+	tr.rest = title
+	tr.mu.Unlock()
+	tr.putTitle()
+}
+
+// putTitle sets the text beside the icon to what is there now.
+func (tr *tray) putTitle() {
+	tr.mu.Lock()
+	title := tr.rest
+	if tr.flash != "" {
+		title = tr.flash
+	}
+	same := title == tr.title || tr.closed
+	if !same {
+		tr.title = title
+	}
 	tr.mu.Unlock()
 	if !same {
-		tr.t.SetTitle(title)
+		tr.setText(title)
 	}
+}
+
+const (
+	flashFor  = 2 * time.Second
+	flashLong = 24 // characters: the menu bar has little room
+)
+
+// Flash tells for a moment that what the user did in the panel or with a
+// shortcut is done: beside the icon on macOS, and elsewhere in a notification
+// without a sound, whose place the next one takes. While the panel is open that
+// shows it. Safe from any goroutine.
+func (tr *tray) Flash(text string) {
+	tr.mu.Lock()
+	if tr.closed || tr.panelUI != nil || text == "" {
+		tr.mu.Unlock()
+		return
+	}
+	if !tr.h.mac() {
+		say := tr.say
+		tr.mu.Unlock()
+		if say != nil {
+			say(sysNote{Key: app.NewNotice(app.EvTrayDone, "", "").Key, Title: text, Silent: true})
+		}
+		return
+	}
+	if tr.setText == nil {
+		tr.mu.Unlock()
+		return
+	}
+	tr.flash = env.CutMiddle(text, func(s string) bool { return utf8.RuneCountInString(s) <= flashLong })
+	tr.flashes++
+	n := tr.flashes
+	tr.mu.Unlock()
+	tr.putTitle()
+	tr.later(flashFor, func() {
+		tr.mu.Lock()
+		last := n == tr.flashes
+		if last {
+			tr.flash = ""
+		}
+		tr.mu.Unlock()
+		if last {
+			tr.putTitle()
+		}
+	})
 }
 
 // updateGraph refreshes the traffic graph and compact 2-line speed in the

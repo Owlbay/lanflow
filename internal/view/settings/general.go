@@ -8,6 +8,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/logs"
 )
@@ -26,11 +27,12 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 		p.languageRows(c, s)
 	})
-	if env.PhoneUI && e.Mobile && env.Material() { // no 抓包 on Android; the VPN's notification and the battery instead
-		p.phoneAndroidNotifyBattery(c, s)
+	if env.PhoneUI && e.Mobile && env.Material() { // no 抓包 on Android; the battery instead
+		p.phoneAndroidBattery(c, s)
 	} else {
-		p.captureSection(c, s)
+		p.captureSection(c, s) // without a title: not under that of another
 	}
+	p.notifySection(c, s)
 	if e.Mac {
 		p.menuBarSection(c, t, s)
 	}
@@ -40,38 +42,27 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 	p.dataSection(c)
 }
 
+// loginRow is 开机时启动 as the system has it: turned off in the system's
+// settings, the switch would claim otherwise and could not change that.
+func (p *Page) loginRow(c *ui.Context, s model.Settings) {
+	asked := ui.Local(ui.Box(c.Key("login-item")).Absolute(), "asked", func() bool { return false })
+	if !*asked { // nothing tells of a change in the system's settings
+		*asked = true
+		p.e.RecheckPermissions()
+	}
+	n := p.e.PermissionNote(env.PermissionUse{ID: perm.LoginItem, Impact: i18n.T("已在系统设置里关闭")})
+	if s.OpenAtLogin && n.Missing {
+		p.e.PermissionRow(c, i18n.T("开机时启动"), n, nil)
+		return
+	}
+	p.switchRow(c, i18n.T("开机时启动"), "", s.OpenAtLogin, func(on bool) { s.OpenAtLogin = on; p.save(s, "", nil) })
+}
+
 // launchRows are the rows of 常规 a computer alone has: starting up and
 // closing the window.
 func (p *Page) launchRows(c *ui.Context, s model.Settings) {
 	e := p.e
-	loginDesc := ""
-	if e.Windows && s.RunAsAdmin {
-		loginDesc = i18n.T("以管理员权限启动，无需每次确认 UAC")
-	}
-	p.switchRow(c, i18n.T("开机时启动"), loginDesc, s.OpenAtLogin, func(on bool) { s.OpenAtLogin = on; p.save(s, "", nil) })
-	if e.Windows {
-		adminDesc := i18n.T("用于 TUN 模式和管理内核")
-		if e.Elevated {
-			adminDesc = i18n.T("当前已以管理员身份运行")
-		}
-		p.switchRow(c, i18n.T("默认使用管理员启动"), adminDesc, s.RunAsAdmin, func(on bool) {
-			s.RunAsAdmin = on
-			p.saveThen(s, func(err error) {
-				if err != nil {
-					p.e.Toast(err.Error(), true)
-					return
-				}
-				if on && !e.Elevated && p.relaunchElevated != nil {
-					e.Confirm(i18n.T("以管理员身份重新启动？"), i18n.T("重启后，管理员权限和开机启动设置才会生效。"), i18n.T("立即重启"), false, p.relaunchElevated)
-				}
-			})
-		})
-		if s.RunAsAdmin && !e.Elevated && p.relaunchElevated != nil {
-			p.sectionBanner(c, "info", i18n.T("当前不是管理员身份，重启后生效。"), func() {
-				env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("以管理员身份重启"), OnClick: p.relaunchElevated})
-			})
-		}
-	}
+	p.loginRow(c, s)
 	p.switchRow(c, i18n.T("启动后自动开启系统代理"), "", s.AutoSystemProxy, func(on bool) { s.AutoSystemProxy = on; p.save(s, "", nil) })
 	where, tray := i18n.T("通知区域"), i18n.T("隐藏到托盘")
 	if e.Mac {
@@ -83,7 +74,13 @@ func (p *Page) launchRows(c *ui.Context, s model.Settings) {
 	if s.CloseToTray {
 		closeVal = closeOpts[0]
 	}
-	p.selectRow(c, i18n.T("关闭窗口时"), "", closeVal, closeOpts, func(v string) { s.CloseToTray = v == closeOpts[0]; p.save(s, "", nil) })
+	p.selectRow(c, i18n.T("关闭窗口时"), "", closeVal, closeOpts, func(v string) {
+		s.SetCloseWindow(model.CloseQuits)
+		if v == closeOpts[0] {
+			s.SetCloseWindow(model.CloseHides)
+		}
+		p.save(s, "", nil)
+	})
 }
 
 // captureSection is the switch that shows 抓包.
@@ -132,6 +129,13 @@ func (p *Page) dataSection(c *ui.Context) {
 // syncTab holds 配置同步 (iCloud / folder sync, auto/manual toggle, direct
 // import, passphrase encryption) and 备份与同步 (WebDAV backup).
 func (p *Page) syncTab(c *ui.Context, t *ui.Theme, s model.Settings) {
+	// As the tab comes up, and as Lanflow comes back while it shows: here
+	// iCloud Drive is offered, and the user may just have turned it on.
+	looked := ui.Local(ui.Box(c.Key("icloud-look")).Absolute(), "looked", func() uint32 { return 0 })
+	if now := p.e.Fronts() + 1; *looked != now {
+		*looked = now
+		p.e.Run(func() error { p.e.API.LookForICloud(); return nil }, "")
+	}
 	if env.PhoneUI && p.e.Phone {
 		p.phoneSync(c, s)
 		return

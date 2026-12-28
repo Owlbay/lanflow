@@ -149,11 +149,7 @@ func (p *Page) tabs(c *ui.Context, names []string, room float32) {
 // detailHead is the top of a detail: title, if any, and meta, and beside the
 // list the buttons actions draws and the one that closes it.
 func (p *Page) detailHead(c *ui.Context, title, meta string, actions func()) {
-	side, top := p.detailPad(c), float32(12)
-	if p.phone() {
-		top = 0 // the shell's bar leaves it
-	}
-	ui.Row(c).Padding(top, side, 12, side).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
+	ui.Row(c).Padding(12, p.detailPad(c)).Gap(8).AlignItems(ui.Start).Shrink(0).Children(func() {
 		ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 			if title != "" {
 				env.Text(c, env.TextBodyStrong, title).MaxLines(3).Selectable()
@@ -236,7 +232,11 @@ func (p *Page) summary(c *ui.Context, d model.CaptureFlowDetail) {
 	}
 	if d.TLS.Version != "" {
 		kv(c, "TLS", d.TLS.Version+" · "+d.TLS.Cipher)
-		kv(c, "ALPN", i18n.Tf("%s（客户端提供 %s）", env.Dash(d.TLS.ALPN), strings.Join(d.TLS.ClientALPN, ", ")))
+		alpn := env.Dash(d.TLS.ALPN)
+		if len(d.TLS.ClientALPN) > 0 {
+			alpn = i18n.Tf("%s（客户端提供 %s）", alpn, strings.Join(d.TLS.ClientALPN, ", "))
+		}
+		kv(c, "ALPN", alpn)
 		kv(c, "SNI", d.TLS.SNI)
 		if d.TLS.ECH {
 			kv(c, "ECH", i18n.T("ClientHello 带 ECH 扩展（GREASE）"))

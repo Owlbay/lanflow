@@ -92,6 +92,8 @@ type aggEditor struct {
 	ruleValue  string
 	ruleTarget string
 	ruleNoRes  bool
+	ruleErr    string // why the rule of ruleErrOf was not added (ruleWrong)
+	ruleErrOf  string
 
 	dlg aggDialogs
 
@@ -102,7 +104,8 @@ type aggEditor struct {
 	tplErr  string
 
 	saving     bool
-	err        string
+	err        string // why the form errOf was not built or saved (wrong)
+	errOf      string
 	previewing bool
 	preview    *model.AggregatePreview
 	previewOf  model.AggregateSpec // the spec the preview was built from
@@ -118,8 +121,19 @@ type aggEditor struct {
 }
 
 // openAggregate opens the editor: a new aggregate subscription when sub
-// is nil, else the stored one (its spec is read in the background).
+// is nil, else the stored one, once its sources can be read.
 func (p *Page) openAggregate(sub *model.Subscription) {
+	if sub == nil {
+		p.showAggregate(nil)
+		return
+	}
+	s := *sub
+	show := func() { p.showAggregate(&s) } // lost, it says what to do instead
+	p.e.Reading("aggregate:"+s.ID, func(u model.Unreadable) bool { return isAmong(u.Aggregates, s.ID) }, show, show)
+}
+
+// showAggregate opens the editor; a stored spec is read in the background.
+func (p *Page) showAggregate(sub *model.Subscription) {
 	d := &p.agg
 	gone := d.tplGone
 	if gone == nil {
@@ -158,7 +172,7 @@ func (p *Page) openAggregate(sub *model.Subscription) {
 		p.agg.loading = false
 		if err != nil {
 			p.agg.open = false
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.Tf("没能打开「%s」", s.Name), err)
 			return
 		}
 		p.agg.fillSpec(spec)
@@ -230,7 +244,7 @@ func (p *Page) leaveEditor() {
 		d.open = false
 	default:
 		session := d.session
-		p.e.Confirm(i18n.T("放弃修改？"), "", i18n.T("放弃"), true, func() {
+		p.e.ConfirmDiscard("", "", func() {
 			if p.agg.session == session {
 				p.agg.open = false
 			}
@@ -385,7 +399,12 @@ func (d *aggEditor) contents() string {
 			f.sub = ""
 		}
 	}
-	spec := form.fullSpec()
+	return form.filled()
+}
+
+// filled is contents with the sources nobody chose, which are saved too.
+func (d *aggEditor) filled() string {
+	spec := d.fullSpec()
 	for i := range spec.Sources {
 		spec.Sources[i].ID = ""
 	}
@@ -396,6 +415,17 @@ func (d *aggEditor) contents() string {
 	}
 	b, _ := json.Marshal([]any{d.record(), spec, d.timeout, listen})
 	return string(b)
+}
+
+// fail keeps why the form as it is now was not built or saved, and wrong is
+// that until the form is changed.
+func (d *aggEditor) fail(why string) { d.err, d.errOf = why, d.filled() }
+
+func (d *aggEditor) wrong() string {
+	if d.err == "" || d.filled() != d.errOf {
+		return ""
+	}
+	return d.err
 }
 
 // nameSources gives the cards without one an ID, so a preview's reports
@@ -812,11 +842,21 @@ func (d *aggEditor) removeRule(i int) {
 func (p *Page) addManualRule(labels, ids []string) {
 	d := &p.agg
 	r := model.AggregateRule{Type: d.ruleType, Value: d.ruleValue, Target: ids[indexOf(labels, d.ruleTarget)], NoResolve: d.ruleNoRes}
-	if msg := d.addRule(r); msg != "" {
-		p.e.Toast(msg, true)
-		return
+	d.ruleErr, d.ruleErrOf = d.addRule(r), d.ruleForm()
+	if d.ruleErr == "" {
+		d.ruleValue = ""
 	}
-	d.ruleValue = ""
+}
+
+// ruleForm is what the form 方法二 has of a rule, and ruleWrong what is wrong with
+// that, until it is changed.
+func (d *aggEditor) ruleForm() string { return d.ruleType + "," + d.ruleValue }
+
+func (d *aggEditor) ruleWrong() string {
+	if d.ruleForm() != d.ruleErrOf {
+		return ""
+	}
+	return d.ruleErr
 }
 
 // ---- preview and save ----
@@ -867,7 +907,7 @@ func (p *Page) previewAggregate() {
 	d.nameSources()
 	spec := d.fullSpec()
 	if msg := d.check(spec); msg != "" {
-		d.err = msg
+		d.fail(msg)
 		return
 	}
 	d.err, d.previewing = "", true
@@ -901,42 +941,49 @@ func (p *Page) saveAggregate() {
 	d := &p.agg
 	spec := d.fullSpec()
 	if msg := d.check(spec); msg != "" {
-		d.err = msg
+		d.fail(msg)
 		return
 	}
 	p.e.FlushUndo()
-	d.err, d.saving = "", true
+	d.err = ""
 	rec, use, session := d.record(), d.use && d.id == "", d.session
+	failed := i18n.Tf("「%s」没有保存", rec.Name)
+	if rec.ID != "" { // it may be stored, and the core refuse it
+		failed = i18n.Tf("「%s」的修改没有生效", rec.Name)
+	}
 	var saved model.Subscription
 	var startErr error
-	p.e.Then(func() (err error) {
+	p.e.WithKey(env.KeyWork{Name: "save-aggregate:" + strconv.Itoa(session), Do: func() (err error) {
 		before := p.e.API.Status()
 		if saved, err = p.e.API.SaveAggregate(rec, spec, use); err == nil {
 			startErr = coreNotStarted(p.e.API, before, saved.ID)
 		}
 		return err
-	}, func(err error) {
+	}, Busy: func(on bool) {
+		if p.agg.session == session {
+			p.agg.saving = on
+		}
+	}, Done: func(err error) {
 		d := &p.agg
 		same := d.session == session // else another is being edited by now
 		if same {
-			d.saving = false
 			if err != nil {
-				d.err = err.Error()
+				d.fail(err.Error())
 			} else {
 				d.open = false
 			}
 		}
 		switch {
 		case err != nil:
-			if !same || !p.shown || d.phone.choice != nil || d.dlg.open() { // the editor's own is not in sight
-				p.e.Toast(i18n.Tf("保存「%s」失败：%s", rec.Name, err), true)
+			if !same || !p.shown || d.dlg.open() || d.phone.picking { // the editor's own is not in sight
+				p.e.Failed(failed, err)
 			}
 		case startErr != nil:
-			p.e.Toast(importedNotStarted(saved.Name, startErr), true)
+			p.e.Note(importedNotStarted(saved.Name, startErr))
 		case !p.shown:
 			p.e.Toast(i18n.Tf("已保存「%s」", saved.Name), false)
 		}
-	})
+	}})
 }
 
 // aggregateView draws the editor in place of the table.

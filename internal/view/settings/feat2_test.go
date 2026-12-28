@@ -8,7 +8,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
-	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -130,83 +129,6 @@ func TestShortcutConflictAndWithShortcut(t *testing.T) {
 	}
 }
 
-// Wi-Fi rules: 使用当前 Wi-Fi fills the SSID, 添加 saves the rule with the
-// chosen subscription, duplicates are refused, 删除 removes the rule and
-// 其他网络 sets the default.
-func TestWiFiRulesSection(t *testing.T) {
-	f := fake.NewInstant()
-	e, r := testEnv(f)
-	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 900)
-	if err := tt.Click("代理"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if !tt.HasText("按 Wi-Fi 切换订阅") || !tt.HasText("当前 Wi-Fi：Home-5G") {
-		t.Fatalf("section missing: %q", tt.Texts())
-	}
-	if err := tt.Click("使用当前 Wi-Fi"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if p.f2.wifiSSID != "Home-5G" {
-		t.Fatalf("SSID not filled: %q", p.f2.wifiSSID)
-	}
-	chooseOption(t, tt, "订阅", "备用机场")
-	if err := tt.Click("添加"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	set := f.Settings()
-	if len(set.SSIDRules) != 1 || set.SSIDRules[0].SSID != "Home-5G" || set.SSIDRules[0].SubscriptionID != "s2" {
-		t.Fatalf("rule = %+v", set.SSIDRules)
-	}
-	if len(r.toasts) != 0 { // the list shows it
-		t.Fatalf("toasts = %q", r.toasts)
-	}
-	// The same network again is refused.
-	typeInto(t, tt, "Wi-Fi 名称（SSID）", "home-5g")
-	if !tt.HasText("Wi-Fi「Home-5G」已有规则。") || len(f.Settings().SSIDRules) != 1 {
-		t.Fatalf("duplicate accepted: %q", tt.Texts())
-	}
-	// Default for other networks.
-	chooseOption(t, tt, "其他网络", "我的机场")
-	if f.Settings().SSIDDefaultSub != "s1" {
-		t.Fatalf("default = %q", f.Settings().SSIDDefaultSub)
-	}
-	if err := tt.Click("删除"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	e.FlushUndo()
-	e.WaitUndo(0)
-	if len(f.Settings().SSIDRules) != 0 {
-		t.Fatalf("rule not deleted: %+v", f.Settings().SSIDRules)
-	}
-}
-
-// Without an SSID the section explains why and hides 使用当前 Wi-Fi.
-func TestWiFiSectionWithoutSSID(t *testing.T) {
-	f := fake.NewInstant()
-	e, _ := testEnv(f)
-	e.API = noSSID{f}
-	p := New(e)
-	tt := ui.NewTester(p.View, 1000, 900)
-	if err := tt.Click("代理"); err != nil {
-		t.Fatal(err)
-	}
-	tt.Frame()
-	if tt.HasText("使用当前 Wi-Fi") || !tt.HasText("读取当前 Wi-Fi 名称需要定位权限（系统设置 › 隐私与安全性 › 定位服务）") {
-		t.Fatalf("empty SSID: %q", tt.Texts())
-	}
-}
-
-type noSSID struct{ app.API }
-
-func (noSSID) NetInfo() model.NetInfo {
-	return model.NetInfo{Interface: "Ethernet (en5)", LANIP: "10.0.0.2"}
-}
-
 // Download mirror: a preset saves at once, 测速 lists every preset with
 // its round trip, 使用 picks one, 直连 clears it.
 func TestMirrorSection(t *testing.T) {
@@ -281,7 +203,7 @@ func TestBackupSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !tt.HasText("未设置；保存在系统钥匙串中") {
+	if !tt.HasText("保存在本机的安全存储中") {
 		t.Fatalf("dialog: %q", tt.Texts())
 	}
 	typeInto(t, tt, "服务器地址", "dav.example.com")
@@ -298,17 +220,17 @@ func TestBackupSection(t *testing.T) {
 	if w.URL != "https://dav.example.com/dav/" || w.User != "alice" || w.Dir != "backups" || w.Keep != 5 || w.AutoBackup != model.WebDAVWeekly {
 		t.Fatalf("saved = %+v", w)
 	}
-	if !f.WebDAVInfo().HasPassword || !tt.HasText("保存在系统钥匙串中") || tt.HasText("未设置；") {
+	if !f.WebDAVInfo().HasPassword || !tt.HasText("保存在本机的安全存储中") {
 		t.Fatalf("password: %+v %q", f.WebDAVInfo(), tt.Texts())
 	}
 	if err := tt.Click("测试连接"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if r.toasts[len(r.toasts)-1] != "连接成功，远程目录可用" {
-		t.Fatalf("toasts = %q", r.toasts)
+	if !tt.HasText("连接成功，远程目录可用") || len(r.toasts) > 0 && strings.Contains(r.toasts[len(r.toasts)-1], "连接成功") {
+		t.Fatalf("the result goes on the row: %q, toasts %q", tt.Texts(), r.toasts)
 	}
-	if err := tt.Click("完成"); err != nil {
+	if err := tt.Click("关闭"); err != nil {
 		t.Fatal(err)
 	}
 	tt.Frame()
@@ -319,7 +241,7 @@ func TestBackupSection(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if r.toasts[len(r.toasts)-1] != "已备份到 WebDAV" || !tt.HasText("上次备份：") {
+	if len(r.toasts) != 0 || !tt.HasText("上次备份：") {
 		t.Fatalf("backup: %q %q", r.toasts, tt.Texts())
 	}
 	if err := tt.Click("管理备份…"); err != nil {
@@ -331,19 +253,23 @@ func TestBackupSection(t *testing.T) {
 	}
 	backups := func() (n int) {
 		for _, s := range tt.Texts() {
-			if s == "恢复" {
+			if strings.HasPrefix(s, "lanflow-backup-") {
 				n++
 			}
 		}
 		return n
 	}
-	// Restore the newest (the first 恢复), confirmed.
-	info, ok := tt.AccessByRole(ui.RoleButton, "恢复")
-	if !ok {
-		t.Fatalf("no 恢复 button: %q", tt.Texts())
+	was := backups()
+	pick := func(item string) { // in the ⋯ of the newest
+		t.Helper()
+		clickRole(t, tt, ui.RoleMenuButton, "更多")
+		if err := tt.ChooseMenuItem(item); err != nil {
+			t.Fatalf("%v: %q", err, tt.Menu())
+		}
+		tt.Frame()
 	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-	tt.Frame()
+	// Restore the newest, confirmed.
+	pick("恢复")
 	if len(r.confirms) == 0 || !strings.HasPrefix(r.confirms[len(r.confirms)-1], "恢复 ") {
 		t.Fatalf("confirms = %q", r.confirms)
 	}
@@ -351,20 +277,14 @@ func TestBackupSection(t *testing.T) {
 		t.Fatalf("restore toast: %q", r.toasts)
 	}
 	// Delete the newest, confirmed: the list shrinks.
-	info, ok = tt.AccessByRole(ui.RoleButton, "删除")
-	if !ok {
-		t.Fatal("no 删除 button")
-	}
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-	tt.Frame()
-	if !strings.HasPrefix(r.confirms[len(r.confirms)-1], "删除 ") || backups() != 2 {
+	pick("删除")
+	if !strings.HasPrefix(r.confirms[len(r.confirms)-1], "删除 ") || was < 2 || backups() != was-1 {
 		t.Fatalf("delete: %q %q", r.confirms, tt.Texts())
 	}
 	// A declined confirmation changes nothing.
 	r.confirmAccept = false
-	tt.ClickAt(info.Bounds.X+info.Bounds.W/2, info.Bounds.Y+info.Bounds.H/2)
-	tt.Frame()
-	if backups() != 2 {
+	pick("删除")
+	if backups() != was-1 {
 		t.Fatalf("deleted without confirmation: %q", tt.Texts())
 	}
 }

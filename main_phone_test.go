@@ -82,3 +82,17 @@ func TestLaunchBackground(t *testing.T) {
 		t.Errorf("mygo.json's launch screen names the color %q, which %s does not make", name, script)
 	}
 }
+
+// TestAndroidShown: on Android alone the shell waits for the Activity (view's
+// TestHeadlessPhone), and hears of it from what every one of them says as it shows.
+func TestAndroidShown(t *testing.T) {
+	src, err := os.ReadFile("main_phone.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, android, _ := strings.Cut(string(src), "\tif runtime.GOOS == \"android\" {\n")
+	android, _, _ = strings.Cut(android, "\n\t} else")
+	if !strings.Contains(string(src), `Headless: runtime.GOOS == "android"}`) || !strings.Contains(android, "mygo.App.OnDidBecomeActive(shell.Shown)") {
+		t.Error("the shell does not know when the app is on the screen")
+	}
+}

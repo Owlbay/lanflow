@@ -1,6 +1,7 @@
 package overview
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -295,7 +296,7 @@ func TestCancelAndConnectAgain(t *testing.T) {
 	jobs[2]()
 	tt.Frame()
 	if !slices.Equal(api.calls, []string{"cancel", "start", "start"}) || !p.link.goal || p.link.starting+p.link.stopping != 0 {
-		t.Errorf("calls %q, %+v", api.calls, p.link)
+		t.Errorf("calls %q, %+v", api.calls, &p.link)
 	}
 	if api.Status().Core != model.CoreRunning || len(r.toasts) != 0 {
 		t.Errorf("core %v, toasts %q", api.Status().Core, r.toasts)
@@ -360,7 +361,9 @@ func TestTUNHelper(t *testing.T) {
 		if reinstall {
 			title, note = "重新安装权限组件", "需要重新安装权限组件"
 		}
-		api.status = func(st *model.Status) { st.HelperReinstall = reinstall }
+		if reinstall {
+			api.SetHelperStale()
+		}
 		asked := ""
 		e.Confirm = func(title, _, _ string, _ bool, onOK func()) { asked = title; onOK() }
 		tt.Frame()
@@ -433,6 +436,43 @@ func TestAndroidTabletHasNoCapture(t *testing.T) {
 		}
 		if width[mobile.Material] < width[mobile.Cupertino]+50 {
 			t.Errorf("%d: the modes are %v wide, %v beside 抓包", w, width[mobile.Material], width[mobile.Cupertino])
+		}
+	}
+}
+
+// TestTabletSwitchesAsk: both ask about the keychain where the core needs it to
+// be reloaded, and are done then; a no is not told as a failure.
+func TestTabletSwitchesAsk(t *testing.T) {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	mobile.SetLook(mobile.Cupertino)
+	for name, on := range map[string]func(a *envtest.Locked) bool{
+		"嗅探": func(a *envtest.Locked) bool { return a.Settings().Sniffer.Enable },
+		"抓包": func(a *envtest.Locked) bool { return a.CaptureStatus().Enabled },
+	} {
+		a := envtest.NewLocked()
+		set := a.CaptureStatus().Settings
+		set.Acknowledged, set.Domains = true, []string{"example.com"}
+		if err := errors.Join(a.SaveCaptureSettings(set), a.InstallCACert()); err != nil {
+			t.Fatal(err)
+		}
+		e, r := testEnv(a.Fake)
+		e.API = a
+		e.SetForm(env.FormTablet)
+		asked := 0
+		e.Confirm = func(_, _, _ string, _ bool, ok func()) { asked++; ok() }
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(env.FormTablet, p.View), 966, 780)
+		tt.Frame()
+		was := on(a)
+		a.Ask = a.Refuse
+		tapSwitch(t, tt, name)
+		if asked != 1 || on(a) != was || len(p.turning) != 0 || !slices.Equal(r.toasts, []string{"钥匙串没有授权"}) {
+			t.Fatalf("%s, a no: asked %d times, changed %v, turning %v, told %q", name, asked, on(a) != was, p.turning, r.toasts)
+		}
+		a.Ask = nil
+		tapSwitch(t, tt, name)
+		if asked != 2 || on(a) == was || len(p.turning) != 0 || len(r.toasts) != 1 {
+			t.Errorf("%s, a yes: asked %d times, changed %v, turning %v, told %q", name, asked, on(a) != was, p.turning, r.toasts)
 		}
 	}
 }

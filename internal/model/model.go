@@ -58,6 +58,10 @@ type Status struct {
 	// (the keychain did not give the key). With none of it readable the core
 	// refuses every client that needs one, rather than letting all in.
 	AuthLocked bool
+	// NeedsKeychain: the core is stopped because it needs a password that the
+	// keychain does not give before the user allows it. StartCore is an
+	// AuthError then.
+	NeedsKeychain bool
 
 	Up, Down             int64 // current speed, bytes per second
 	ProxyUp, ProxyDown   int64 // current proxied traffic speed, bytes per second
@@ -70,6 +74,10 @@ type Status struct {
 	GroupCount           int   // visible proxy groups (excluding hidden and GLOBAL)
 	RuleCount            int   // active runtime rules
 	OverrideCount        int   // configured overrides
+
+	// ChainsBroken is why the running configuration leaves out some of the
+	// chains (SetProxyChains), a line for each, "" while all work.
+	ChainsBroken string
 
 	CurrentSubscription string // subscription ID in use, "" if none
 	HasSubscriptions    bool
@@ -158,6 +166,10 @@ type ProxySnapshot struct {
 	// (TestGroupDelay, TestProxyDelay, TestAllDelays), added up while several
 	// run: both are 0 when none does.
 	TestDone, TestTotal int
+	// ProvidersRead reports that API.ProxyProviders is what the core has: its
+	// last read succeeded. Without it a node missing from both lists may exist
+	// all the same; no provider at all does not tell.
+	ProvidersRead bool
 }
 
 // Subscription is one imported profile.
@@ -194,6 +206,10 @@ type Subscription struct {
 	// cannot be decrypted now (Status.AuthLocked says why); it comes back
 	// when Lanflow starts with the key.
 	LinkLocked bool
+	// SourceProblems: LastError is about sources of an aggregate subscription
+	// that failed, while the update itself succeeded. Like LastError it is
+	// of this machine (profiles.json only).
+	SourceProblems bool `json:",omitempty"`
 	// ETag, LastModified and ContentHash (hex SHA-256) are local conditional-GET
 	// and skip-reload metadata persisted in profiles.json only (never written
 	// to portable lanflow.yaml).
@@ -336,8 +352,22 @@ type UIState struct {
 	// DisclaimerAccepted is the DisclaimerVersion the user agreed to on this
 	// device; 0 = none yet.
 	DisclaimerAccepted int
+	// NotificationOfferClosed: the user closed the line of 概览 that offers
+	// notifications of the system. It is offered nowhere else.
+	NotificationOfferClosed bool
+	// ShortcutsConfirmed are, by action, the shortcuts a Wayland desktop
+	// confirmed: it asks about one as it is bound, so only these are bound
+	// without a click of the user's. The service alone writes it.
+	ShortcutsConfirmed map[string]string
 	// Theme is how the app looks on this device (设置 › 主题配置).
 	Theme Theme
+}
+
+// Replace is what a window's save of u does to cur: the window's copy may be
+// older than what the service alone writes, which stays.
+func (cur *UIState) Replace(u UIState) {
+	u.ShortcutsConfirmed = cur.ShortcutsConfirmed
+	*cur = u
 }
 
 // Theme is what the user chose of the app's look on this device, but for
@@ -396,10 +426,16 @@ type EndpointInfo struct {
 	ASN   string // e.g. "AS4812"
 	// BoundIface is the physical interface (e.g. "en0") the user's own
 	// endpoint was measured over, the socket bound to it so a TUN could not
-	// capture the request. Empty for anything not measured that way: only
-	// then is the endpoint "your location".
+	// capture the request. Empty for anything not measured that way (Own).
 	BoundIface string `json:",omitempty"`
+	// PastVPN says the same of a phone, where nothing can be bound: the
+	// system's VPN did not take the request.
+	PastVPN bool `json:",omitempty"`
 }
+
+// Own reports whether e was measured as the user's own endpoint, which no
+// VPN's exit can be taken for.
+func (e *EndpointInfo) Own() bool { return e != nil && (e.BoundIface != "" || e.PastVPN) }
 
 // ExitInfo is where a node really exits.
 type ExitInfo struct {
@@ -425,18 +461,29 @@ type ExitRoute struct {
 	Main        bool // the main group
 }
 
+// PublicIPUnderVPN is NetInfo.PublicIPStatus while the VPN of a phone takes
+// Lanflow's own requests, or may: only without it can they tell the address.
+const PublicIPUnderVPN = "vpn"
+
 // NetInfo is local network information.
 type NetInfo struct {
 	Interface string // "Wi-Fi (en0)"
-	SSID      string
+	SSID      string // read only while rules switch by Wi-Fi (Settings.SSIDRules)
 	LANIP     string
 	Gateway   string
 	DNS       []string
 	IPv6      string // public IPv6 or "" if none
 	// PublicIPStatus is the state of the direct public endpoint lookup that
-	// fills You(): "fetching", "ok" or "failed" ("" before the first try).
+	// fills You(): "fetching", "ok", "failed" or PublicIPUnderVPN ("" before
+	// the first try).
 	PublicIPStatus string
 	PublicIPError  string // why the last lookup failed, for PublicIPStatus == "failed"
+	// WiFiNeedsVPN: iOS does not tell the name of the Wi-Fi network before the
+	// first connection, which makes the VPN configuration.
+	WiFiNeedsVPN bool `json:",omitempty"`
+	// WiFiNeedsPermission: the name takes a permission of this system (the
+	// location) that is not given. Unset where it takes none.
+	WiFiNeedsPermission bool `json:",omitempty"`
 }
 
 // SiteCheck is a connectivity test result.
@@ -591,16 +638,40 @@ const (
 	TraySpeedOff  = "off"
 )
 
+// What closing the window does (Settings.CloseWindow).
+const (
+	CloseHides = "tray"
+	CloseQuits = "quit"
+)
+
+// SetCloseWindow is the user's choice of 关闭窗口时.
+func (s *Settings) SetCloseWindow(v string) { s.CloseWindow, s.CloseToTray = v, v != CloseQuits }
+
+// NotifySettings are the switches of 常规 › 系统通知, by app.NoticeCategory.
+// They are about the notifications of the system alone, and every one is on
+// unless turned off. How things stand on this machine: never synced.
+type NotifySettings struct {
+	ConnOff  bool `json:",omitempty"` // 连接中断
+	SubsOff  bool `json:",omitempty"` // 订阅与同步
+	AgentOff bool `json:",omitempty"` // Agent 请求授权
+}
+
 // Settings is everything the user can set. Persisted as JSON by the service.
 type Settings struct {
 	// general
 	OpenAtLogin     bool
-	RunAsAdmin      bool // Windows: launch elevated by default and register elevated logon task
+	RunAsAdmin      bool // no longer used (Windows: start as administrator); kept so that settings and exports of before read the same
 	AutoSystemProxy bool // turn on the system proxy after launch
 	SilentStart     bool
-	CloseToTray     bool   // false = quit on close
-	Appearance      string // "system", "light", "dark"
-	Language        string // "zh", "en", "ja", "ko" (i18n.Languages)
+	// CloseWindow is what closing the window does: CloseHides, CloseQuits, or
+	// "" while the user has not chosen, who is asked as the window closes then.
+	// CloseToTray only follows it (false = quit), for older versions. Who
+	// knows CloseToTray alone, an agent's patch or a file, has it turned into
+	// this where it comes in (rpc.applyPatch, app.FileSettings).
+	CloseWindow string `json:",omitempty" sync:",omitempty"`
+	CloseToTray bool
+	Appearance  string // "system", "light", "dark"
+	Language    string // "zh", "en", "ja", "ko" (i18n.Languages)
 
 	// proxy
 	MixedPort int
@@ -707,6 +778,8 @@ type Settings struct {
 	Sync ConfigSyncSettings `json:",omitempty"`
 	// Feedback is where 反馈问题 sends reports (model/feedback.go).
 	Feedback FeedbackSettings `json:",omitempty"`
+	// Notify is which notifications of the system the user wants; machine-local.
+	Notify NotifySettings `json:",omitempty"`
 	// Android holds device-local Android VPN, notification and battery settings.
 	Android AndroidSettings `json:",omitempty"`
 	// Probe is what the 检测 page may ask and keep; machine-local.

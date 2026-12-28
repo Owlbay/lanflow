@@ -31,7 +31,7 @@ func (s *Service) AggregateSpec(id string) (model.AggregateSpec, error) {
 	}
 	spec, ok := s.d.store.AggregateSpec(id)
 	if !ok && s.aggregateLocked(id) {
-		return model.AggregateSpec{}, errAggregateLocked
+		return model.AggregateSpec{}, s.aggregateError()
 	}
 	if !ok {
 		return model.AggregateSpec{}, errors.New(i18n.T("聚合订阅的设置丢失了，请重新添加来源。"))
@@ -81,8 +81,11 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 			return sub, errors.New(i18n.T("这不是聚合订阅。"))
 		}
 		if s.aggregateLocked(in.ID) {
-			return sub, errAggregateLocked // the store would refuse it as well
+			return sub, s.aggregateError() // the store would refuse it as well
 		}
+	}
+	if err := s.needKey(); err != nil {
+		return sub, err
 	}
 	pv, data, err := profile.BuildAggregate(spec, s.gatherAggregate(in, spec), i18n.Tf)
 	if err != nil {
@@ -129,6 +132,8 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 		}
 	}
 	oldSpec, hadSpec := s.d.store.AggregateSpec(id)
+	was, _ := s.d.store.Get(id)
+	oldData, derr := s.d.store.Content(id)
 	if err := s.d.store.SetAggregateSpec(id, spec); err != nil {
 		p.discard()
 		return sub, fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
@@ -153,6 +158,15 @@ func (s *Service) SaveAggregate(in model.Subscription, spec model.AggregateSpec,
 		err = s.reloadPrepared(p)
 	} else {
 		err = s.reloadLocked()
+	}
+	if takenBack(err) && hadSpec && derr == nil { // or the next change would start the VPN again
+		uerr := errors.Join(s.d.store.SetAggregateSpec(id, oldSpec), s.d.store.SetContent(id, oldData))
+		sub, merr := s.mergeSub(id, func(cur *model.Subscription) { *cur = was })
+		if uerr = errors.Join(uerr, merr); uerr != nil {
+			s.alog.Warnf("take the change of the aggregate subscription back: %v", uerr)
+		}
+		s.refreshStore(TopicSubs)
+		return sub, err
 	}
 	return sub, err
 }
@@ -242,9 +256,10 @@ func (s *Service) buildAggregate(sub model.Subscription) ([]byte, model.Aggregat
 	if !ok {
 		return nil, model.AggregatePreview{}, errors.New(i18n.T("聚合订阅的设置丢失了，请重新添加来源。"))
 	}
-	pv, data, err := profile.BuildAggregate(spec, s.gatherAggregate(sub, spec), i18n.Tf)
+	inputs := s.gatherAggregate(sub, spec)
+	pv, data, err := profile.BuildAggregate(spec, inputs, i18n.Tf)
 	if err != nil {
-		return nil, pv, err
+		return nil, pv, withSource(err, inputs)
 	}
 	return data, pv, nil
 }
@@ -263,6 +278,7 @@ func applyAggregateReport(sub *model.Subscription, pv model.AggregatePreview, no
 	}
 	sub.UpdatedAt = now
 	sub.LastError = aggregateProblems(pv)
+	sub.SourceProblems = sub.LastError != ""
 }
 
 // aggregateProblems describes the sources that failed in a build that
@@ -271,13 +287,13 @@ func aggregateProblems(pv model.AggregatePreview) string {
 	var failed []string
 	for _, r := range pv.Sources {
 		if r.Error != "" {
-			failed = append(failed, r.Error)
+			failed = append(failed, noStop(r.Error))
 		}
 	}
 	if len(failed) == 0 {
 		return ""
 	}
-	return fmt.Sprintf(i18n.T("已更新，但有 %d 个来源失败：%s"), len(failed), strings.Join(failed, i18n.T("；")))
+	return fmt.Sprintf(i18n.T("已更新，但有 %d 个来源没有并入：%s"), len(failed), strings.Join(failed, i18n.T("；")))
 }
 
 // gatherAggregate collects the content of the enabled sources of spec,
@@ -328,6 +344,10 @@ func (s *Service) gatherAggregate(sub model.Subscription, spec model.AggregateSp
 				defer cancel()
 				f, err := s.d.prof.FetchRaw(ctx, s.fetchClient(sub.ViaProxy, timeout), rawURL, sub.UserAgent)
 				if err != nil {
+					if lan := s.localNetwork(err, rawURL, sub.ViaProxy && s.running()); lan != err {
+						in.Err = lan
+						return
+					}
 					in.Err = s.timeoutAdvice(err, sub.ViaProxy) // already says 下载失败 / 订阅链接无效
 					return
 				}
@@ -336,6 +356,11 @@ func (s *Service) gatherAggregate(sub model.Subscription, spec model.AggregateSp
 		}
 	}
 	wg.Wait()
+	for _, in := range out { // one that is left out is told without its original text
+		if raw := originalText(in.Err); raw != "" {
+			s.alog.Warnf("source %q of an aggregate subscription: %v (%s)", in.Source.Name, in.Err, raw)
+		}
+	}
 	return out
 }
 

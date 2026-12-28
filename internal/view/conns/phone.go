@@ -33,7 +33,7 @@ func (p *Page) phoneView(c *ui.Context, running bool, active, closed []model.Con
 	}
 	p.phoneTools(c, len(active), len(closed))
 	if !running {
-		e.Kit.Empty(c, "conns", i18n.T("内核未启动"), "", func() { p.startCore(c, e.API.Status()) })
+		p.stopped(c, e.API.Status())
 		return
 	}
 	p.phoneList(c, active, closed)

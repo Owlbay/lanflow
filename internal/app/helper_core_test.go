@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"os"
+	"slices"
 	"strings"
 	"testing"
 
@@ -14,7 +15,7 @@ import (
 // reinstallNotices are those of the notices that ask to reinstall the helper.
 func reinstallNotices(s *Service) (ns []Notice) {
 	for _, n := range s.TakeNotices() {
-		if n.Kind == NoticeHelperReinstall {
+		if n.Event == EvHelperReinstall && !n.Resolved {
 			ns = append(ns, n)
 		}
 	}
@@ -57,19 +58,25 @@ func TestUpdatedCoreAsksForHelperReinstall(t *testing.T) {
 		t.Errorf("the core runs through %q", got)
 	}
 	ns := reinstallNotices(h.s)
-	if len(ns) != 1 || ns[0].Title != "需要重新安装权限组件" || ns[0].Detail == "" || !ns[0].System {
+	if len(ns) != 1 || ns[0].Title != "TUN 模式未开启" || ns[0].Detail == "" || !ns[0].System {
 		t.Fatalf("notices %+v", ns)
 	}
 	if !h.s.Settings().TUN {
 		t.Error("TUN is no longer saved on")
 	}
 
-	// env.ReinstallHelper
-	if err := h.s.InstallTUNHelper(); err != nil {
-		t.Fatal(err)
+	// 重新安装 brings TUN back by itself, and what env.SetTUN does after it
+	// has nothing to do any more.
+	if err := h.s.InstallTUNHelper(); !errors.Is(err, ErrAuthNeeded) || !strings.Contains(err.Error(), "需要重新安装权限组件") {
+		t.Fatalf("a call without the user: %v", err)
 	}
+	installHelper(t, h)
+	starts, reloads := mgrStarts(h), h.ctrl.reloadCount()
 	if err := h.s.SetTUN(true); err != nil {
 		t.Fatal(err)
+	}
+	if mgrStarts(h) != starts || h.ctrl.reloadCount() != reloads {
+		t.Error("the core was touched twice")
 	}
 	if st := h.s.Status(); !st.TUN || st.HelperReinstall || h.mgr.runnerName() != "helper" {
 		t.Fatalf("after the reinstall: runner %q, status %+v", h.mgr.runnerName(), st)
@@ -79,18 +86,22 @@ func TestUpdatedCoreAsksForHelperReinstall(t *testing.T) {
 	}
 }
 
-// With TUN off it is told at the launch, not by a system notification; a core
-// the helper runs is not looked at.
+// With TUN off nothing is told: the helper is installed anew along with
+// turning it on. A core the helper runs is not looked at.
 func TestUpdatedCoreWithTUNOff(t *testing.T) {
 	t.Parallel()
 	h := newHarness(t, func(h *harness) { h.helper.installed, h.helper.core = true, "/fake/old-mihomo" })
 	h.s.refreshHelper()
-	ns := reinstallNotices(h.s)
-	if len(ns) != 1 || ns[0].System {
+	must(t, h.s.StartCore())
+	if ns := h.s.TakeNotices(); slices.ContainsFunc(ns, func(n Notice) bool { return n.Event == EvHelperReinstall || n.Event == EvAuthNeeded }) {
 		t.Fatalf("notices %+v", ns)
 	}
-	if err := h.s.SetTUN(true); err != ErrHelperRequired {
+	if err := h.s.SetTUN(true); !lacksHelper(err) || h.s.Settings().TUN {
 		t.Fatalf("SetTUN: %v", err)
+	}
+	installHelper(t, h)
+	if err := h.s.SetTUN(true); err != nil || !h.s.Status().TUN {
+		t.Fatalf("SetTUN with the helper installed anew: %v", err)
 	}
 
 	run := newHarness(t, func(h *harness) { h.helper.installed, h.helper.core = true, "/fake/mihomo" })
@@ -161,8 +172,9 @@ func TestSwitchToTheHelpersCoreRestoresTUN(t *testing.T) {
 	}
 }
 
-// A switch rolled back, with the old core's registration refused by the user:
-// the old core runs without the helper, so its config must be without TUN.
+// A switch rolled back, with a helper that was installed anew for the new core
+// and does not accept the old one any more: that runs without the helper, so its
+// config must be without TUN. Nothing prompts for it.
 func TestRollbackWithoutHelperDropsTUN(t *testing.T) {
 	h := newHarness(t, func(h *harness) { h.core.findFn = realFind; h.helper.installed = true })
 	old, newer := twoCores(t, h)
@@ -181,14 +193,15 @@ func TestRollbackWithoutHelperDropsTUN(t *testing.T) {
 		if spec.Bin != newer {
 			return nil
 		}
-		h.helper.mu.Lock()
-		h.helper.installErr = errors.New("cancelled")
-		h.helper.mu.Unlock()
 		return errors.New("boom")
 	}
 	h.mgr.mu.Unlock()
-	if err := h.s.UseCore("v1.19.33"); err == nil {
+	h.s.d.helper = &anewHelper{fakeHelper: h.helper, ended: h.mgr.gone}
+	if err := h.s.SwitchCore("v1.19.33"); err == nil {
 		t.Fatal("the switch did not fail")
+	}
+	if n := len(h.helper.installs); n != 1 {
+		t.Errorf("%d prompts", n)
 	}
 	st := h.s.Status()
 	if st.Core != model.CoreRunning || st.TUN || !st.HelperReinstall || h.mgr.runnerName() != "exec" || runtimeTUN(t, h) {
@@ -196,8 +209,8 @@ func TestRollbackWithoutHelperDropsTUN(t *testing.T) {
 	}
 }
 
-// Another core is registered before the settings name it, which is no
-// mismatch.
+// With TUN off the helper keeps the core of before, as after an update of the
+// app: it takes the new one when TUN is turned on, and until then nobody is told.
 func TestSwitchingCoreAsksForNoReinstall(t *testing.T) {
 	srv, _ := coreServer(t, []byte("new core"), http.StatusOK)
 	useCoreServer(t, srv)
@@ -216,7 +229,7 @@ func TestSwitchingCoreAsksForNoReinstall(t *testing.T) {
 	if err := h.s.DownloadCore(""); err != nil {
 		t.Fatal(err)
 	}
-	if st := h.s.Status(); st.HelperReinstall || !st.TUNAvailable {
+	if st := h.s.Status(); !st.HelperReinstall || st.TUNAvailable {
 		t.Errorf("status %+v", st)
 	}
 	if ns := reinstallNotices(h.s); len(ns) != 0 {

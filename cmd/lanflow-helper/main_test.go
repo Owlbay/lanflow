@@ -60,6 +60,29 @@ func TestParseInstall(t *testing.T) {
 	}
 }
 
+// register takes what the app passes (helper.coreArgs), and no install flag.
+func TestParseRegister(t *testing.T) {
+	sum := strings.Repeat("ab", 32)
+	args := []string{"--core", "/new/mihomo", "--core-sha256", sum, "--data-dir", "/d", "--uid", "501"}
+	want := service.InstallOptions{CoreBin: "/new/mihomo", CoreSHA256: sum, DataDir: "/d", UID: "501", Version: version}
+	for _, tc := range []struct {
+		name string
+		more []string
+		keep string
+		ok   bool
+	}{
+		{"alone", nil, "", true},
+		{"beside the core that runs", []string{"--keep", "/lib/core-1"}, "/lib/core-1", true},
+		{"downgrade", []string{"--allow-downgrade"}, "", false},
+	} {
+		var errOut bytes.Buffer
+		got, keep, err := parseRegister(append(args[:len(args):len(args)], tc.more...), &errOut)
+		if (err == nil) != tc.ok || tc.ok && (got != want || keep != tc.keep) {
+			t.Errorf("%s: %+v, keep %q, %v", tc.name, got, keep, err)
+		}
+	}
+}
+
 // Under launchd stderr already is the helper log (a regular file): the
 // logger writes there once and opens nothing else. The other branch
 // (stderr is not a file) creates the system log directory, which a test

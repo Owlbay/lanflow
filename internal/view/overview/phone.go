@@ -79,6 +79,7 @@ func (p *Page) phoneView(c *ui.Context, st model.Status) {
 		ui.Column(c).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap).Children(func() {
 			p.coreBanners(c, st)
 			p.heroCard(c, st, rs)
+			p.notifyCard(c, st)
 			p.phoneMode(c, st)
 			pair(headFits(c, i18n.T("下载"), arrowSize, half) && headFits(c, i18n.T("上传"), arrowSize, half),
 				func() { p.speedCard(c, st, false, down) },

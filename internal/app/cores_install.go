@@ -2,7 +2,6 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
 	"os"
 	"runtime"
@@ -45,7 +44,7 @@ func (s *Service) InstallCore(channel, version string) (err error) {
 	dl := s.coreDLLocked()
 	if dl.Active {
 		s.mu.Unlock()
-		return errors.New(i18n.T("内核正在下载中，请稍候。"))
+		return errCoreBusy
 	}
 	*dl = model.CoreDownload{Active: true, Phase: phaseDownload, Version: version}
 	s.mu.Unlock()
@@ -62,6 +61,9 @@ func (s *Service) InstallCore(channel, version string) (err error) {
 	})
 	if err == nil {
 		s.refreshCores()
+		if _, custom := s.activeCore(); custom && isNewer(channel, version, s.currentCoreVersion()) {
+			s.Settle(UntilCoreUpdated) // all that an update does then
+		}
 	}
 	return err
 }

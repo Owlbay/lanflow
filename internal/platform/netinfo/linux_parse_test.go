@@ -1,9 +1,12 @@
 package netinfo
 
 import (
+	"context"
 	"encoding/binary"
+	"errors"
 	"fmt"
 	"net/netip"
+	"os/exec"
 	"reflect"
 	"testing"
 )
@@ -140,5 +143,48 @@ func TestParseLinuxWiFiSSID(t *testing.T) {
 	}
 	if got := parseNmcliWiFi("no:OnlyInactive\n"); got != "" {
 		t.Fatalf("parseNmcliWiFi inactive = %q", got)
+	}
+}
+
+// TestLinuxWiFiName: the tools say it in turn; with none of them the name
+// cannot be read, which is not the same as being off Wi-Fi.
+func TestLinuxWiFiName(t *testing.T) {
+	was, wasWireless := runCommand, linuxWireless
+	t.Cleanup(func() { runCommand, linuxWireless = was, wasWireless })
+	missing := func(name string) error { return &exec.Error{Name: name, Err: exec.ErrNotFound} }
+	for _, c := range []struct {
+		name  string
+		run   func(name string, args []string) (string, error)
+		want  string
+		wired error // what it is on a cable
+		wifi  error
+	}{
+		{"iwgetid", func(name string, args []string) (string, error) {
+			if name == "iwgetid" && args[0] == "wlan0" {
+				return "Home\n", nil
+			}
+			return "", missing(name)
+		}, "Home", nil, nil},
+		{"nmcli", func(name string, _ []string) (string, error) {
+			if name == "nmcli" {
+				return "yes:Office\n", nil
+			}
+			return "", missing(name)
+		}, "Office", nil, nil},
+		{"no name", func(name string, _ []string) (string, error) {
+			if name == "iwgetid" {
+				return "", errors.New("exit status 255")
+			}
+			return "", missing(name)
+		}, "", nil, ErrNotYet},
+		{"no tool", func(name string, _ []string) (string, error) { return "", missing(name) }, "", nil, errWiFiName},
+	} {
+		runCommand = func(_ context.Context, name string, args ...string) (string, error) { return c.run(name, args) }
+		for wireless, wantErr := range map[bool]error{false: c.wired, true: c.wifi} {
+			linuxWireless = func(string) bool { return wireless }
+			if got, err := linuxWiFiSSID(context.Background(), "wlan0"); got != c.want || !errors.Is(err, wantErr) {
+				t.Errorf("%s, wireless %v: %q, %v", c.name, wireless, got, err)
+			}
+		}
 	}
 }

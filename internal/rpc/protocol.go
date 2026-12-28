@@ -20,7 +20,9 @@ import (
 	"io"
 	"strings"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
+	"lanflow/internal/platform/perm"
 )
 
 // ProtocolVersion changes whenever the wire format or the meaning of a
@@ -45,7 +47,36 @@ import (
 // and the test progress of ProxySnapshot. The window offers to cancel a start
 // and a delay test with nothing else, so like 2 it must not stay on a service
 // without them.
-const ProtocolVersion = 5
+//
+// 6: Notice says which event it is, its level and what it asks for instead of
+// a Kind, and withdraws an earlier one; ErrorData has Told and Reason. A
+// window of either side would show the other's notices as blank messages.
+//
+// 7: RetryNotice; Messages and what the window does with them (ReadMessages
+// and so on); Permissions, RecheckPermissions, RequestPermissions,
+// RunPermissionOp, CancelPermission and OpenPermissionSettings, with
+// Permission, State and Op in ErrorData; InstallCACert, RegenerateCA,
+// RemoveCACert and RemoveCaptureLeftoverRoots only say that they lack one, and
+// CaptureStatus.CA can be "retired". The buttons of the window's
+// notifications use the first and the bell the second with nothing else, and
+// only through the others does a window get a permission a method lacks, so
+// like 2 it must not stay on a service without them. CurrentWiFi, which adding
+// a Wi-Fi rule begins with; NetInfo has the name only while there are rules.
+// NotificationPermission, from which 概览 knows whether to offer notifications,
+// with UIState.NotificationOfferClosed; Settings.CloseWindow, without which
+// closing the window would ask each time, Settings.Notify, and
+// AndroidChannelsOff. SetFront, without which a service would
+// have the system tell what the window shows; Status.ChainsBroken. Kind
+// "local-network", with Host in ErrorData. Unreadable and NewLocalKey, with Kind
+// "new-key" and Backups in ErrorData; ConfigSyncStatus.Paused, NewKeyBackups
+// and WriteFailed. LookForICloud,
+// without which ConfigSyncStatus says nothing of iCloud while sync does not use it
+// (ICloudUnknown). ConfigSyncStatus.Denied. UIState.ShortcutsConfirmed.
+// SwitchCore, the only way to another core while TUN is on, and
+// InstalledCore.Waiting and NeedsUser. AgentAsks, AnswerAgent, GotAgent,
+// MissedAgent and SawAgent, without which the window would leave the agents' requests to a dialog
+// of the system, and RetryTray.
+const ProtocolVersion = 7
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
 type Level string
@@ -223,13 +254,38 @@ type Error struct {
 
 // ErrorData names well-known errors so the client can map them back.
 type ErrorData struct {
-	Kind string `json:"kind,omitempty"` // e.g. "helper-required"
+	Kind string `json:"kind,omitempty"` // e.g. "tun-changing"
+	// Reason is what the error comes down to, in a sentence of the user's
+	// language (app.Reason), when it is of a kind known there.
+	Reason string `json:"reason,omitempty"`
+	// Told: a notice told the user already (app.Told).
+	Told bool `json:"told,omitempty"`
+	// Permission, State and Op are those of an app.AuthError (Kind
+	// "auth-needed").
+	Permission app.Permission   `json:"permission,omitempty"`
+	State      perm.State       `json:"state,omitempty"`
+	Op         app.PermissionOp `json:"op,omitempty"`
+	// Host is that of an app.LocalNetworkError (Kind "local-network").
+	Host string `json:"host,omitempty"`
+	// Backups is that of an app.NewKeyError (Kind "new-key").
+	Backups int `json:"backups,omitempty"`
 	// PID is the serving process, on a refused handshake: a window of
 	// another protocol version ends that service to start its own.
 	PID int `json:"pid,omitempty"`
+	// Version is that service's Lanflow version, with PID; a service that does
+	// not say is older than this field.
+	Version string `json:"version,omitempty"`
 }
 
 func (e *Error) Error() string { return e.Message }
+
+// Reason is ErrorData.Reason, for app.Reason in the window.
+func (e *Error) Reason() string {
+	if e.Data == nil {
+		return ""
+	}
+	return e.Data.Reason
+}
 
 // Hello is the handshake request, the first message of a connection.
 type Hello struct {

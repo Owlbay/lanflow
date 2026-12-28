@@ -20,6 +20,7 @@ import (
 	"lanflow/internal/fsx"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 )
 
 // Mihomo core version management (API.InstalledCores / InstallCore /
@@ -49,6 +50,9 @@ type coreMeta struct {
 	SHA256      string    `json:"sha256"`
 	InstalledAt time.Time `json:"installedAt"`
 	Source      string    `json:"source"`
+	// Waiting: the automatic update installed it, and left the switch to the
+	// user (coreregister.go).
+	Waiting bool `json:"waiting,omitempty"`
 }
 
 // coresState caches what the cheap reads return; its own lock, never held
@@ -74,6 +78,7 @@ type coresState struct {
 	// limitedUntil: GitHub said the quota is used up until then
 	// (githubJSON sends nothing before).
 	limitedUntil time.Time
+	coreSwitch
 }
 
 // versionDirRe keeps directory names (and the versions users can pass)
@@ -190,7 +195,7 @@ func (s *Service) scanInstalledCores() []model.InstalledCore {
 			if !m.InstalledAt.IsZero() {
 				ic.InstalledAt = m.InstalledAt
 			}
-			ic.SHA256, ic.Source = m.SHA256, m.Source
+			ic.SHA256, ic.Source, ic.Waiting = m.SHA256, m.Source, m.Waiting
 		}
 		out = append(out, ic)
 	}
@@ -388,6 +393,7 @@ func (s *Service) InstalledCores() []model.InstalledCore {
 			continue
 		}
 		c.Active = c.Version == active
+		c.NeedsUser = c.Waiting && s.cores.waitsForUser
 		out = append(out, c)
 	}
 	s.cores.mu.Unlock()
@@ -424,7 +430,7 @@ func (s *Service) RemoveCore(version string) (err error) {
 	busy := dl.Active && dl.Version == version
 	s.mu.Unlock()
 	if busy {
-		return errors.New(i18n.T("内核正在下载中，请稍候。"))
+		return errCoreBusy
 	}
 	if !s.isInstalled(version) {
 		return fmt.Errorf(i18n.T("内核 %s 未安装。"), version)
@@ -433,6 +439,7 @@ func (s *Service) RemoveCore(version string) (err error) {
 		return fmt.Errorf(i18n.T("删除内核 %s 失败：%v"), version, err)
 	}
 	s.refreshCores()
+	s.opNeeded(perm.RegisterCore) // not for this one any more
 	return nil
 }
 

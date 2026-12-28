@@ -65,7 +65,7 @@ func themeFor(p *palette, dark bool, prefs ui.Preferences) *ui.Theme {
 	t.SurfacePressed = k.Hover.Over(t.SurfaceHover)
 	t.Text, t.TextMuted = k.Text, k.Muted
 	t.Success, t.Warning, t.Danger = k.Ok, k.Warn, k.Bad
-	t.Inverse, t.InverseText = k.Toast, k.OnToast
+	t.Inverse, t.InverseText = k.Tip, k.OnTip
 	t.Radius = 10
 	prefs.Accent = ui.Color{} // or the system's accent would replace the tokens'
 	prefs.TextScale = textScale(prefs)
@@ -104,8 +104,23 @@ type TokenSet struct {
 	Scrim    ui.Color // behind dialogs and sheets; translucent
 	Off      ui.Color // a switch that is off, a hollow dot
 	Thumb    ui.Color // the segmented control's slider
-	Toast    ui.Color // the toast
-	OnToast  ui.Color // text on it
+	Tip      ui.Color // what a computer's pointer is told, as it rests on something
+	OnTip    ui.Color // text on it
+
+	// What floats over the content: menus, dialogs, sheets, pickers
+	// (specs/notifications §5.1, specs/dialogs §3.1). In the dark it is a step
+	// lighter than a card.
+	Float         ui.Color // its ground
+	FloatSunk     ui.Color // a block sunk into it: code, a group of rows
+	FloatTrack    ui.Color // a button on it
+	FloatHair     ui.Color // lines on it
+	FloatField    ui.Color // a computer's input field on it
+	SunkHair      ui.Color // lines in a sunk block
+	SunkTrack     ui.Color // a button, a region's code, in a sunk block
+	BannerTrack   ui.Color // a button on a banner's *Soft ground; translucent in the dark
+	FloatLine     ui.Color // a frame around a box in what floats (Edge)
+	FloatSelected ui.Color // the chosen item of a list in what floats
+	FloatBehind   ui.Color // the edge of the toast cards under the one that shows
 
 	Placeholder ui.Color // what an empty field says
 	FillHover   ui.Color // laid over Accent and BadFill where the pointer is; translucent
@@ -222,8 +237,20 @@ var lightBase = TokenSet{
 	Scrim:    ui.RGBA(20, 20, 28, 0.32),
 	Off:      ui.Hex("#D3D3DA"),
 	Thumb:    ui.Hex("#FFFFFF"),
-	Toast:    ui.Hex("#232327"),
-	OnToast:  ui.Hex("#FFFFFF"),
+	Tip:      ui.Hex("#232327"),
+	OnTip:    ui.Hex("#FFFFFF"),
+
+	Float:         ui.Hex("#FFFFFF"),
+	FloatSunk:     ui.Hex("#F2F2F4"),
+	FloatTrack:    ui.Hex("#EDEDF0"),
+	FloatHair:     ui.Hex("#EEEEF1"),
+	FloatField:    ui.Hex("#FFFFFF"),
+	SunkHair:      ui.Hex("#E3E3E7"),
+	SunkTrack:     ui.Hex("#FFFFFF"),
+	BannerTrack:   ui.Hex("#FFFFFF"),
+	FloatLine:     ui.Hex("#E3E3E7"),
+	FloatSelected: ui.Hex("#E4E4E9"),
+	FloatBehind:   ui.Hex("#F7F7F9"),
 
 	Placeholder: ui.Hex("#66666E"),
 	FillHover:   ui.RGBA(0, 0, 0, 0.10),
@@ -275,8 +302,20 @@ var darkBase = TokenSet{
 	Scrim:    ui.RGBA(0, 0, 0, 0.55),
 	Off:      ui.Hex("#45454C"),
 	Thumb:    ui.Hex("#46464D"),
-	Toast:    ui.Hex("#3A3A40"),
-	OnToast:  ui.Hex("#FFFFFF"),
+	Tip:      ui.Hex("#3A3A40"),
+	OnTip:    ui.Hex("#FFFFFF"),
+
+	Float:         ui.Hex("#2A2A2E"),
+	FloatSunk:     ui.Hex("#1D1D20"),
+	FloatTrack:    ui.Hex("#3E3E44"),
+	FloatHair:     ui.Hex("#3A3A40"),
+	FloatField:    ui.Hex("#2A2A2E"),
+	SunkHair:      ui.Hex("#323237"),
+	SunkTrack:     ui.Hex("#3E3E44"),
+	BannerTrack:   ui.RGBA(255, 255, 255, 0.13),
+	FloatLine:     ui.Hex("#3E3E44"),
+	FloatSelected: ui.Hex("#414148"),
+	FloatBehind:   ui.Hex("#232326"),
 
 	Placeholder: ui.Hex("#A0A0A9"),
 	FillHover:   ui.RGBA(0, 0, 0, 0.10),
@@ -321,6 +360,7 @@ func (k TokenSet) contrast(dark bool) TokenSet {
 		k.Ok, k.Warn = ui.Hex("#258F4C"), ui.Hex("#B06F12")
 	}
 	k.Direct, k.Off, k.Line, k.Hair = gray, gray, gray, gray
+	k.FloatHair, k.SunkHair, k.FloatLine = gray, gray, gray
 	return k
 }
 
@@ -468,6 +508,33 @@ func NodeName(c *ui.Context, el ui.Element) ui.Element {
 	return OneLine(c, el).TruncateMiddle()
 }
 
+// FitNodeName is NodeName for a name that is a title, of level l where it fits
+// in room: a longer one gets smaller step by step, down to least, and is cut
+// only then; enlarged text wraps first, into two lines. line is the height of
+// a line for its size, or what its font takes if that is more: of level l,
+// however small a name on one line is, and of the size it has for one on two.
+func FitNodeName(c *ui.Context, l, least TextLevel, room, line float32, name string) ui.Element {
+	size, weight := TextStyle(c, l)
+	low, _ := TextStyle(c, least)
+	high, fits := size*line, false
+	for ; ; size -= TextScale(c) {
+		size = max(size, low)
+		w, h := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
+		high = max(high, h)
+		if fits = w <= room; fits || size == low {
+			break
+		}
+	}
+	el := NodeName(c, ui.Text(c, name).FontSize(size).FontWeight(weight))
+	if TextScale(c) > 1 {
+		el.MaxLines(2)
+		if !fits {
+			return el.LineHeight(line)
+		}
+	}
+	return el.FixedLineHeight(high)
+}
+
 // CutMiddle is NodeName's cut of s for where no element draws it: as much of
 // its start and its end as fits says there is room for, between whole
 // characters as they are seen, so that no flag or accent is taken apart.
@@ -487,7 +554,7 @@ func CutMiddle(s string, fits func(string) bool) string {
 	cut := func(keep int) string {
 		return strings.TrimSpace(string(runes[:at[keep/2]])) + "…" + strings.TrimSpace(string(runes[at[n-(keep+1)/2]:]))
 	}
-	return cut(sort.Search(n, func(i int) bool { return !fits(cut(i + 1)) }))
+	return cut(sort.Search(n-1, func(i int) bool { return !fits(cut(i + 1)) }))
 }
 
 // FitText is the size at which each of pieces, texts asked for at size, is one
@@ -515,6 +582,22 @@ const (
 	RadiusFull  = 999 // rounds an element into a circle or a capsule
 	SheetRadius = 34  // the two upper corners of a phone's sheet
 	TabIcon     = 23  // an icon of the phone's bottom bar
+	SunkRadius  = 14  // a block sunk into what floats (FloatSunk)
+
+	// Between the parts of a note: a toast, a banner, a dialog
+	// (specs/notifications §5.3).
+	NoteGap         = 10 // an icon and its text
+	NoteTitleGap    = 2  // a title and its explanation
+	DialogTitleGap  = 6  // the same in a dialog on a phone or a tablet
+	NoteActionGap   = 12 // the text and the buttons
+	DialogActionGap = 18 // the same in a dialog
+
+	// How wide dialogs are (specs/notifications §5.5); a phone's
+	// confirmation is narrower, and its forms are sheets.
+	DialogConfirmWidth = 400
+	DialogFormWidth    = 460
+	DialogWideWidth    = 680 // code and long lists
+	PhoneConfirmWidth  = 326
 )
 
 // SizeSet is one form's sizes (§3.3), in points.
@@ -538,6 +621,17 @@ type SizeSet struct {
 	LogRow      float32 // a log's row; 0 on a phone, where it is as high as its text
 	Icon        float32
 	IconInline  float32 // an icon within a row
+
+	NotePad      float32 // inside a toast and a banner
+	LevelTile    float32 // the round ground of a toast's level icon
+	LevelIcon    float32 // the icon on it
+	DialogPad    float32 // around what a dialog holds, but for its top
+	DialogPadTop float32
+	NoteWidth    float32 // a toast card; at most this on a phone held sideways
+	NotePill     float32 // height of a toast in one line
+	NoteClose    float32 // how large a toast's × looks; it is touched as Control
+	NoteBottom   float32 // under the toasts; over a phone's bar
+	PanelWidth   float32 // the messages' panel; 0 on a phone, where it is a page
 }
 
 var formSizes = [3]SizeSet{
@@ -547,6 +641,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 14, CardPad: 16, CardPadWide: 20, PagePad: 24,
 		TableRow: 44, SubRow: 74, SettingRow: 50, LogRow: 28,
 		Icon: 16, IconInline: 14,
+		NotePad: 14, LevelTile: 28, LevelIcon: 14, DialogPad: 22, DialogPadTop: 22, NoteWidth: 380, NotePill: 40, NoteClose: 28, NoteBottom: 20, PanelWidth: 400,
 	},
 	FormTablet: {
 		Control: 44, ButtonPad: 20, CardRadius: 24, NodeRadius: 20, MenuRadius: 18, MenuItem: 44,
@@ -554,6 +649,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 14, CardPad: 20, CardPadWide: 20, PagePad: 24,
 		TableRow: 54, SubRow: 84, SettingRow: 60, LogRow: 36,
 		Icon: 20, IconInline: 20,
+		NotePad: 16, LevelTile: 32, LevelIcon: 16, DialogPad: 20, DialogPadTop: 24, NoteWidth: 440, NotePill: 52, NoteClose: 32, NoteBottom: 24, PanelWidth: 440,
 	},
 	FormPhone: {
 		Control: 44, ButtonPad: 20, CardRadius: 24, NodeRadius: 20, MenuRadius: 18, MenuItem: 44,
@@ -561,6 +657,7 @@ var formSizes = [3]SizeSet{
 		CardGap: 12, CardPad: 16, CardPadWide: 20, PagePad: 16,
 		TableRow: 68, SubRow: 68, SettingRow: 60, LogRow: 0,
 		Icon: 20, IconInline: 20,
+		NotePad: 16, LevelTile: 32, LevelIcon: 16, DialogPad: 20, DialogPadTop: 24, NoteWidth: 440, NotePill: 52, NoteClose: 32, NoteBottom: 12,
 	},
 }
 
@@ -580,7 +677,10 @@ var (
 	MotionDialogOut = ui.Animation{Duration: 180 * time.Millisecond}
 	MotionSheetIn   = ui.Animation{Duration: 320 * time.Millisecond}
 	MotionSheetOut  = ui.Animation{Duration: 220 * time.Millisecond}
-	MotionToast     = ui.Animation{Duration: 300 * time.Millisecond}
+	MotionToast     = ui.Animation{Duration: 300 * time.Millisecond, Ease: ui.CubicBezier(0.2, 0.7, 0.2, 1)}
+	MotionToastOut  = ui.Animation{Duration: 200 * time.Millisecond}
+	MotionNoteSwap  = ui.Animation{Duration: 160 * time.Millisecond} // a toast's content changes
+	MotionBanner    = ui.Animation{Duration: 180 * time.Millisecond} // opens its height, and closes it
 	MotionFlatten   = ui.Animation{Duration: 500 * time.Millisecond} // the speed curves after disconnecting
 
 	// Light and dark, or another accent: the circle the new look comes in.
@@ -597,11 +697,7 @@ const (
 
 	// The tray's panel.
 	FadeMaterial = 0.74 // a card over the window's material
-	FadeLocated  = 0.18 // Accent under the node in use, once shown
-
-	// OnToast under a toast's buttons.
-	FadeToastHover = 0.14
-	FadeToastPress = 0.24
+	FadeListEnd  = 0.12 // the end of its list, while more lies below
 
 	// The speed curves.
 	FadeArea = 0.12 // under a curve
@@ -628,6 +724,7 @@ const (
 	// Of env's own controls.
 	fadeTurning  = 0.75 // Accent, a switch on its way
 	fadeSunk     = 0.5  // Track in Card, a card in a dialog
+	fadeClear    = 0.5  // Muted, the button that clears a search
 	fadeFound    = 0.7  // Mark under what the find bar finds
 	fadeComment  = 0.2  // Text in Nav, comments in the dark
 	fadeInserted = 0.1  // Text in OkText, lines a patch adds, in the light

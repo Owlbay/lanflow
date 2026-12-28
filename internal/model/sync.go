@@ -53,6 +53,9 @@ const (
 	SyncUnverifiedNoMAC    = "nomac"    // sealed and this machine has the key, but there is no MAC (an older version wrote it, or it was removed)
 	SyncUnverifiedBadMAC   = "badmac"   // the MAC does not match: the content was changed
 	SyncUnverifiedRollback = "rollback" // the MAC matches, but the write sequence number is older than one this machine accepted
+	// SyncPendingBoth: nothing is wrong with the file, but this machine
+	// changed too (or it is not known), so the user says which side wins.
+	SyncPendingBoth = "both"
 )
 
 // SyncPending is an external change of the sync file that waits for the
@@ -77,8 +80,20 @@ type ConfigSyncStatus struct {
 	// ICloudDir is the folder the iCloud mode uses; ICloudHasFile is true
 	// when lanflow.yaml (or its iCloud placeholder) already exists there.
 	ICloudAvailable bool
-	ICloudDir       string
-	ICloudHasFile   bool
+	// ICloudUnknown: nothing has looked for it, so ICloudAvailable says
+	// nothing yet (API.LookForICloud).
+	ICloudUnknown bool
+	// Denied: the system does not let the folder be read, so sync stopped;
+	// Error says so.
+	Denied bool
+	// Paused: something the file carries cannot be read on this machine
+	// (API.Unreadable), so sync waits; Error says so.
+	Paused bool
+	// NewKeyBackups: Paused is for the user's yes to a new local key
+	// (API.NewLocalKey), as so many old backups open only with the lost one.
+	NewKeyBackups int
+	ICloudDir     string
+	ICloudHasFile bool
 
 	// AutoSync is true when background automatic push/pull is enabled
 	// (!Settings.Sync.Manual). PendingLocal is true when local changes
@@ -95,6 +110,9 @@ type ConfigSyncStatus struct {
 	// unknown. The running configuration was left as it was.
 	Error     string
 	ErrorLine int
+	// WriteFailed: Error is that this machine's configuration could not be
+	// written, not that a change of the file was refused.
+	WriteFailed bool
 
 	// Pending is the external change waiting for the user's confirmation
 	// (State == SyncStatePending), nil when none. Until it is confirmed,

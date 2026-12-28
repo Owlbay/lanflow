@@ -13,7 +13,7 @@ func newService(lang string) (app.API, error) {
 	o.Language = lang
 	o.Version = settings.AppVersion()
 	o.CaptureCrashes = true
-	svc, err := app.NewService(o)
+	svc, err := app.NewService(o.KeepMessages())
 	if err != nil {
 		return nil, err
 	}

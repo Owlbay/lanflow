@@ -2,12 +2,14 @@ package netpage
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -41,6 +43,36 @@ func open(p *Page, h int) *ui.Tester {
 	return ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 1000, h)
 }
 
+// The name of the Wi-Fi network is read only for the rules that switch the
+// subscription by it: without one the line has the interface alone, and says
+// nothing of a name.
+func TestWiFiNameWithRulesOnly(t *testing.T) {
+	const bare, named = "Wi-Fi (en0)", "Wi-Fi (en0) · Home-5G"
+	for _, c := range []struct {
+		name string
+		edit func(s *model.Settings)
+		want string
+	}{
+		{"no rule", func(*model.Settings) {}, bare},
+		{"a rule", func(s *model.Settings) { s.SSIDRules = []model.SSIDRule{{SSID: "Office", SubscriptionID: "s1"}} }, named},
+		{"the default", func(s *model.Settings) { s.SSIDDefaultSub = "s1" }, named},
+	} {
+		f := fake.NewInstant()
+		if err := app.EditSettings(f, c.edit); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := testEnv(f)
+		texts := open(New(e), 1400).Texts()
+		i := slices.Index(texts, "网络接口")
+		if i < 0 || i+2 >= len(texts) || texts[i+1] != c.want || texts[i+2] != "局域网 IP" {
+			t.Errorf("%s: want 网络接口, %q, 局域网 IP in %q", c.name, c.want, texts)
+		}
+		if name := strings.Contains(strings.Join(texts, "\n"), "Home-5G"); name != (c.want == named) {
+			t.Errorf("%s: the name shows: %v", c.name, name)
+		}
+	}
+}
+
 // 概况 shows the chain, the exit cards, the local network and the proxy status; the
 // other tabs hold the sites and the DNS tool, and 泄漏检查 is on 检测.
 func TestCardsAndSites(t *testing.T) {
@@ -48,7 +80,7 @@ func TestCardsAndSites(t *testing.T) {
 	e, r := testEnv(f)
 	p := New(e)
 	tt := open(p, 1400)
-	for _, s := range []string{"概况", "连通性", "本机", "路由器", "互联网", "直连出口", "116.227.38.12", "中国电信 AS4812", "代理出口 · 节点选择", "45.76.211.38", "东京 03", "Vultr AS20473", "经中转", "入口 上海 · 中国电信（101.89.12.40） → 落地 东京", "本机网络", "Home-5G", "代理状态", "已开启", "7890（HTTP + SOCKS5）"} {
+	for _, s := range []string{"概况", "连通性", "本机", "路由器", "互联网", "直连出口", "116.227.38.12", "中国电信 AS4812", "代理出口 · 节点选择", "45.76.211.38", "东京 03", "Vultr AS20473", "经中转", "入口 上海 · 中国电信（101.89.12.40） → 落地 东京", "本机网络", "Wi-Fi (en0)", "代理状态", "已开启", "7890（HTTP + SOCKS5）"} {
 		if !tt.HasText(s) {
 			t.Errorf("missing %q", s)
 		}
@@ -336,6 +368,7 @@ func TestSiteEditsKeepOtherSettings(t *testing.T) {
 	e, _ := testEnv(f)
 	var jobs []func() error
 	e.Run = func(job func() error, _ string) { jobs = append(jobs, job) }
+	e.RunThen = func(job func() error, _ func(error)) { jobs = append(jobs, job) }
 	p := New(e)
 	sites := len(f.Settings().Sites)
 
@@ -627,6 +660,76 @@ func TestMobileSaysNothingOfTUN(t *testing.T) {
 	}
 }
 
+// netAPI has the network information and the user's own endpoint of a phone.
+type netAPI struct {
+	*fake.Fake
+	net model.NetInfo
+	you *model.EndpointInfo
+}
+
+func (a netAPI) NetInfo() model.NetInfo   { return a.net }
+func (a netAPI) You() *model.EndpointInfo { return a.you }
+
+// The direct card shows an address only when it is the user's own for sure, and
+// under a phone's VPN says why there is none: no failure, and nothing retried.
+func TestDirectCard(t *testing.T) {
+	const ip, retries, under = "198.51.100.7", "获取本机公网地址失败，稍后自动重试", "VPN 连接时无法检测"
+	for _, c := range []struct {
+		name string
+		net  model.NetInfo
+		you  *model.EndpointInfo
+		want string // of the three
+	}{
+		{"past the VPN", model.NetInfo{PublicIPStatus: "ok"}, &model.EndpointInfo{IP: ip, PastVPN: true}, ip},
+		{"by the interface", model.NetInfo{PublicIPStatus: "ok"}, &model.EndpointInfo{IP: ip, BoundIface: "en0"}, ip},
+		{"maybe a proxy's", model.NetInfo{PublicIPStatus: "ok"}, &model.EndpointInfo{IP: ip}, ""},
+		{"under the VPN", model.NetInfo{PublicIPStatus: model.PublicIPUnderVPN}, nil, under},
+		{"offline", model.NetInfo{PublicIPStatus: "failed", PublicIPError: "offline"}, nil, retries},
+	} {
+		e, _ := testEnv(fake.NewInstant())
+		e.Mobile = true
+		e.API = netAPI{e.API.(*fake.Fake), c.net, c.you}
+		tt := open(New(e), 1400)
+		for _, s := range []string{ip, retries, under} {
+			if tt.HasText(s) != (s == c.want) {
+				t.Errorf("%s: %q shown is %v: %q", c.name, s, !(s == c.want), tt.Texts())
+			}
+		}
+	}
+}
+
+// 本机网络 on a phone leaves out what the system does not tell: no row of
+// dashes, and no word of an IPv6 address nobody could look for. A desktop has
+// every line.
+func TestLocalNetworkTold(t *testing.T) {
+	all := []string{"网络接口", "局域网 IP", "网关", "系统 DNS", "IPv6"}
+	for _, c := range []struct {
+		name   string
+		mobile bool
+		net    model.NetInfo
+		want   []string
+	}{
+		{"phone, the address alone", true, model.NetInfo{LANIP: "192.168.1.23"}, []string{"局域网 IP"}},
+		{"phone, with the interface", true, model.NetInfo{LANIP: "192.168.1.23", Interface: "en0"}, []string{"网络接口", "局域网 IP", "IPv6"}},
+		{"phone, no network", true, model.NetInfo{}, []string{"局域网 IP"}},
+		{"desktop, no network", false, model.NetInfo{}, all},
+	} {
+		e, _ := testEnv(fake.NewInstant())
+		e.Mobile = c.mobile
+		e.API = netAPI{e.API.(*fake.Fake), c.net, nil}
+		texts := open(New(e), 1400).Texts()
+		var got []string
+		for _, s := range all {
+			if slices.Contains(texts, s) {
+				got = append(got, s)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: lines %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // exitAPI changes the main route's exit.
 type exitAPI struct {
 	*fake.Fake
@@ -700,5 +803,41 @@ func TestSiteResults(t *testing.T) {
 		if got := tt.HasText("无法访问"); got != c.want || tt.HasText("超时") {
 			t.Errorf("result %d: %q", c.ms, tt.Texts())
 		}
+	}
+}
+
+// Enter in a field of 添加网站 adds it, and what is wrong with the address is
+// said in its row, again each time.
+func TestAddSiteEnter(t *testing.T) {
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	p := New(e)
+	tt := open(p, 1400)
+	step := func() {
+		tt.Frame()
+		tt.Advance(time.Second)
+		tt.Frame()
+	}
+	p.openAdd()
+	step()
+	tt.Type("Netflix")
+	p.addURL = "netflix.com"
+	step()
+	for range 2 {
+		tt.Key(0, ui.KeyEnter)
+		step()
+		const wrong = "请输入以 http:// 或 https:// 开头的网址"
+		if !p.addOpen || !tt.HasText(wrong) {
+			t.Fatalf("open %v, %q", p.addOpen, tt.Texts())
+		}
+		tt.Type("x") // the name: the address is as it was
+		step()
+	}
+	p.addURL = "https://www.netflix.com"
+	step()
+	tt.Key(0, ui.KeyEnter)
+	step()
+	if sites := f.Settings().Sites; p.addOpen || sites[len(sites)-1].URL != "https://www.netflix.com" {
+		t.Errorf("open %v, %+v", p.addOpen, sites)
 	}
 }

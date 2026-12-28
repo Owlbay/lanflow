@@ -14,4 +14,9 @@
     <string name="lanflow_widget_status_connected">Connected</string>
     <string name="lanflow_widget_connect_vpn">Connect VPN</string>
     <string name="lanflow_widget_disconnect_vpn">Disconnect VPN</string>
+    <string name="lanflow_channel_status">Connection status</string>
+    <string name="lanflow_channel_conn">Connection lost</string>
+    <string name="lanflow_channel_subs">Subscriptions &amp; sync</string>
+    <string name="lanflow_notice_mode">Mode</string>
+    <string name="lanflow_notice_stop">Stop</string>
 </resources>

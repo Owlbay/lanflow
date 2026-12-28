@@ -205,10 +205,15 @@ func TestAccentLeavesNothingOver(t *testing.T) {
 		}
 		defer env.TryAccent("cyan", cyanAccent, cyanAccent)()
 		if n, at := limes(frame(tt)); n > 0 {
-			// The edge of a letter may mix such a color of others.
+			// The edge of a letter may mix such a color of others, and a picture
+			// have it, as 🍏 has: what opens in the second accent has them too.
 			own := 0
 			if clearType() {
-				n, at = closeLimes(tt)
+				if n, at = closeLimes(tt); n > 0 {
+					fresh := open(t)
+					frame(fresh)
+					own, _ = closeLimes(fresh)
+				}
 			} else {
 				own, _ = limes(frame(open(t)))
 			}

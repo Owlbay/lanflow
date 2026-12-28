@@ -36,10 +36,35 @@ type Config struct {
 	// UID identifies the installing user: a decimal uid on macOS, a SID
 	// string on Windows.
 	UID string `json:"uid"`
+	// Also are the cores registered beside Core (Register), at most
+	// maxCores-1 of them.
+	Also []CoreFile `json:"also,omitempty"`
 	// HelperVersion is the version of the helper that wrote the config;
 	// install refuses to replace a newer helper. Empty for configs
 	// written before it was recorded.
 	HelperVersion string `json:"helperVersion,omitempty"`
+}
+
+// CoreFile is one core the helper may run, as Core, CoreSource and SHA256
+// of Config are.
+type CoreFile struct {
+	Path   string `json:"path"`
+	Source string `json:"source"`
+	SHA256 string `json:"sha256"`
+}
+
+// maxCores is how many cores are registered at a time: the one in use and
+// the one that replaces it.
+const maxCores = 2
+
+// Cores are the registered cores, the one registered last first.
+func (c Config) Cores() []CoreFile {
+	return append([]CoreFile{{Path: c.Core, Source: c.CoreSource, SHA256: c.SHA256}}, c.Also...)
+}
+
+// sameInstallation reports whether c and o differ at most in their cores.
+func (c Config) sameInstallation(o Config) bool {
+	return c.UID == o.UID && samePath(c.DataDir, o.DataDir) && c.HelperVersion == o.HelperVersion
 }
 
 // Validate checks that the config is complete.
@@ -55,6 +80,14 @@ func (c Config) Validate() error {
 		return errors.New("配置缺少数据目录")
 	case c.UID == "":
 		return errors.New("配置缺少用户标识")
+	case len(c.Also) >= maxCores:
+		return errors.New("配置登记的内核过多")
+	}
+	for _, f := range c.Also {
+		// Beside Core, where only root/SYSTEM writes.
+		if !filepath.IsAbs(f.Path) || !samePath(filepath.Dir(f.Path), filepath.Dir(c.Core)) || !validSHA256(f.SHA256) {
+			return errors.New("配置登记的内核无效")
+		}
 	}
 	return nil
 }

@@ -2,7 +2,11 @@ package app
 
 import (
 	"encoding/base64"
+	"io"
+	"net"
+	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -113,7 +117,7 @@ func TestSaveAggregateCreatesAndUpdates(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, _ := h.store.Get(sub.ID)
-	if !strings.Contains(got.LastError, "1 个来源失败") || got.Total != 100<<30 {
+	if !strings.Contains(got.LastError, "1 个来源没有并入") || got.Total != 100<<30 {
 		t.Fatalf("after partial failure: %+v", got)
 	}
 	raw, _ = h.s.SubscriptionRaw(sub.ID)
@@ -128,11 +132,55 @@ func TestSaveAggregateCreatesAndUpdates(t *testing.T) {
 	spec, _ = h.s.AggregateSpec(sub.ID)
 	spec.Sources = spec.Sources[:1]
 	_ = h.store.SetAggregateSpec(sub.ID, spec)
-	if err := h.s.UpdateSubscription(sub.ID); err == nil || !strings.Contains(err.Error(), "聚合订阅更新失败") {
+	if err := h.s.UpdateSubscription(sub.ID); err == nil || !strings.Contains(err.Error(), "没有可用的节点") {
 		t.Fatalf("err = %v", err)
 	}
 	if after, _ := h.s.SubscriptionRaw(sub.ID); after != raw {
 		t.Fatal("content replaced by a failed update")
+	}
+}
+
+// TestAggregateFailureKeepsCause: why a link of an aggregate subscription could
+// not be downloaded is said as for one of its own, and what the library said is
+// in the details and the log, where the other sources made up for it too.
+func TestAggregateFailureKeepsCause(t *testing.T) {
+	for _, c := range []struct {
+		err      error
+		raw, why string
+	}{
+		{syscall.ECONNRESET, "connection reset", "连接被中断。"},
+		{io.ErrUnexpectedEOF, "unexpected EOF", "连接被中断。"},
+		{&net.DNSError{Err: "server misbehaving", Name: "a.example.com", IsTemporary: true}, "server misbehaving", "找不到服务器，请检查网络和地址。"},
+		{noRoute(), "no route to host", "现在没有可用的网络。"},
+	} {
+		for _, others := range []bool{false, true} {
+			h := newHarness(t, nil)
+			h.s.d.prof = downloadProf{h.prof, roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, c.err })}
+			sub, _ := h.store.Put(model.Subscription{Name: "聚合", Source: model.SourceAggregate, AutoUpdateHours: 6})
+			spec := model.AggregateSpec{Sources: []model.AggregateSource{{ID: "s1", Name: "机场", Kind: model.AggSourceURL, URL: "https://a.example.com/sub?token=secret"}}}
+			if others {
+				spec.Sources = append(spec.Sources, model.AggregateSource{ID: "s2", Kind: model.AggSourceLinks, Links: "trojan://pw@1.2.3.4:443#n1"})
+			}
+			_ = h.store.SetAggregateSpec(sub.ID, spec)
+			h.s.runAutoUpdates()
+			n, failed := h.s.standing(EvSubFailed)
+			if failed == others || failed && (n.Detail != c.why || !strings.Contains(n.Raw, c.raw)) {
+				t.Errorf("%v, others %v: failed %v, detail %q, raw %q", c.err, others, failed, n.Detail, n.Raw)
+			}
+			if cur, _ := h.store.Get(sub.ID); cur.LastError == "" || cur.SourceProblems != others || strings.Contains(cur.LastError, c.raw) {
+				t.Errorf("%v, others %v: recorded %q", c.err, others, cur.LastError)
+			}
+			logged := false
+			for _, e := range h.s.AppLogs() {
+				logged = logged || strings.Contains(e.Payload, `"机场"`) && strings.Contains(e.Payload, c.raw)
+				if strings.Contains(e.Payload, "secret") {
+					t.Errorf("the link is in the log: %s", e.Payload)
+				}
+			}
+			if !logged {
+				t.Errorf("%v, others %v: the original text is not in the log", c.err, others)
+			}
+		}
 	}
 }
 

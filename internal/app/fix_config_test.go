@@ -400,7 +400,7 @@ func TestSyncRetryBacksOff(t *testing.T) {
 	// one notice for the same refusal, however often it is retried
 	n := 0
 	for _, nt := range h.s.TakeNotices() {
-		if nt.Kind == "error" && strings.Contains(nt.Detail, "7999") {
+		if nt.Event == EvSyncRefused && strings.Contains(nt.Raw, "7999") {
 			n++
 		}
 	}
@@ -936,7 +936,7 @@ func TestAutoBackupWaitsForConfirmedServer(t *testing.T) {
 	}
 	n := 0
 	for _, nt := range h.s.TakeNotices() {
-		if nt.Detail == errWebDAVUnconfirmed.Error() {
+		if nt.Event == EvBackupPaused {
 			n++
 		}
 	}
@@ -1012,7 +1012,7 @@ func TestUpdateKeepsEditsMadeDuringDownload(t *testing.T) {
 	h.prof.mu.Lock()
 	h.prof.fetched = profile.Fetched{Data: []byte("proxies: [{name: n1}]\n"), Upload: 1, Download: 2, Total: 100, UpdateInterval: 6}
 	h.prof.mu.Unlock()
-	if err := h.s.updateOne(stale); err != nil {
+	if err := h.s.updateOne(stale, forUser); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := h.store.Get(stale.ID)
@@ -1030,7 +1030,7 @@ func TestUpdateKeepsEditsMadeDuringDownload(t *testing.T) {
 	h.prof.mu.Lock()
 	h.prof.fetchErr = errors.New("HTTP 502")
 	h.prof.mu.Unlock()
-	if err := h.s.updateOne(stale); err == nil {
+	if err := h.s.updateOne(stale, forUser); err == nil {
 		t.Fatal("no error")
 	}
 	got, _ = h.store.Get(stale.ID)
@@ -1048,7 +1048,7 @@ func TestUpdateKeepsEditsMadeDuringDownload(t *testing.T) {
 	if err := h.s.EditSubscription(relinked); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.s.updateOne(stale); !errors.Is(err, errSubChanged) {
+	if err := h.s.updateOne(stale, forUser); !errors.Is(err, errSubChanged) {
 		t.Fatalf("update from the old link: %v", err)
 	}
 	if data, _ := h.store.Content(stale.ID); strings.Contains(string(data), "old-link") {
@@ -1063,7 +1063,7 @@ func TestUpdateKeepsEditsMadeDuringDownload(t *testing.T) {
 	if err := h.store.Delete(gone.ID); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.s.updateOne(gone); err == nil {
+	if err := h.s.updateOne(gone, forUser); err == nil {
 		t.Fatal("updating a deleted subscription: no error")
 	}
 	if _, ok := h.store.Get(gone.ID); ok {

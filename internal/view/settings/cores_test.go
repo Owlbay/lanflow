@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app/fake"
+	"lanflow/internal/view/env"
 )
 
 // The 内核版本 card lists the bundled core and every installed version;
@@ -15,6 +16,7 @@ import (
 func TestCoreVersionsCard(t *testing.T) {
 	f := fake.NewInstant()
 	e, r := testEnv(f)
+	e.Shows = func(env.Page) bool { return false } // the user has left by the end
 	p := New(e)
 	tt := ui.NewTester(p.View, 1000, 900)
 	if err := tt.Click("内核"); err != nil {

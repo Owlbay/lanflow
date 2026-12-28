@@ -69,22 +69,6 @@ func infoRow(c *ui.Context, label, desc, value string) {
 	})
 }
 
-// phoneSpacer sets two groups of a pushed page further apart.
-func phoneSpacer(c *ui.Context) { ui.Box(c).Height(4) }
-
-// phoneField is a full-width field among a card's rows; password hides
-// what is typed.
-func phoneField(c *ui.Context, key, label, placeholder string, text *string, password, disabled bool) ui.Element {
-	var in ui.Element
-	ui.Box(c).Padding(12).Children(func() {
-		in = textField(c, key, label, text, placeholder, "").Disabled(disabled)
-		if password {
-			in.Password()
-		}
-	})
-	return in
-}
-
 // httpURL reports whether v is an http:// or https:// address.
 func httpURL(v string) bool {
 	return strings.HasPrefix(v, "http://") || strings.HasPrefix(v, "https://")
@@ -97,10 +81,11 @@ func httpURL(v string) bool {
 func (p *Page) phoneGeneral(c *ui.Context, s model.Settings) {
 	p.e.Kit.Section(c, "", "", func() { p.languageRows(c, s) })
 	if env.Material() {
-		p.phoneAndroidNotifyBattery(c, s)
+		p.phoneAndroidBattery(c, s)
 	} else {
-		p.captureSection(c, s)
+		p.captureSection(c, s) // without a title: not under that of another
 	}
+	p.notifySection(c, s)
 	p.dataSection(c)
 }
 
@@ -129,8 +114,8 @@ func (p *Page) phoneKernel(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 			p.save(s, "", nil)
 		})
 		// Android starts and stops the core with the VPN switch only.
-		if !env.Material() && actionRow(c, i18n.T("重启内核"), false, st.Core == model.CoreMissing || st.Core == model.CoreStarting).Clicked() {
-			e.Run(e.API.RestartCore, i18n.T("内核已重启"))
+		if !env.Material() && actionRow(c, i18n.T("重启内核"), false, st.Core != model.CoreRunning).Clicked() {
+			e.Try(i18n.T("内核没有重启"), e.RestartCore, func() { e.Toast(i18n.T("内核已重启"), false) })
 		}
 	})
 	p.phoneGeo(c, s, st.Core == model.CoreRunning)
@@ -216,7 +201,7 @@ func (p *Page) phoneGeo(c *ui.Context, s model.Settings, running bool) {
 		}
 		infoRow(c, i18n.T("上次更新"), "", geoUpdatedText(e.API.GeoDataInfo(), g.UpdatedAt))
 		if actionRow(c, i18n.T("更新地理数据库"), false, !running).Clicked() {
-			e.Run(e.API.UpdateGeoData, i18n.T("地理数据库已更新"))
+			e.Try(i18n.T("地理数据库没有更新"), e.API.UpdateGeoData, p.sayAway(i18n.T("地理数据库已更新")))
 		}
 	})
 }

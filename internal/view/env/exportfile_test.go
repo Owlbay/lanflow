@@ -24,7 +24,7 @@ func TestExportWriteFails(t *testing.T) {
 	t.Setenv("TMP", temp)
 	said := ""
 	e := &env.Env{
-		Toast:    func(msg string, bad bool) { said = msg },
+		Notify:   func(n env.Note) { said = n.Title + ": " + n.Raw },
 		SaveCopy: func(path, _ string) (string, error) { t.Errorf("handed over %s", path); return path, nil },
 	}
 	e.SetForm(env.FormPhone)
@@ -32,7 +32,7 @@ func TestExportWriteFails(t *testing.T) {
 		_ = os.WriteFile(path, []byte("half"), 0o600)
 		return errors.New("disk full")
 	}})
-	if said != "disk full" {
+	if said != "文件没有导出: disk full" {
 		t.Errorf("toast %q", said)
 	}
 	if left, err := os.ReadDir(temp); err != nil || len(left) > 0 {

@@ -89,7 +89,7 @@ func TestTabletSettingsFit(t *testing.T) {
 						t.Fatal(err)
 					}
 					settlePhone(tt)
-					if _, ok := tt.AccessByRole(ui.RoleButton, i18n.T("使用文件中的配置")); !ok {
+					if _, ok := tt.AccessByRole(ui.RoleRadio, i18n.T("使用文件中的配置")); !ok {
 						t.Fatalf("no dialog: %q", tt.Texts())
 					}
 				}
@@ -249,8 +249,10 @@ func insideDialog(t *testing.T, all []ui.AccessInfo, lang string) {
 		t.Fatal("no dialog")
 	}
 	d := all[i].Bounds
-	for _, name := range []string{"预览差异", "取消", "用本机配置覆盖文件", "使用文件中的配置"} {
-		j := slices.IndexFunc(all, func(a ui.AccessInfo) bool { return a.Role == ui.RoleButton && a.Name == i18n.T(name) })
+	for _, name := range []string{"预览差异", "取消", "继续|授权", "用本机配置覆盖文件", "使用文件中的配置"} {
+		j := slices.IndexFunc(all, func(a ui.AccessInfo) bool {
+			return (a.Role == ui.RoleButton || a.Role == ui.RoleRadio) && a.Name == i18n.T(name)
+		})
 		if j < 0 {
 			t.Errorf("%s: the dialog has no %s", lang, name)
 		} else if b := all[j].Bounds; b.X < d.X || b.X+b.W > d.X+d.W {

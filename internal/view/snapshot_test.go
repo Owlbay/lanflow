@@ -50,7 +50,10 @@ var snapshots = slices.Concat(
 	statsSnapshots,
 	probeSnapshots,
 	settingsSnapshots,
+	keySnapshots,
 	shellSnapshots,
+	noteSnapshots,
+	messagesSnapshots,
 	moreSnapshots,
 )
 
@@ -251,7 +254,7 @@ func TestSnapshots(t *testing.T) {
 func TestTabletSnapshots(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	mobile.SetLook(mobile.Cupertino)
-	list := slices.DeleteFunc(slices.Clone(snapshots), func(sh snapshot) bool { return sh.desktop })
+	list := slices.DeleteFunc(slices.Concat(snapshots, vpnSnapshots), func(sh snapshot) bool { return sh.desktop })
 	sizes := []snapWindow{{"tablet", 1180, 820}, {"tablet-portrait", 820, 1180}, {"tablet-mini", 744, 1133}}
 	writeSnapshots(t, list, sizes, func(sz snapWindow) (*fake.Fake, *Shell, *ui.Tester) {
 		return newTabletTest(t, sz.w, sz.h)

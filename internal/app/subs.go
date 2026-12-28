@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -20,6 +21,7 @@ import (
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/netx"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/profile"
 )
 
@@ -169,6 +171,22 @@ func (s *Service) timeoutAdvice(err error, viaProxy bool) error {
 	return fmt.Errorf(i18n.T("%w。请检查网络，若订阅需要代理才能访问，请打开「通过代理下载」后重试"), err)
 }
 
+// stillUsing adds to err, the failed download of a subscription that has content,
+// what holds now and what is left to do. err says itself that a download failed;
+// only one that timed out does not say to try again.
+func (s *Service) stillUsing(err error, viaProxy bool) error {
+	timeout, proxy := errors.Is(err, profile.ErrTimeout), !viaProxy && s.running()
+	switch {
+	case timeout && proxy:
+		return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。可稍后重试，或在编辑中开启“通过代理更新”。"), err)
+	case timeout:
+		return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。可稍后重试。"), err)
+	case proxy:
+		return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。可在编辑中开启“通过代理更新”。"), err)
+	}
+	return fmt.Errorf(i18n.T("%w。仍在使用上次的配置。"), err)
+}
+
 // tryBeginUpdating atomically claims id as updating if no update for id is
 // currently in flight. Returns false when another update for id is running.
 func (s *Service) tryBeginUpdating(id string) bool {
@@ -270,7 +288,7 @@ func abs(n int) int {
 func applyFetched(sub *model.Subscription, f profile.Fetched, now time.Time) {
 	sub.Upload, sub.Download, sub.Total, sub.Expire = f.Upload, f.Download, f.Total, f.Expire
 	sub.UpdatedAt = now
-	sub.LastError = ""
+	sub.LastError, sub.SourceProblems = "", false
 	sub.ETag = f.ETag
 	sub.LastModified = f.LastModified
 	if len(f.Data) > 0 {
@@ -285,7 +303,7 @@ func applyFetched(sub *model.Subscription, f profile.Fetched, now time.Time) {
 // preserving ETag/LastModified/usage info unless the 304 response refreshed them.
 func applyNotModified(sub *model.Subscription, f profile.Fetched, now time.Time) {
 	sub.UpdatedAt = now
-	sub.LastError = ""
+	sub.LastError, sub.SourceProblems = "", false
 	if f.ETag != "" {
 		sub.ETag = f.ETag
 	}
@@ -301,8 +319,8 @@ func applyNotModified(sub *model.Subscription, f profile.Fetched, now time.Time)
 }
 
 // ErrInvalidConfig marks an update whose new content failed the core's
-// validation: the stored config is unchanged and an "invalid-config" notice
-// (the §6.3 dialog) has been raised, so the UI need not toast the error.
+// validation: the stored config is unchanged. Told says whether a notice
+// (EvSubInvalid) has it already.
 var ErrInvalidConfig = i18n.Error("配置未通过校验")
 
 // setImportPhase publishes where a running import is (Status.ImportPhase),
@@ -325,13 +343,19 @@ func (s *Service) ImportSubscriptionURL(rawURL, name, userAgent string, viaProxy
 	if err := netx.ValidateURL(u, s.fetchSafeOptions()); err != nil {
 		return model.Subscription{}, fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
 	}
+	if err := s.needKey(); err != nil {
+		return model.Subscription{}, err
+	}
 	s.setImportPhase(model.ImportDownloading)
 	defer s.setImportPhase("")
 	ctx, cancel := s.svcCtx(defaultSubTimeout)
 	defer cancel()
 	f, err := s.d.prof.Fetch(ctx, s.fetchClient(viaProxy, defaultSubTimeout), rawURL, userAgent)
 	if err != nil {
-		return model.Subscription{}, fmt.Errorf(i18n.T("下载订阅失败：%v"), s.timeoutAdvice(err, viaProxy))
+		if lan := s.localNetwork(err, rawURL, viaProxy && s.running()); lan != err {
+			return model.Subscription{}, lan
+		}
+		return model.Subscription{}, s.timeoutAdvice(err, viaProxy) // already says 下载失败 / 下载超时
 	}
 	s.setImportPhase(model.ImportValidating)
 	if err := s.d.prof.CheckYAML(f.Data); err != nil {
@@ -397,7 +421,7 @@ func (s *Service) finishImport(sub model.Subscription, use bool) (model.Subscrip
 		use = true
 	}
 	if use {
-		if switched, err := s.useSubscription(sub.ID); err != nil && !switched {
+		if switched, err := s.useSubscription(sub.ID, forCaller); err != nil && !switched {
 			_ = s.d.store.Delete(sub.ID)
 			s.refreshStore(TopicSubs)
 			return model.Subscription{}, err
@@ -434,25 +458,74 @@ func (s *Service) validateStored(id string) error {
 // switches to it; the core is reloaded (or started when this is the first
 // subscription). On failure the current subscription stays.
 func (s *Service) UseSubscription(id string) error {
-	_, err := s.useSubscription(id)
+	_, err := s.useSubscription(id, forUser)
 	return err
+}
+
+// subAsker is who wants a subscription used or updated: whether content that
+// does not work is told, and how.
+type subAsker int
+
+const (
+	forUser    subAsker = iota // the user, just now: a dialog, and an error that is told (AsTold)
+	forLanflow                 // Lanflow by itself: a card
+	forCaller                  // the caller says it in its own words
+	forRule                    // Lanflow by itself, and the caller says it
+)
+
+// itself is whether nobody asked: prepared.itself.
+func (by subAsker) itself() bool { return by == forLanflow || by == forRule }
+
+// tellInvalid says that the content of sub does not work, and returns err as
+// what the caller returns.
+func (s *Service) tellInvalid(sub model.Subscription, detail string, err error, by subAsker) error {
+	if by == forCaller || by == forRule || heldBack(err) { // the content is not to blame
+		return err
+	}
+	n := NewNotice(EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", sub.Name), detail).About(sub.ID)
+	n.Raw = err.Error()
+	if by == forUser {
+		n.Form = FormDialog
+	}
+	s.Raise(n)
+	return asToldBy(n, err)
 }
 
 // useSubscription is UseSubscription; switched is whether id is the current
 // subscription now. With an error that is so when the first subscription is
 // in use but the core did not start with it.
-func (s *Service) useSubscription(id string) (switched bool, err error) {
+func (s *Service) useSubscription(id string, by subAsker) (switched bool, err error) {
 	label := s.subLabel(id)
-	defer func() { s.logOp("use subscription "+label, err) }()
+	already := false
+	defer func() {
+		s.logOp("use subscription "+label, err)
+		if !switched {
+			return
+		}
+		s.SettleAbout(UntilWiFiSettled, id)
+		// That it works says nothing of new content an update refused: what
+		// is stored, and was checked, is the content before that.
+		if sub, ok := s.d.store.Get(id); ok && !already && err == nil && !updateFailed(sub) {
+			s.SettleAbout(UntilSubValid, id)
+		}
+	}()
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	if by == forUser {
+		defer s.byUser()()
+	}
 	sub, ok := s.d.store.Get(id)
 	if !ok {
 		return false, errors.New(i18n.T("订阅不存在，可能已被删除。"))
 	}
 	prev, hadPrev := s.d.store.Current()
 	if hadPrev && prev.ID == id {
+		already = true
 		return true, nil
+	}
+	kept := ""
+	if hadPrev {
+		kept = i18n.Tf("仍在使用「%s」。", prev.Name)
 	}
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -460,14 +533,13 @@ func (s *Service) useSubscription(id string) (switched bool, err error) {
 	s.mu.Unlock()
 	var p prepared
 	if bin != "" {
-		if p, err = s.prepare(composeArgs{subID: id}); err != nil {
+		if p, err = s.prepare(composeArgs{subID: id, itself: by.itself(), says: by == forRule}); err != nil {
 			detail := err.Error()
 			msg := fmt.Sprintf(i18n.T("「%s」的配置未通过校验"), sub.Name)
 			if hadPrev {
 				msg += fmt.Sprintf(i18n.T("，已继续使用「%s」"), prev.Name)
 			}
-			s.notify(Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: msg + i18n.T("。") + "\n" + detail, Subject: id})
-			return false, fmt.Errorf(i18n.T("%s：%s"), msg, detail)
+			return false, s.tellInvalid(sub, kept, fmt.Errorf(i18n.T("%s：%s"), msg, detail), by)
 		}
 	}
 	if err := s.d.store.SetCurrent(id); err != nil {
@@ -477,7 +549,7 @@ func (s *Service) useSubscription(id string) (switched bool, err error) {
 	s.refreshStore(TopicSubs)
 	if !running {
 		p.discard() // a stopped core composes afresh when it starts
-		if !hadPrev && !onAndroid() {
+		if !hadPrev && s.mayStartItself(startFirst) {
 			// first subscription: start the core; the system proxy stays off
 			return true, s.startLocked()
 		}
@@ -488,30 +560,40 @@ func (s *Service) useSubscription(id string) (switched bool, err error) {
 		// without composing and validating a second time.
 		err = s.reloadPrepared(p)
 	} else {
-		err = s.reloadLocked()
+		err = s.reloadForLocked(by.itself())
 	}
 	if err != nil {
 		// Back to the one before, or to none (the core ran on manual nodes).
 		_ = s.d.store.SetCurrent(prev.ID)
 		s.refreshStore(TopicSubs)
-		s.notify(Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: err.Error(), Subject: id})
-		return false, err
+		return false, s.tellInvalid(sub, s.afterChange(err, kept), err, by)
 	}
 	return true, nil
 }
 
 // UpdateSubscription re-downloads one subscription. If another update for id
 // is already in flight it returns nil without duplicating the work.
-func (s *Service) UpdateSubscription(id string) (err error) {
+func (s *Service) UpdateSubscription(id string) error {
+	err := s.updateSubForUser(id)
+	if err == nil {
+		s.settleSubs()
+	}
+	return err
+}
+
+// updateSubForUser is UpdateSubscription without settleSubs, for one of many.
+func (s *Service) updateSubForUser(id string) (err error) {
 	label := s.subLabel(id)
 	defer func() { s.logOp("update subscription "+label, err) }()
-	_, err = s.updateSubClaimed(id)
+	_, err = s.updateSubClaimed(id, forUser)
 	return err
 }
 
 // updateSubClaimed runs an update for id if no update for id is already in
 // flight. claimed is false (with err == nil) when another update owns id.
-func (s *Service) updateSubClaimed(id string) (claimed bool, err error) {
+// The caller calls settleSubs after it, once for all it updates: the notice
+// that names the failing ones would be raised anew for each that recovers.
+func (s *Service) updateSubClaimed(id string, by subAsker) (claimed bool, err error) {
 	sub, ok := s.d.store.Get(id)
 	if !ok {
 		return false, errors.New(i18n.T("订阅不存在，可能已被删除。"))
@@ -520,13 +602,19 @@ func (s *Service) updateSubClaimed(id string) (claimed bool, err error) {
 		return false, nil
 	}
 	defer s.endUpdating(id)
-	err = s.updateOne(sub)
+	err = s.updateOne(sub, by)
 	if err == nil {
+		s.SettleAbout(UntilSubValid, id)
 		// it has new content: no longer waiting for the data bundle's
 		// (specs/sync-use-saved-content, decision 7)
 		s.endContentWait(id)
 	}
 	s.refreshStore(TopicSubs)
+	if err == nil {
+		s.mu.Lock()
+		delete(s.state.autoFail, id)
+		s.mu.Unlock()
+	}
 	return true, err
 }
 
@@ -558,10 +646,12 @@ func (s *Service) mergeSub(id string, fn func(*model.Subscription)) (model.Subsc
 // passes validation. sub is the record as it was when the update began:
 // it says where to download from, and only what the download found out
 // is merged into the stored record afterwards (mergeSub).
-func (s *Service) updateOne(sub model.Subscription) error {
+func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 	id := sub.ID
 	fail := func(err error) error {
-		_, _ = s.mergeSub(id, func(cur *model.Subscription) { cur.LastError = err.Error() })
+		_, _ = s.mergeSub(id, func(cur *model.Subscription) {
+			cur.LastError, cur.SourceProblems = err.Error(), false
+		})
 		return err
 	}
 	var data []byte
@@ -570,7 +660,7 @@ func (s *Service) updateOne(sub model.Subscription) error {
 	switch sub.Source {
 	case urlSubscriptionK:
 		if sub.URL == "" && s.linkLocked(id) {
-			return errVaultLocked
+			return s.whyLocked()
 		}
 		if sub.URL == "" {
 			return errNeedsURL // nothing to download until the user enters the link (configsync.go)
@@ -590,11 +680,10 @@ func (s *Service) updateOne(sub model.Subscription) error {
 		f, err := s.fetchSub(ctx, s.fetchClient(sub.ViaProxy, timeout), sub.URL, opts)
 		cancel()
 		if err != nil {
-			hint := i18n.T("可稍后重试")
-			if !sub.ViaProxy && s.running() {
-				hint += i18n.T("，或在编辑中开启“通过代理更新”")
+			if lan := s.localNetwork(err, sub.URL, sub.ViaProxy && s.running()); lan != err {
+				return fail(lan)
 			}
-			return fail(fmt.Errorf(i18n.T("订阅更新失败：%v。仍在使用上次的配置。%s。"), err, hint))
+			return fail(s.stillUsing(err, sub.ViaProxy))
 		}
 		now := s.d.now()
 		if f.NotModified {
@@ -626,16 +715,16 @@ func (s *Service) updateOne(sub model.Subscription) error {
 		hash := contentSHA256(d)
 		now := s.d.now()
 		merge = func(cur *model.Subscription) {
-			cur.UpdatedAt, cur.LastError = now, ""
+			cur.UpdatedAt, cur.LastError, cur.SourceProblems = now, "", false
 			cur.ContentHash = hash
 		}
 	case model.SourceAggregate:
 		if s.aggregateLocked(id) {
-			return errAggregateLocked
+			return s.aggregateError()
 		}
 		d, pv, err := s.buildAggregate(sub)
 		if err != nil {
-			return fail(fmt.Errorf(i18n.T("聚合订阅更新失败：%v。仍在使用上次的配置。"), err))
+			return fail(fmt.Errorf(i18n.T("%w。仍在使用上次的配置。"), &aggregateFailure{errors.New(noStop(err.Error())), err}))
 		}
 		data = d
 		hash := contentSHA256(d)
@@ -692,13 +781,13 @@ func (s *Service) updateOne(sub model.Subscription) error {
 	var p prepared
 	if bin != "" {
 		var err error
-		if p, err = s.prepare(composeArgs{subID: id, content: data}); err != nil {
-			// §6.3: the dialog, not a toast; the stored content is unchanged.
-			msg := fmt.Sprintf(i18n.T("「%s」更新后的配置未通过校验，仍在使用上次的配置"), cur.Name)
-			s.notify(Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: msg + i18n.T("。") + "\n" + err.Error(), Subject: id})
-			return fail(fmt.Errorf(i18n.T("「%s」更新后的%w：%v。仍在使用上次的配置。"), cur.Name, ErrInvalidConfig, err))
+		if p, err = s.prepare(composeArgs{subID: id, content: data, itself: by.itself()}); err != nil {
+			// the stored content is unchanged
+			err = fail(fmt.Errorf(i18n.T("「%s」更新后的%w：%v。仍在使用上次的配置。"), cur.Name, ErrInvalidConfig, err))
+			return s.tellInvalid(cur, i18n.T("仍在使用上次的内容。"), err, by)
 		}
 	}
+	was, werr := s.d.store.Content(id)
 	if err := s.d.store.SetContent(id, data); err != nil {
 		p.discard()
 		return fail(fmt.Errorf(i18n.T("保存订阅内容失败：%v"), err))
@@ -716,7 +805,21 @@ func (s *Service) updateOne(sub model.Subscription) error {
 	if p.tmp != "" {
 		err = s.reloadPrepared(p)
 	} else {
-		err = s.reloadLocked()
+		err = s.reloadForLocked(by.itself())
+	}
+	// Else each change of anything would start the VPN again. What the server
+	// says beside the content (the traffic, say) is kept.
+	if takenBack(err) && werr == nil {
+		uerr := s.d.store.SetContent(id, was)
+		_, merr := s.mergeSub(id, func(now *model.Subscription) {
+			now.UpdatedAt, now.ETag, now.LastModified, now.ContentHash = cur.UpdatedAt, cur.ETag, cur.LastModified, cur.ContentHash
+		})
+		if uerr = errors.Join(uerr, merr); uerr != nil {
+			s.alog.Warnf("take the subscription's new content back: %v", uerr)
+		}
+	}
+	if heldBack(err) {
+		return err
 	}
 	if err != nil {
 		return fail(err)
@@ -727,7 +830,8 @@ func (s *Service) updateOne(sub model.Subscription) error {
 // UpdateAllSubscriptions updates every URL subscription in bounded parallel
 // (Phase 1), then waits for Phase 1 to finish before updating every aggregate
 // subscription in bounded parallel (Phase 2, because aggregates may read URL
-// subscriptions' stored content).
+// subscriptions' stored content). While one of them waits for the keychain it
+// returns an AuthError, whatever became of the others.
 func (s *Service) UpdateAllSubscriptions() error {
 	list := s.d.store.List()
 	var urlSubs, aggSubs []model.Subscription
@@ -743,9 +847,17 @@ func (s *Service) UpdateAllSubscriptions() error {
 	if total == 0 {
 		return nil
 	}
+	if slices.ContainsFunc(list, s.subLocked) {
+		if err := s.keyWanted(); err != nil {
+			return err
+		}
+	}
 	s.setSubsUpdateProgress(0, total)
 	defer s.setSubsUpdateProgress(0, 0)
+	defer s.settleSubs()
 
+	told := true   // every failure, by a notice of its own
+	var held error // of keyWanted
 	runPhase := func(subs []model.Subscription) []string {
 		if len(subs) == 0 {
 			return nil
@@ -760,14 +872,17 @@ func (s *Service) UpdateAllSubscriptions() error {
 				defer wg.Done()
 				defer func() { <-sem }()
 				defer s.advanceSubsUpdateProgress()
-				errs[i] = s.UpdateSubscription(sub.ID)
+				errs[i] = s.updateSubForUser(sub.ID)
 			}(i, sub)
 		}
 		wg.Wait()
 		var failed []string
 		for i, err := range errs {
-			if err != nil {
+			if heldBack(err) {
+				held = err
+			} else if err != nil {
 				failed = append(failed, subs[i].Name)
+				told = told && Told(err)
 			}
 		}
 		return failed
@@ -776,8 +891,15 @@ func (s *Service) UpdateAllSubscriptions() error {
 	var failed []string
 	failed = append(failed, runPhase(urlSubs)...)
 	failed = append(failed, runPhase(aggSubs)...)
+	if held != nil {
+		return held // the user is asked, and all are updated again
+	}
 	if len(failed) > 0 {
-		return fmt.Errorf(i18n.T("以下订阅更新失败：%s。详情见订阅列表。"), strings.Join(failed, i18n.T("、")))
+		err := fmt.Errorf(i18n.T("以下订阅更新失败：%s。详情见订阅列表。"), strings.Join(failed, i18n.T("、")))
+		if told && len(failed) == 1 {
+			return AsTold(err)
+		}
+		return err // of several, the dialogs replace one another: this names them all
 	}
 	return nil
 }
@@ -815,9 +937,11 @@ func (s *Service) autoUpdateLoop() {
 // whose UpdatedAt does not move on failure: without it a failing update
 // would be retried (and notified) on every 10-minute tick.
 type autoUpdateFailure struct {
+	first       time.Time // when it began to fail
 	lastAttempt time.Time
 	failures    int    // consecutive failures
-	notified    string // the error last raised as a system notification
+	lastErr     string // of the last one: the same again is not reported again
+	staleTold   bool   // the user was told that it lasts (tellStaleSubs)
 }
 
 // autoRetryMin is the first wait after a failed automatic update; it
@@ -837,15 +961,35 @@ func retryAfter(n int, interval time.Duration) time.Duration {
 	return d
 }
 
+// subLocked reports whether what sub is downloaded from cannot be read.
+func (s *Service) subLocked(sub model.Subscription) bool {
+	return sub.Source == urlSubscriptionK && sub.URL == "" && s.linkLocked(sub.ID) ||
+		sub.Source == model.SourceAggregate && s.aggregateLocked(sub.ID)
+}
+
+// holdUpdate notes that the automatic update of the subscription waits for the
+// keychain (keyInUse).
+func (s *Service) holdUpdate(id string, now time.Time) {
+	s.mu.Lock()
+	delete(s.state.autoFail, id)
+	if s.state.autoHeld == nil {
+		s.state.autoHeld = map[string]time.Time{}
+	}
+	s.state.autoHeld[id] = now
+	s.mu.Unlock()
+	s.skipped(string(perm.Keychain))
+}
+
 // runAutoUpdates updates the subscriptions whose interval has elapsed and
-// reports failures as notices: once per distinct error, retrying with an
-// exponential backoff (at least an hour) rather than on every tick.
+// reports failures as notices, retrying with an exponential backoff (at
+// least an hour) rather than on every tick. A failure is only kept, as the
+// next try mostly works; one that lasts staleAfter is told.
 func (s *Service) runAutoUpdates() {
 	now := s.d.now()
 	list := s.d.store.List()
 	ordered := make([]model.Subscription, 0, len(list))
 	for _, sub := range list {
-		if sub.Source == urlSubscriptionK && sub.URL != "" {
+		if sub.Source == urlSubscriptionK && (sub.URL != "" || s.linkLocked(sub.ID)) {
 			ordered = append(ordered, sub)
 		}
 	}
@@ -854,6 +998,9 @@ func (s *Service) runAutoUpdates() {
 			ordered = append(ordered, sub)
 		}
 	}
+	var names, reasons []string // what this run could not update and has not told
+	var cause error
+	repeated := true // all of them failed the same way before
 	for _, sub := range ordered {
 		if sub.AutoUpdateHours <= 0 || s.contentWaiting(sub.ID) {
 			continue // off, or waiting for its content from the data bundle
@@ -864,40 +1011,220 @@ func (s *Service) runAutoUpdates() {
 		}
 		s.mu.Lock()
 		f, failed := s.state.autoFail[sub.ID]
+		heldAt, held := s.state.autoHeld[sub.ID]
 		s.mu.Unlock()
+		if held && now.Sub(heldAt) < interval && s.running() && s.ranLayers().only {
+			continue
+		}
 		if failed && now.Sub(f.lastAttempt) < retryAfter(f.failures, interval) {
 			continue
 		}
 		if s.rootCtx.Err() != nil {
 			return
 		}
+		if s.subLocked(sub) {
+			if s.keyWanted() != nil {
+				s.holdUpdate(sub.ID, now)
+			}
+			continue // else the page of the subscriptions says what to enter again
+		}
 		s.alog.Infof("subscription %q due for its %dh auto update", sub.Name, sub.AutoUpdateHours)
-		claimed, err := s.updateSubClaimed(sub.ID)
+		claimed, err := s.updateSubClaimed(sub.ID, forLanflow)
 		if !claimed && err == nil {
 			continue // another update for this subscription is already in flight
+		}
+		if heldBack(err) {
+			s.holdUpdate(sub.ID, now)
+			if !held { // once
+				s.alog.Infof("subscription %q: its new content waits for the keychain", sub.Name)
+			}
+			continue
 		}
 		s.mu.Lock()
 		if err == nil {
 			delete(s.state.autoFail, sub.ID)
+			delete(s.state.autoHeld, sub.ID)
 			s.mu.Unlock()
 			continue
 		}
 		if s.state.autoFail == nil {
 			s.state.autoFail = map[string]autoUpdateFailure{}
 		}
-		f = s.state.autoFail[sub.ID]
+		f, failing := s.state.autoFail[sub.ID]
+		if !failing {
+			f.first = s.failingSince(sub, now)
+			f.staleTold = s.toldStaleBefore(sub.ID)
+		}
 		f.lastAttempt = now
 		f.failures++
-		repeat := f.notified == err.Error()
-		f.notified = err.Error()
+		repeat := f.lastErr == err.Error()
+		f.lastErr = err.Error()
 		s.state.autoFail[sub.ID] = f
 		s.mu.Unlock()
 		if repeat {
 			s.alog.Warnf("subscription %q auto update failed again (%d in a row): %v", sub.Name, f.failures, err)
+		}
+		if !Told(err) {
+			names, reasons, cause = append(names, sub.Name), append(reasons, errorText(err)), err
+			repeated = repeated && repeat
+		}
+	}
+	if len(names) > 0 {
+		n := NewNotice(EvSubFailed, updateFailedTitle(names), "")
+		if len(names) == 1 {
+			n.Detail = Reason(cause)
+		}
+		n.Raw = strings.Join(reasons, "\n")
+		// Which ones were due differs from run to run, and Raw with it.
+		s.raise(n, &repeated)
+	}
+	s.settleSubs()
+}
+
+// updateFailed reports whether the last update of sub failed. Sources of an
+// aggregate that failed do not count: the rest was updated.
+func updateFailed(sub model.Subscription) bool { return sub.LastError != "" && !sub.SourceProblems }
+
+// updatesItself reports whether runAutoUpdates updates sub when it is due.
+func updatesItself(sub model.Subscription) bool {
+	return sub.AutoUpdateHours > 0 &&
+		(sub.Source == urlSubscriptionK && sub.URL != "" || sub.Source == model.SourceAggregate)
+}
+
+// failingSince is when sub, which failed to update now, began to: a run
+// before this one may have seen it already (resumeNotices), but not before
+// the last update that succeeded.
+func (s *Service) failingSince(sub model.Subscription, now time.Time) time.Time {
+	if !updateFailed(sub) {
+		return now
+	}
+	since := now
+	st := &s.notes
+	st.mu.Lock()
+	for _, n := range st.live {
+		about := n.Event == EvSubFailed || n.Event == EvSubStale || n.Event == EvSubInvalid && n.Subject == sub.ID
+		if about && n.Since.Before(s.started) && n.Since.Before(since) {
+			since = n.Since
+		}
+	}
+	st.mu.Unlock()
+	if since.Before(sub.UpdatedAt) {
+		return sub.UpdatedAt
+	}
+	return since
+}
+
+// toldStaleBefore reports whether the previous run told the user of the
+// subscription id that it fails for a day, by a notice that still stands.
+func (s *Service) toldStaleBefore(id string) bool {
+	n, ok := s.standing(EvSubStale)
+	return ok && n.Since.Before(s.started) && slices.Contains(n.Subjects, id)
+}
+
+func updateFailedTitle(names []string) string {
+	if len(names) == 1 {
+		return i18n.Tf("「%s」更新失败", names[0])
+	}
+	return i18n.Tn(len(names), "%d 个订阅更新失败", len(names))
+}
+
+// tellStaleSubs keeps the notice about the subscriptions whose automatic
+// update has failed for staleAfter, for whatever reason: the user is told
+// once of each, and the notice names those that still fail. With none left
+// it goes, while the one of shorter failures (EvSubFailed) stays.
+// subNoticeMu must be held.
+func (s *Service) tellStaleSubs(now time.Time) {
+	list := s.d.store.List()
+	old, stood := s.standing(EvSubStale)
+	var names, reasons, ids []string
+	fresh := false
+	s.mu.Lock()
+	for _, sub := range list {
+		if !updatesItself(sub) {
 			continue
 		}
-		s.notify(Notice{Kind: "error", Title: fmt.Sprintf(i18n.T("订阅「%s」自动更新失败"), sub.Name), Detail: err.Error(), Subject: sub.ID, System: true})
+		f, failing := s.state.autoFail[sub.ID]
+		if !failing {
+			if updateFailed(sub) && now.Sub(sub.UpdatedAt) >= time.Duration(sub.AutoUpdateHours)*time.Hour {
+				// It failed in the previous run and is tried again soon:
+				// until then nobody knows whether the notice is about it.
+				s.mu.Unlock()
+				return
+			}
+			continue
+		}
+		if now.Sub(f.first) >= staleAfter {
+			names, reasons, ids = append(names, sub.Name), append(reasons, f.lastErr), append(ids, sub.ID)
+			fresh = fresh || !f.staleTold
+		}
 	}
+	for _, id := range ids {
+		f := s.state.autoFail[id]
+		f.staleTold = true
+		s.state.autoFail[id] = f
+	}
+	s.mu.Unlock()
+	if len(ids) > 0 {
+		title := updateFailedTitle(names)
+		if stood && !fresh && old.Title == title {
+			return
+		}
+		n := NewNotice(EvSubStale, title, i18n.T("超过 24 小时没有更新，仍在使用上次的内容。"))
+		n.Raw = strings.Join(reasons, "\n")
+		n.Subjects = ids
+		if fresh {
+			s.settleStale() // a new notice, not one more of the old
+		} else {
+			n.System = false // fewer than the user was told of
+		}
+		reported := true // with EvSubFailed or EvSubInvalid
+		s.raise(n, &reported)
+		return
+	}
+	s.settleStale()
+}
+
+func (s *Service) settleStale() {
+	s.emitNotices(s.settle(func(n Notice) bool { return n.Event == EvSubStale }, false))
+}
+
+// settleSubs brings the notices about subscriptions up to date: it forgets
+// the failures of those that are no longer updated automatically, withdraws
+// what is about deleted ones, and, once every one that is updated
+// automatically has been, what says that some failed. One at a time: several
+// updates end at once, and what one of them read must not be told after
+// another has withdrawn it.
+func (s *Service) settleSubs() {
+	s.subNoticeMu.Lock()
+	defer s.subNoticeMu.Unlock()
+	s.emitNotices(s.settle(func(n Notice) bool {
+		if n.Until() != UntilSubValid {
+			return false
+		}
+		_, ok := s.d.store.Get(n.Subject)
+		return !ok
+	}, false))
+	auto := map[string]bool{}
+	fine := true
+	for _, sub := range s.d.store.List() {
+		if updatesItself(sub) {
+			auto[sub.ID] = true
+			fine = fine && !updateFailed(sub)
+		}
+	}
+	s.mu.Lock()
+	for id := range s.state.autoFail {
+		if !auto[id] {
+			delete(s.state.autoFail, id)
+		}
+	}
+	fine = fine && len(s.state.autoFail) == 0
+	s.mu.Unlock()
+	if fine {
+		s.Settle(UntilSubsUpdated)
+		return
+	}
+	s.tellStaleSubs(s.d.now())
 }
 
 // EditSubscription updates name, URL, auto update, User-Agent, via-proxy,
@@ -923,6 +1250,11 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 		}
 		if err := netx.ValidateURL(p, s.fetchSafeOptions()); err != nil {
 			return fmt.Errorf(i18n.T("订阅链接被安全策略拦截：%v"), err)
+		}
+		if u != sub.URL {
+			if err := s.needKey(fillsLink + sub.ID); err != nil {
+				return err
+			}
 		}
 		newURL = u
 	}
@@ -951,6 +1283,7 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 			return fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
 		}
 		s.refreshStore(TopicSubs)
+		s.settleSubs() // its automatic update may be off now
 		return nil
 	}
 	s.opMu.Lock()
@@ -960,6 +1293,7 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 	s.mu.Unlock()
 	cur, hasCur := s.d.store.Current()
 	affects := hasCur && cur.ID == sub.ID
+	was, _ := s.d.store.Get(sub.ID)
 	var p prepared
 	if bin != "" {
 		var err error
@@ -972,14 +1306,24 @@ func (s *Service) EditSubscription(in model.Subscription) error {
 		return fmt.Errorf(i18n.T("保存订阅失败：%v"), err)
 	}
 	s.refreshStore(TopicSubs, TopicSettings)
+	s.settleSubs()
+	var err error
 	switch {
 	case affects && p.tmp != "":
-		return s.reloadPrepared(p) // p composes the stored selection
+		err = s.reloadPrepared(p) // p composes the stored selection
 	case affects:
-		return s.reloadLocked()
+		err = s.reloadLocked()
+	default:
+		p.discard()
 	}
-	p.discard()
-	return nil
+	if takenBack(err) {
+		if _, merr := s.mergeSub(sub.ID, func(now *model.Subscription) { *now = was }); merr != nil {
+			s.alog.Warnf("take the change of the subscription back: %v", merr)
+		}
+		s.refreshStore(TopicSubs, TopicSettings)
+		s.settleSubs()
+	}
+	return err
 }
 
 // cleanSelection keeps the IDs of list in ids, without duplicates, in the
@@ -1028,6 +1372,9 @@ func (s *Service) DeleteSubscription(id string) (err error) {
 		s.forgetLinkSecret(id) // its keychain:sub-<id> reference leaves the file too
 	}
 	s.refreshStore(TopicSubs, TopicSettings)
+	s.SettleAbout(UntilSubValid, id)
+	s.SettleAbout(UntilWiFiSettled, id)
+	s.settleSubs()
 	return nil
 }
 

@@ -68,7 +68,7 @@ func exitRow(id string) (name, what string) {
 func (s state) exitGroup() group {
 	rep := s.ip
 	name := i18n.T("出口 IP")
-	g := group{id: groupExit, title: name + " · " + targetLabel(s.target), name: name, summary: i18n.T("未检测"),
+	g := group{id: groupExit, title: name + " · " + s.label, name: name, summary: i18n.T("未检测"),
 		running: rep.Running, blocked: !s.reachable(), checked: s.hasIP && (len(rep.Addresses) > 0 || !rep.Running)}
 	if !rep.CheckedAt.IsZero() {
 		g.at = rep.CheckedAt.Format(reportTime)

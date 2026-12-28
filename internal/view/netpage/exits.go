@@ -1,8 +1,10 @@
 package netpage
 
 import (
+	"strings"
 	"time"
 
+	"github.com/egoist/mygo/transfer"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
@@ -16,12 +18,12 @@ import (
 // (RefreshNetwork also re-measures the main exit), then the sites.
 func (p *Page) retest() {
 	e := p.e
-	e.Run(func() error {
+	e.Try(i18n.T("没能重新检测"), func() error {
 		if err := e.API.RefreshNetwork(); err != nil {
 			return err
 		}
 		return e.API.TestSites()
-	}, "")
+	}, nil)
 }
 
 // noAddress is what a card shows in place of its address, and why.
@@ -30,12 +32,74 @@ func noAddress(c *ui.Context, address, why string, col ui.Color) {
 	env.Text(c, env.TextCaption, why).TextColor(col)
 }
 
+// address is a card's IP address, whole in one line: smaller where the card is
+// too narrow for it, as with enlarged text. An IPv6 address that would come out
+// smaller than the body text takes two lines, broken after a colon; a copy of
+// them is the address still.
+func address(c *ui.Context, ip string) ui.Element {
+	usual, weight := env.TextStyle(c, env.TextNumber)
+	least, _ := env.TextStyle(c, env.TextBody)
+	fit := func(room float32, lines ...string) float32 {
+		for size := usual; ; {
+			var widest float32
+			for _, s := range lines {
+				w, _ := c.MeasureText(0, ui.Span{Text: s, Size: size, Weight: weight, Features: "tnum"})
+				widest = max(widest, w)
+			}
+			if widest < room || size <= 1 {
+				return size
+			}
+			// A step at least: Linux has letters of whole pixels, no narrower
+			// in a font a little smaller.
+			size = min(size*room/widest, size-0.5)
+		}
+	}
+	box := ui.Column(c).MinWidth(0).Selectable().CopyData(func(parts []ui.SelectedText) transfer.Data {
+		var b strings.Builder
+		for _, t := range parts {
+			b.WriteString(string([]rune(t.Text)[t.Start:t.End]))
+		}
+		return transfer.TextData(b.String())
+	})
+	room := ui.Local(box, "room", func() float32 { return 0 }) // of the last frame
+	box.Draw(func(_ *ui.Painter, r ui.Rect) {
+		if r.W != *room {
+			*room = r.W
+			c.Invalidate()
+		}
+	})
+	lines, size := []string{ip}, usual
+	if *room > 0 {
+		size = fit(*room, ip)
+		if at := middleColon(ip); size < least && at > 0 {
+			lines = []string{ip[:at], ip[at:]}
+			size = fit(*room, lines...)
+		}
+	}
+	return box.Children(func() {
+		for _, s := range lines {
+			env.Num(c, env.TextNumber, s).FontSize(size).SingleLine()
+		}
+	})
+}
+
+// middleColon is where an IPv6 address breaks into two lines of about one
+// length, after a colon; 0 for an IPv4 address.
+func middleColon(ip string) int {
+	for i := range ip {
+		if ip[i] == ':' && 2*(i+1) >= len(ip) {
+			return i + 1
+		}
+	}
+	return 0
+}
+
 func (p *Page) directCard(c *ui.Context, n model.NetInfo) {
 	e := p.e
 	k := env.Tokens(c)
 	you := e.API.You()
-	if you != nil && you.BoundIface == "" {
-		you = nil // not measured over the physical interface: may be a proxy's exit
+	if !you.Own() {
+		you = nil // may be a proxy's exit
 	}
 	fetching := n.PublicIPStatus == "fetching"
 	card(c, i18n.T("直连出口"), func() {
@@ -44,7 +108,7 @@ func (p *Page) directCard(c *ui.Context, n model.NetInfo) {
 			return
 		}
 		if env.Button(c.Key("refetch"), env.Btn{Kind: env.Plain, Icon: "refresh", IconOnly: true, Label: i18n.T("重新获取公网地址")}).Clicked() {
-			e.Run(e.API.RefreshNetwork, "")
+			e.Try(i18n.T("没能获取公网地址"), e.API.RefreshNetwork, nil)
 		}
 	}, func() {
 		if you == nil {
@@ -54,12 +118,14 @@ func (p *Page) directCard(c *ui.Context, n model.NetInfo) {
 				if n.PublicIPError != "" {
 					env.Text(c, env.TextCaption, n.PublicIPError).TextColor(k.Muted).Selectable()
 				}
+			case model.PublicIPUnderVPN:
+				noAddress(c, "—", i18n.T("VPN 连接时无法检测"), k.Muted)
 			default:
 				noAddress(c, "—", i18n.T("正在获取…"), k.Muted)
 			}
 			return
 		}
-		ip := env.Num(c, env.TextNumber, you.IP).Selectable()
+		ip := address(c, you.IP)
 		if !e.Mobile {
 			ip.Tooltip(i18n.Tf("已绑定物理网卡 %s 实测，不经过 TUN", you.BoundIface))
 		}
@@ -122,7 +188,7 @@ func (p *Page) exitCard(c *ui.Context, st model.Status, main *model.ExitRoute) {
 			return
 		}
 		x := main.Exit
-		env.Num(c, env.TextNumber, env.Dash(x.Exit.IP)).Selectable()
+		address(c, env.Dash(x.Exit.IP))
 		// A measurement just taken says nothing of its age.
 		if x.Source == model.LocateProbe && !x.MeasuredAt.IsZero() && time.Since(x.MeasuredAt) >= time.Minute {
 			env.Text(c, env.TextCaption, testedText(x.MeasuredAt, time.Now())).TextColor(k.Muted)

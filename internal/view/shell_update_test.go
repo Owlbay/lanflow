@@ -111,7 +111,7 @@ func TestUpdateBadgeAndDialog(t *testing.T) {
 	}
 	click(t, tt, "NEW")
 	tt.Frame()
-	for _, want := range []string{"新版本 0.2.0", "侧栏顶部显示新版本标记", "前往发布页", "稍后", "下载并重启"} {
+	for _, want := range []string{"新版本 0.2.0", "侧栏顶部显示新版本标记", "在浏览器中查看全部更新", "稍后", "下载并重启"} {
 		if !tt.HasText(want) || !hasExact(tt, "新版本 0.2.0") {
 			t.Fatalf("dialog lacks %q: %q", want, tt.Texts())
 		}
@@ -135,13 +135,13 @@ func TestUpdateBadgeAndDialog(t *testing.T) {
 		t.Fatalf("link opened %q", opened)
 	}
 	opened = nil
-	click(t, tt, "前往发布页")
+	click(t, tt, "在浏览器中查看全部更新")
 	tt.Frame()
 	if len(opened) != 1 || opened[0] != "https://github.com/Owlbay/lanflow/releases/tag/v0.2.0" {
 		t.Fatalf("release page opened %q", opened)
 	}
 	if !hasExact(tt, "新版本 0.2.0") {
-		t.Fatal("前往发布页 closed the dialog")
+		t.Fatal("在浏览器中查看全部更新 closed the dialog")
 	}
 
 	click(t, tt, "稍后")
@@ -223,7 +223,7 @@ func waitUpdate(t *testing.T, page *settings.Page, ok func(settings.UpdateInfo) 
 }
 
 // TestUpdateBadgePhone: 更多's tab reads NEW once a newer version was
-// found, and • while HTTPS decryption runs, a safety notice first.
+// found, and has a dot while HTTPS decryption runs, a safety notice first.
 func TestUpdateBadgePhone(t *testing.T) {
 	api, s, tt := newPhoneTest(t)
 	if err := api.SetCapture(false); err != nil {
@@ -244,8 +244,8 @@ func TestUpdateBadgePhone(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if b := badge(); b != "•" || tt.HasText("NEW") {
-		t.Fatalf("badge %q while decrypting: %q", b, tt.Texts())
+	if more := s.phoneButtons()[len(phoneTabs)-1]; more.Badge != "" || more.Dot != dotDecrypting || tt.HasText("NEW") {
+		t.Fatalf("%+v while decrypting: %q", more, tt.Texts())
 	}
 	// 设置 › 关于's 查看更新内容 opens the dialog; on a phone its main
 	// button is 下载并安装.
@@ -434,16 +434,19 @@ func TestVersionNewer(t *testing.T) {
 // TestUpdateToastOpensDialog: the launch check's toast offers
 // 查看更新内容, which opens the dialog, and the stamp records the version.
 func TestUpdateToastOpensDialog(t *testing.T) {
-	_, s, tt := newSketch(t)
+	api, s, tt := newSketch(t)
 	s.updateStamp = filepath.Join(t.TempDir(), "update-check")
 	withUpdate(s, &fakeAppUpdate{version: "0.2.0", notes: "- 新增"}, nil)
 	s.CheckUpdatesAtLaunch()
 	tt.Frame()
-	if !tt.HasText("Lanflow 有新版本 0.2.0") || !tt.HasText("稍后可点侧栏顶部的 NEW 查看") {
+	if !tt.HasText("Lanflow 有新版本 0.2.0") {
 		t.Fatalf("toast: %q", tt.Texts())
 	}
 	if tt.HasText("前往设置") {
 		t.Fatal("the toast still offers 前往设置")
+	}
+	if m := api.Messages().Recent; len(m) != 1 || m[0].Title != "Lanflow 有新版本 0.2.0" {
+		t.Fatalf("not in 消息: %+v", m)
 	}
 	click(t, tt, "查看更新内容")
 	tt.Frame()

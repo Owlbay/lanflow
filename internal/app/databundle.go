@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"lanflow/internal/i18n"
@@ -65,6 +66,10 @@ type dataBundleState struct {
 	runMu sync.Mutex // one plan or apply at a time
 	mu    sync.Mutex // plans (a leaf)
 	plans map[string]*dataPlanRec
+
+	// unloaded: what a bundle brought is stored, and the core goes on without
+	// it, until it takes what is stored (tookConfig).
+	unloaded atomic.Bool
 
 	// failLocal (tests) is called before each local change of an apply;
 	// an error fails the apply there.
@@ -201,11 +206,14 @@ func (s *Service) dataKeyFor(dir string) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("同步文件无效：%v"), err)
 	}
-	key, _ := s.keyFor(doc)
-	if key == nil {
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return nil, err
+	}
+	if key.key == nil {
 		return nil, ErrDataNeedsPassphrase
 	}
-	return syncfile.DeriveDataKey(key)
+	return syncfile.DeriveDataKey(key.key)
 }
 
 // collectLocal reads this machine's items, with their MACs under macKey.
@@ -250,7 +258,7 @@ func (s *Service) dataSnapshot(dir string, includeContent, firstContent bool) (*
 	// The option is the bundle's: once on, every device carries content.
 	snap.includeContent = includeContent || snap.manifest.Options.IncludeContent || (!snap.hasManifest && firstContent)
 	if snap.local, snap.localSide, err = collectLocal(bs, snap.includeContent, key); err != nil {
-		return nil, err
+		return nil, s.itemsError(err)
 	}
 	return snap, nil
 }
@@ -542,7 +550,7 @@ func (s *Service) DataBundlePlan(includeContent bool) (plan model.DataPlan, err 
 	}
 	snap, err := s.dataSnapshot(dir, includeContent, false)
 	if err != nil {
-		return plan, err
+		return plan, s.authNeeded(err)
 	}
 	items := syncfile.PlanData(snap.localSide, snap.remoteSide, snap.base.Items)
 	var warnings []string
@@ -799,11 +807,13 @@ func (a *dataApplier) backup(snap *dataSnap) error {
 		}
 		data := old.Plain
 		if vault != nil {
-			sealed, err := vault.SealString("sync-backup/"+op.kind+"/"+op.id, string(old.Plain))
+			sealed, err := vault.SealString(backupAAD(op.kind, op.id), string(old.Plain))
 			if err != nil {
 				return fail(err)
 			}
-			data = []byte(sealed)
+			if data, err = sealed.MarshalText(); err != nil {
+				return fail(err)
+			}
 		}
 		if err := write(filepath.Join("local", op.kind+"-"+op.id+".json"), data); err != nil {
 			return fail(err)
@@ -814,8 +824,8 @@ func (a *dataApplier) backup(snap *dataSnap) error {
 }
 
 // afterLocal refreshes the service after local changes and reloads the
-// core when the subscription in use changed. opMu held.
-func (a *dataApplier) afterLocal() {
+// core when the subscription in use changed; itself: prepared.itself. opMu held.
+func (a *dataApplier) afterLocal(itself bool) {
 	if len(a.ops) == 0 {
 		return
 	}
@@ -823,7 +833,9 @@ func (a *dataApplier) afterLocal() {
 	a.s.refreshStore(TopicSubs)
 	a.s.markSyncDirty()
 	if cur, ok := a.s.d.store.Current(); ok && a.touch[cur.ID] {
-		if err := a.s.reloadLocked(); err != nil {
+		// What the VPN does not start with stays: the other side has it by now.
+		if err := a.s.reloadForLocked(itself); err != nil {
+			a.s.dbs.unloaded.Store(true)
 			a.res.Errors = append(a.res.Errors, err.Error())
 		}
 	}
@@ -912,7 +924,12 @@ func checkOverrideSyntax(o model.Override) error {
 }
 
 // DataBundleApply implements API.DataBundleApply.
-func (s *Service) DataBundleApply(planID string, choices map[string]string) (res model.DataApplyResult, err error) {
+func (s *Service) DataBundleApply(planID string, choices map[string]string) (model.DataApplyResult, error) {
+	return s.applyDataPlan(planID, choices, false)
+}
+
+// applyDataPlan is DataBundleApply; itself: prepared.itself.
+func (s *Service) applyDataPlan(planID string, choices map[string]string, itself bool) (res model.DataApplyResult, err error) {
 	defer func() { s.logOp("data bundle apply", err) }()
 	s.dbs.runMu.Lock()
 	defer s.dbs.runMu.Unlock()
@@ -934,7 +951,10 @@ func (s *Service) DataBundleApply(planID string, choices map[string]string) (res
 	}
 	snap, err := s.dataSnapshot(rec.dir, rec.includeContent, false)
 	if err != nil {
-		return res, err
+		return res, s.authNeeded(err)
+	}
+	if err := s.needKey(); err != nil {
+		return res, err // the plan stays
 	}
 	s.dropDataPlan(planID)
 	if snap.fingerprint() != rec.fp {
@@ -953,15 +973,16 @@ func (s *Service) DataBundleApply(planID string, choices map[string]string) (res
 		return a.res, err
 	}
 
-	if err := a.applySync(snap); err != nil {
+	if err := a.applySync(snap, itself); err != nil {
 		return a.res, err
 	}
 	a.useContent()
 	return a.res, nil
 }
 
-// applySync makes the local changes and writes the folder under opMu.
-func (a *dataApplier) applySync(snap *dataSnap) error {
+// applySync makes the local changes and writes the folder under opMu; itself:
+// prepared.itself.
+func (a *dataApplier) applySync(snap *dataSnap, itself bool) error {
 	s := a.s
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
@@ -976,7 +997,7 @@ func (a *dataApplier) applySync(snap *dataSnap) error {
 		return err
 	}
 	a.stampContent()
-	a.afterLocal()
+	a.afterLocal(itself)
 	return nil
 }
 
@@ -989,6 +1010,7 @@ func (a *dataApplier) stampContent() {
 			a.s.alog.Warnf("data bundle: content %s: set its update time: %v", id, err)
 		}
 		a.s.endContentWait(id)
+		a.s.SettleAbout(UntilSubValid, id) // it no longer uses the content before
 	}
 }
 
@@ -1013,7 +1035,7 @@ func (a *dataApplier) useContent() {
 			if _, ok := s.d.store.Get(id); !ok {
 				continue
 			}
-			if err := s.UseSubscription(id); err != nil {
+			if _, err := s.useSubscription(id, forLanflow); err != nil {
 				s.alog.Warnf("data bundle: use %s: %v", id, err)
 				continue
 			}

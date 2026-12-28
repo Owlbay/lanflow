@@ -3,8 +3,10 @@
 package service
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strconv"
 	"strings"
 	"testing"
@@ -218,8 +220,26 @@ func TestConfigRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 	got, err := LoadConfig(p)
-	if err != nil || got != c {
+	if err != nil || !reflect.DeepEqual(got, c) {
 		t.Fatalf("%+v %v", got, err)
+	}
+	// With a second core it still is a config the installers before 0.1.14
+	// read, which refuse to put an older helper in its place.
+	c.Also, c.HelperVersion = []CoreFile{{Path: "/c-2", Source: "/s2", SHA256: c.SHA256}}, "0.1.14"
+	if err := SaveConfig(p, c, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	b, _ := os.ReadFile(p)
+	var old struct {
+		Version       int
+		Core          string
+		HelperVersion string
+	}
+	if err := json.Unmarshal(b, &old); err != nil || old.Version != 1 || old.Core != "/c" || old.HelperVersion != "0.1.14" {
+		t.Fatalf("%+v, %v", old, err)
+	}
+	if err := checkDowngrade(p, InstallOptions{Version: "0.1.13"}); err == nil {
+		t.Fatal("an older helper may replace this one")
 	}
 	if _, err := LoadConfig(filepath.Join(t.TempDir(), "missing.json")); err == nil {
 		t.Fatal("missing config accepted")

@@ -1,6 +1,7 @@
 package view
 
 import (
+	"slices"
 	"testing"
 	"time"
 
@@ -12,8 +13,10 @@ import (
 )
 
 // phoneSettingsSnapshots are 设置's frames (phoneSnapshots).
-var phoneSettingsSnapshots = []snapshot{
+var phoneSettingsSnapshots = append([]snapshot{
 	{name: "settings-general", page: env.Settings, arg: "general"},
+	{name: "settings-notify-refused", page: env.Settings, arg: "general", prep: refuseNotifications},
+	{name: "settings-notify-channels", page: env.Settings, arg: "general", prep: closeChannels},
 	{name: "settings-theme", page: env.Settings, arg: "theme"},
 	{name: "dialog-fonts", page: env.Settings, arg: "theme", prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		clickScrolled(t, tt, i18n.T("字体"))
@@ -70,7 +73,7 @@ var phoneSettingsSnapshots = []snapshot{
 	// The search: what it finds in every section, and nothing.
 	{name: "settings-search", page: env.Settings, arg: "general", prep: searchSettings("dns")},
 	{name: "settings-search-none", page: env.Settings, arg: "general", prep: searchSettings("zzz")},
-}
+}, slices.Concat(permissionSnapshots, wifiSnapshots)...)
 
 // searchSettings types text in 设置's search.
 func searchSettings(text string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) {

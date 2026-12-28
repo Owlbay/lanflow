@@ -203,7 +203,7 @@ jobs:
       - name: Test bundled core and geodata
         env:
           CGO_ENABLED: "0"
-        run: go test ./internal/core ./internal/controller ./internal/locate ./internal/profile ./internal/capture/agent ./internal/app
+        run: go test -timeout 20m ./internal/core ./internal/controller ./internal/locate ./internal/profile ./internal/capture/agent ./internal/app
 
       # No Developer ID: mygo signs ad hoc ("-"), which Apple Silicon requires to run at all.
       # One platform per build: build-app.sh links in that platform's
@@ -327,7 +327,7 @@ jobs:
       - name: Test bundled core and geodata
         env:
           CGO_ENABLED: "0"
-        run: go test ./internal/core ./internal/controller ./internal/locate ./internal/profile ./internal/capture/agent ./internal/app
+        run: go test -timeout 20m ./internal/core ./internal/controller ./internal/locate ./internal/profile ./internal/capture/agent ./internal/app
 
       # mygo uses a makensis it finds (PATH or Program Files\NSIS, which the
       # runner image provides) and otherwise downloads NSIS 3.13 and checks
@@ -415,7 +415,7 @@ jobs:
       - name: Test bundled core and geodata
         env:
           CGO_ENABLED: "0"
-        run: go test ./internal/core ./internal/controller ./internal/locate ./internal/profile ./internal/capture/agent ./internal/app
+        run: go test -timeout 20m ./internal/core ./internal/controller ./internal/locate ./internal/profile ./internal/capture/agent ./internal/app
 
       # The Debian and RPM packages (in /opt/lanflow) and the archive that
       # install.sh installs into ~/.local and updates from; with

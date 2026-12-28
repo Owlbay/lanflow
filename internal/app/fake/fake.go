@@ -7,11 +7,13 @@ package fake
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/base64"
 	"encoding/csv"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"math/rand"
 	"os"
 	"slices"
@@ -25,6 +27,7 @@ import (
 	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/profile"
 	"lanflow/internal/seqring"
 )
@@ -43,6 +46,11 @@ type Fake struct {
 	logs           []model.LogEntry
 	// sequence numbers for the incremental reads (pages.go)
 	logTotal, logEpoch uint64
+	perms              map[app.Permission]app.PermissionStatus // perms.go
+	locked             unreadable                              // unreadable.go
+	wifi               string                                  // wifi.go
+	wifiNeedsVPN       bool
+	wifiFails          bool
 	closedTotal        uint64
 	connVer            *seqring.Versions[model.Connection]
 	rules              []model.Rule
@@ -63,6 +71,8 @@ type Fake struct {
 	ovl                []model.Override // the override list; Overrides() derives the legacy views
 	sites              []model.SiteCheck
 	notices            []app.Notice
+	msgs               messages // 消息 (messages.go)
+	retried            []string // RetryNotice
 	helper             bool
 	subsFns            map[int]func(app.Topic)
 	nextFn             int
@@ -76,11 +86,13 @@ type Fake struct {
 	probeHist          map[string][]histItem // what ProbeHistory sums up, by target (probe_more.go)
 	statsReset         bool                  // ResetTrafficStats was called: TrafficStats is empty
 	f2                 *feat2                // WebDAV backup and mirror state (feat2.go), allocated on first use
+	coreOK             string                // what SwitchCore was about
 	cores              []model.InstalledCore // installed Mihomo versions (CoreReleases / InstalledCores / UseCore…)
 	cachesCleaned      bool                  // CleanCaches was called: CacheUsage reports the core cache only
 	syncTest           *SyncTest             // configuration sync answers (configsync.go)
 	dataTest           *DataBundleTest       // data bundle answers (databundle.go)
 	battery            model.AndroidBatteryStatus
+	channels           model.AndroidChannels
 
 	startCancel         chan struct{} // closed by CancelStart; nil without a start since
 	testCancel          chan struct{} // closed by CancelDelayTests; nil without a delay test
@@ -103,7 +115,7 @@ func New() *Fake { f := build(); f.Delay = 600 * time.Millisecond; go f.loop(); 
 func NewInstant() *Fake { return build() }
 
 func build() *Fake {
-	f := &Fake{subsFns: map[int]func(app.Topic){}, stop: make(chan struct{})}
+	f := &Fake{subsFns: map[int]func(app.Topic){}, stop: make(chan struct{}), wifi: "Home-5G"}
 	now := time.Now()
 	f.geoInfo = model.GeoDataInfo{UpdatedAt: now.Add(-3 * 24 * time.Hour), Files: 4}
 	f.st = model.Status{Core: model.CoreRunning, CoreVersion: "v1.19.33", StartedAt: now.Add(-2*time.Hour - 13*time.Minute),
@@ -293,6 +305,15 @@ func (f *Fake) SetPendingRecovery(on bool) {
 	f.emit(app.TopicStatus)
 }
 
+// SetChainsBroken has some of the chains not work, for these reasons; none has
+// all of them work again.
+func (f *Fake) SetChainsBroken(why ...string) {
+	f.mu.Lock()
+	f.st.ChainsBroken = strings.Join(why, "\n")
+	f.mu.Unlock()
+	f.emit(app.TopicStatus)
+}
+
 // Tick runs one second of the simulation: traffic, connection counters
 // and, mostly, a new log line (New ticks by itself; tests call it).
 func (f *Fake) Tick() {
@@ -376,6 +397,7 @@ func (f *Fake) Proxies() model.ProxySnapshot {
 		s.Proxies[k] = v
 	}
 	s.TestDone, s.TestTotal = f.testDone, f.testTotal
+	s.ProvidersRead = true
 	s.ApplyGroupDelays()
 	return s
 }
@@ -449,6 +471,7 @@ func (f *Fake) UIState() model.UIState {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u := f.set.UI
+	u.ShortcutsConfirmed = maps.Clone(u.ShortcutsConfirmed)
 	u.OpenGroups = make(map[string]bool, len(f.set.UI.OpenGroups))
 	for k, v := range f.set.UI.OpenGroups {
 		u.OpenGroups[k] = v
@@ -478,6 +501,7 @@ func (f *Fake) UpdateUIState(fn func(*model.UIState)) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	u := f.set.UI
+	u.ShortcutsConfirmed = maps.Clone(u.ShortcutsConfirmed)
 	u.OpenGroups = make(map[string]bool, len(f.set.UI.OpenGroups))
 	for k, v := range f.set.UI.OpenGroups {
 		u.OpenGroups[k] = v
@@ -596,7 +620,17 @@ func (f *Fake) You() *model.EndpointInfo {
 	return &model.EndpointInfo{IP: "116.227.38.12", Place: &p, ISP: "中国电信", ASN: "AS4812", BoundIface: "en0"}
 }
 func (f *Fake) NetInfo() model.NetInfo {
-	return model.NetInfo{Interface: "Wi-Fi (en0)", SSID: "Home-5G", LANIP: "192.168.1.23", Gateway: "192.168.1.1", DNS: []string{"192.168.1.1"}, PublicIPStatus: "ok"}
+	n := model.NetInfo{Interface: "Wi-Fi (en0)", LANIP: "192.168.1.23", Gateway: "192.168.1.1", DNS: []string{"192.168.1.1"}, PublicIPStatus: "ok"}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	n.WiFiNeedsVPN = f.wifiNeedsVPN
+	if p, ok := f.perms[perm.Location]; ok {
+		n.WiFiNeedsPermission = !p.State.Given()
+	}
+	if len(f.set.SSIDRules) > 0 || f.set.SSIDDefaultSub != "" {
+		n.SSID, _ = f.wifiLocked()
+	}
+	return n
 }
 func (f *Fake) Sites() []model.SiteCheck {
 	f.mu.Lock()
@@ -751,6 +785,37 @@ func (f *Fake) PushNotice(n app.Notice) {
 	f.mu.Lock()
 	f.notices = append(f.notices, n)
 	f.mu.Unlock()
+	changed := f.msgs.raise(n)
+	f.emit(app.TopicNotice)
+	_ = f.toldMessages(changed, nil)
+}
+
+// Raise and SettleAbout are the service's own.
+func (f *Fake) Raise(n app.Notice) { f.PushNotice(n) }
+
+func (f *Fake) SettleAbout(u app.Until, subject string) {
+	f.msgs.mu.Lock()
+	var over []app.Notice
+	for _, n := range f.msgs.stand {
+		if n.Until() == u && n.Subject == subject {
+			over = append(over, n)
+		}
+	}
+	f.msgs.mu.Unlock()
+	for _, n := range over {
+		r := app.NewNotice(n.Event, "", "").About(subject)
+		r.Resolved, r.Since = true, n.Since
+		f.PushNotice(r)
+	}
+}
+
+// Withdraw is the service's own.
+func (f *Fake) Withdraw(n app.Notice) {
+	r := app.NewNotice(n.Event, n.Title, "").About(n.Subject)
+	r.Resolved = true
+	f.mu.Lock()
+	f.notices = append(f.notices, r)
+	f.mu.Unlock()
 	f.emit(app.TopicNotice)
 }
 
@@ -761,6 +826,22 @@ func (f *Fake) TakeNotices() []app.Notice {
 	f.notices = nil
 	return n
 }
+
+// RetryNotice records what was retried (Retried).
+func (f *Fake) RetryNotice(ev app.EventID, subject string) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.retried = append(f.retried, string(ev)+" "+subject)
+	return nil
+}
+
+// Retried are the notices retried so far, as "event subject".
+func (f *Fake) Retried() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.retried)
+}
+
 func (f *Fake) ConfigDir() string { return "~/Library/Application Support/Lanflow" }
 func (f *Fake) LogDir() string    { return "~/Library/Logs/Lanflow" }
 func (f *Fake) OnChange(fn func(app.Topic)) func() {
@@ -804,7 +885,13 @@ func ended(c chan struct{}) bool {
 	}
 }
 
-func (f *Fake) StartCore() error { return f.startCore(f.startScope()) }
+func (f *Fake) StartCore() error {
+	cancel := f.startScope()
+	if err := cmp.Or(f.needVPN(), f.needKeychain()); err != nil {
+		return err
+	}
+	return f.startCore(cancel)
+}
 func (f *Fake) startCore(cancel chan struct{}) error {
 	f.mu.Lock()
 	f.st.Core, f.st.CoreError, f.st.CoreErrorKind = model.CoreStarting, "", ""
@@ -842,6 +929,9 @@ func (f *Fake) StopCore() error {
 }
 func (f *Fake) RestartCore() error {
 	cancel := f.startScope()
+	if err := cmp.Or(f.needVPN(), f.needKeychain()); err != nil {
+		return err
+	}
 	_ = f.StopCore()
 	return f.startCore(cancel)
 }
@@ -859,6 +949,14 @@ func (f *Fake) SetSystemProxy(on bool) error {
 func (f *Fake) SetTUN(on bool) error {
 	f.mu.Lock()
 	changing := f.st.TUNChanging != ""
+	if on && !changing && (!f.helper || f.st.HelperReinstall) {
+		defer f.mu.Unlock()
+		st := f.perms[perm.Helper].State
+		if st == "" || st.Given() {
+			st = perm.NotAsked
+		}
+		return &app.AuthError{Permission: perm.Helper, State: st}
+	}
 	if !changing {
 		f.st.TUNChanging = "off"
 		if on {
@@ -876,18 +974,35 @@ func (f *Fake) SetTUN(on bool) error {
 		f.mu.Unlock()
 		f.emit(app.TopicStatus)
 	}()
-	if on && !f.TUNHelperInstalled() {
-		return app.ErrHelperRequired
-	}
 	return f.do(func() error { f.st.TUN = on; f.set.TUN = on; return nil }, app.TopicSettings)
 }
 func (f *Fake) TUNHelperInstalled() bool { f.mu.Lock(); defer f.mu.Unlock(); return f.helper }
-func (f *Fake) InstallTUNHelper() error {
-	return f.do(func() error { f.helper, f.st.TUNAvailable = true, true; return nil })
-}
+
+// InstallTUNHelper has the helper there, as if the user had agreed before.
+func (f *Fake) InstallTUNHelper() error { return f.do(func() error { f.installLocked(); return nil }) }
+
+// UninstallTUNHelper takes it away the same way.
 func (f *Fake) UninstallTUNHelper() error {
-	return f.do(func() error { f.helper, f.st.TUNAvailable, f.st.TUN = false, false, false; return nil })
+	return f.do(func() error { f.uninstallLocked(); return nil }, app.TopicSettings)
 }
+
+// SetHelperStale has the helper not fit any more, as after an update, which
+// ends TUN.
+func (f *Fake) SetHelperStale() {
+	f.mu.Lock()
+	f.helper, f.st.TUNAvailable, f.st.HelperReinstall, f.st.TUN = false, false, true, false
+	f.mu.Unlock()
+	f.emit(app.TopicStatus, app.TopicPerms)
+}
+
+func (f *Fake) installLocked() {
+	f.helper, f.st.TUNAvailable, f.st.HelperReinstall = true, true, false
+}
+
+func (f *Fake) uninstallLocked() {
+	f.helper, f.st.TUNAvailable, f.st.HelperReinstall, f.st.TUN, f.set.TUN = false, false, false, false, false
+}
+
 func (f *Fake) SetMode(m model.Mode) error {
 	return f.do(func() error { f.st.Mode, f.set.Mode = m, m; return nil }, app.TopicExits, app.TopicProxies)
 }
@@ -1040,15 +1155,11 @@ func (f *Fake) testNames(names []string, cancel chan struct{}) error {
 	return nil
 }
 
-// As the real service, only TestAllDelays tells that it was cancelled, the
-// one error there is.
 func (f *Fake) TestGroupDelay(group string) error {
-	_ = f.testDelays(f.Proxies().GroupNodes(group))
-	return nil
+	return f.testDelays(f.Proxies().GroupNodes(group))
 }
 func (f *Fake) TestProxyDelay(name string) error {
-	_ = f.testDelays(f.Proxies().GroupNodes(name))
-	return nil
+	return f.testDelays(f.Proxies().GroupNodes(name))
 }
 func (f *Fake) TestAllDelays() error { return f.testDelays(nodes) }
 func (f *Fake) pprov(name string) *model.ProxyProvider {
@@ -1128,6 +1239,9 @@ func (f *Fake) setImportPhase(phase string) {
 
 func (f *Fake) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
 	var s model.Subscription
+	if err := f.needKey(""); err != nil {
+		return s, err
+	}
 	f.setImportPhase(model.ImportDownloading)
 	defer f.setImportPhase("")
 	err := f.do(func() error {
@@ -1135,7 +1249,7 @@ func (f *Fake) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (
 			return errors.New(i18n.T("订阅链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
 		}
 		if strings.Contains(url, "fail") {
-			return errors.New(i18n.Tf("下载订阅失败：%v", "HTTP 403"))
+			return errors.New(i18n.Tf("下载失败：HTTP %d。%s", 403, i18n.T("链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接")))
 		}
 		return nil
 	})
@@ -1186,6 +1300,9 @@ func (f *Fake) sub(id string) *model.Subscription {
 	return nil
 }
 func (f *Fake) UpdateSubscription(id string) error {
+	if err := f.subWaits(id); err != nil {
+		return err
+	}
 	f.mu.Lock()
 	if s := f.sub(id); s != nil {
 		s.Updating = true
@@ -1207,6 +1324,9 @@ func (f *Fake) UpdateSubscription(id string) error {
 	}, app.TopicSubs)
 }
 func (f *Fake) UpdateAllSubscriptions() error {
+	if err := f.subWaits(""); err != nil {
+		return err
+	}
 	var errs []string
 	for _, s := range f.Subscriptions() {
 		if s.Source == "url" || s.Source == model.SourceAggregate {
@@ -1221,21 +1341,33 @@ func (f *Fake) UpdateAllSubscriptions() error {
 	return nil
 }
 func (f *Fake) UseSubscription(id string) error {
-	return f.do(func() error {
+	var refused *app.Notice
+	err := f.do(func() error {
 		s := f.sub(id)
 		if s == nil {
 			return errors.New(i18n.T("订阅不存在"))
 		}
 		if s.ID == "s2" {
-			f.notices = append(f.notices, app.Notice{Kind: "invalid-config", Title: i18n.T("配置无法使用"), Detail: "line 42: proxy-groups[1]: proxy 'xx' not found", Subject: id})
-			return fmt.Errorf(i18n.T("「%s」的配置未通过校验"), s.Name)
+			n := app.NewNotice(app.EvSubInvalid, i18n.Tf("「%s」的新内容无法使用", s.Name), "").About(id)
+			n.Form, n.Raw, n.Count = app.FormDialog, "line 42: proxy-groups[1]: proxy 'xx' not found", 1
+			refused = &n
+			return app.AsTold(fmt.Errorf(i18n.T("「%s」的配置未通过校验"), s.Name))
 		}
 		f.setCurrent(id)
 		f.showAggProxies(id)
 		return nil
-	}, app.TopicSubs, app.TopicProxies, app.TopicRules, app.TopicNotice)
+	}, app.TopicSubs, app.TopicProxies, app.TopicRules)
+	if refused != nil {
+		f.PushNotice(*refused)
+	}
+	return err
 }
 func (f *Fake) EditSubscription(n model.Subscription) error {
+	if n.URL != f.linkOf(n.ID) {
+		if err := f.needKey(n.ID); err != nil {
+			return err
+		}
+	}
 	return f.do(func() error {
 		s := f.sub(n.ID)
 		if s == nil {
@@ -1243,6 +1375,9 @@ func (f *Fake) EditSubscription(n model.Subscription) error {
 		}
 		s.Name, s.URL, s.AutoUpdateHours, s.UserAgent, s.ViaProxy = n.Name, n.URL, n.AutoUpdateHours, n.UserAgent, n.ViaProxy
 		s.TimeoutSec, s.Overrides = n.TimeoutSec, append([]string(nil), n.Overrides...)
+		if n.URL != "" {
+			f.enteredLocked(n.ID)
+		}
 		return nil
 	}, app.TopicSubs)
 }
@@ -1253,6 +1388,7 @@ func (f *Fake) DeleteSubscription(id string) error {
 				if s.Current {
 					return errors.New(i18n.T("请先切换到其他订阅"))
 				}
+				f.enteredLocked(id)
 				f.subs = append(f.subs[:i], f.subs[i+1:]...)
 				return nil
 			}
@@ -1398,12 +1534,16 @@ func (f *Fake) DeleteCustomRule(id string) error {
 	}, app.TopicRules)
 }
 func (f *Fake) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
+	if err := f.needKey(n.ID); err != nil {
+		return n, err
+	}
 	err := f.do(func() error {
 		v, err := profile.ValidateManualNode(n)
 		if err != nil {
 			return err
 		}
 		n = v
+		f.enteredLocked(n.ID)
 		if n.ID == "" {
 			f.manualSeq++
 			n.ID = fmt.Sprintf("m%d-%d", time.Now().UnixNano(), f.manualSeq)
@@ -1433,6 +1573,7 @@ func (f *Fake) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 }
 func (f *Fake) DeleteManualNode(id string) error {
 	return f.do(func() error {
+		f.enteredLocked(id)
 		for i, n := range f.manualNodes {
 			if n.ID == id {
 				f.manualNodes = append(f.manualNodes[:i], f.manualNodes[i+1:]...)
@@ -1834,6 +1975,11 @@ func (f *Fake) SaveSettings(s model.Settings) error {
 // UpdateSettings merges the change from base to next into the current
 // settings under the lock, like the service.
 func (f *Fake) UpdateSettings(base, next model.Settings) error {
+	if len(next.Advanced.Authentication) > 0 && !slices.Equal(next.Advanced.Authentication, base.Advanced.Authentication) {
+		if err := f.needKey(""); err != nil {
+			return err
+		}
+	}
 	return f.do(func() error { return f.storeSettings(model.MergeSettings(f.set, base, next)) }, app.TopicSettings)
 }
 
@@ -1845,7 +1991,12 @@ func (f *Fake) storeSettings(s model.Settings) error {
 	if s.MixedPort == 7891 {
 		return errors.New(i18n.T("端口 7891 已被其他程序占用"))
 	}
+	s.UI = f.set.UI // UpdateUIState has it
 	f.set = model.CloneSettings(s)
+	if len(s.Advanced.Authentication) > 0 {
+		f.locked.Auth, f.st.AuthLocked = false, false
+		f.enteredLocked("")
+	}
 	f.st.MixedPort, f.st.AllowLAN, f.st.Mode = s.MixedPort, s.AllowLAN, s.Mode
 	i18n.SetLang(s.Language)
 	return nil
@@ -1969,7 +2120,11 @@ func (f *Fake) CoreReleases(channel string, refresh bool) ([]model.CoreRelease, 
 func (f *Fake) InstalledCores() []model.InstalledCore {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return append([]model.InstalledCore(nil), f.coresLocked()...)
+	list := append([]model.InstalledCore(nil), f.coresLocked()...)
+	for i, c := range list {
+		list[i].NeedsUser = c.Waiting && f.lacksCoreLocked(c.Version) != nil
+	}
+	return list
 }
 
 // InstallCore simulates a download in a few steps and adds the version.
@@ -2030,9 +2185,54 @@ func (f *Fake) InstallCore(channel, version string) error {
 	return nil
 }
 
-// UseCore switches after a short "启动" phase.
+// SetWaitingCore has version installed by the automatic update, with TUN on:
+// the user is to switch to it.
+func (f *Fake) SetWaitingCore(version string) {
+	f.mu.Lock()
+	f.cores = append(f.coresLocked(), model.InstalledCore{Version: version, Channel: model.CoreChannelStable, Path: "/Users/me/Library/Application Support/Lanflow/cores/" + version + "/mihomo", Size: 46 << 20, InstalledAt: time.Now(), Waiting: true})
+	f.mu.Unlock()
+	f.emit(app.TopicCores)
+}
+
+// AcceptCore has the helper accept version, as after a switch that failed: it
+// takes no password any more.
+func (f *Fake) AcceptCore(version string) {
+	f.mu.Lock()
+	f.coreOK = version
+	f.mu.Unlock()
+	f.emit(app.TopicCores)
+}
+
+// SwitchCore implements app.API: the user agrees.
+func (f *Fake) SwitchCore(version string) error {
+	f.mu.Lock()
+	f.coreOK = version
+	p := f.perms[perm.Helper]
+	p.Ops = slices.DeleteFunc(slices.Clone(p.Ops), func(op app.PermissionOp) bool { return op == perm.RegisterCore })
+	if p.ID != "" {
+		f.perms[perm.Helper] = p
+	}
+	f.mu.Unlock()
+	f.emit(app.TopicPerms)
+	return f.UseCore(version)
+}
+
+// lacksCoreLocked is an AuthError while the helper has yet to accept version.
+func (f *Fake) lacksCoreLocked(version string) error {
+	if !f.set.TUN || version == f.set.CoreVersion || version == f.coreOK {
+		return nil
+	}
+	return &app.AuthError{Permission: perm.Helper, State: perm.Allowed, Op: perm.RegisterCore}
+}
+
+// UseCore switches after a short "启动" phase. With TUN on it needs the user,
+// but for the core SwitchCore was about.
 func (f *Fake) UseCore(version string) error {
 	f.mu.Lock()
+	if err := f.lacksCoreLocked(version); err != nil {
+		f.mu.Unlock()
+		return err
+	}
 	if f.coreDL.Active {
 		f.mu.Unlock()
 		return errors.New(i18n.T("内核正在下载中，请稍候。"))
@@ -2072,7 +2272,9 @@ func (f *Fake) UseCore(version string) error {
 			f.st.CoreVersion = "v1.19.33"
 		}
 	}
-	f.coresLocked()
+	for i := range f.coresLocked() {
+		f.cores[i].Waiting = false
+	}
 	f.coreDL = model.CoreDownload{Done: label}
 	f.mu.Unlock()
 	f.emit(app.TopicCoreDownload, app.TopicCores, app.TopicSettings, app.TopicStatus)
@@ -2146,6 +2348,17 @@ func (f *Fake) DownloadCore(version string) error {
 		f.mu.Unlock()
 		f.emit(app.TopicCoreDownload)
 	}
+	f.mu.Lock()
+	if err := f.lacksCoreLocked(version); err != nil && f.st.Core != model.CoreMissing {
+		f.coreDL = model.CoreDownload{Done: version}
+		if !slices.ContainsFunc(f.coresLocked(), func(c model.InstalledCore) bool { return c.Version == version }) {
+			f.cores = append(f.cores, model.InstalledCore{Version: version, Channel: model.CoreChannelStable, Path: "/Users/me/Library/Application Support/Lanflow/cores/" + version + "/mihomo", Size: total, InstalledAt: time.Now()})
+		}
+		f.mu.Unlock()
+		f.emit(app.TopicCoreDownload, app.TopicCores)
+		return err
+	}
+	f.mu.Unlock()
 	for _, ph := range []string{"校验", "安装", "启动"} {
 		f.mu.Lock()
 		f.coreDL.Phase = ph
@@ -2561,11 +2774,7 @@ func (f *Fake) TailscaleReport() model.TailscaleReport {
 
 // SetTailscaleAuthKey implements app.API.
 func (f *Fake) SetTailscaleAuthKey(key string) error {
-	f.mu.Lock()
-	f.tsKey = key
-	f.mu.Unlock()
-	f.emit(app.TopicSettings)
-	return nil
+	return f.storePassword(model.UnreadableTailscale, key, func() { f.tsKey = key })
 }
 
 // TailscaleAuthKeySet implements app.API.

@@ -12,9 +12,11 @@ import (
 
 // ---- local network & proxy status ----
 
+// localSection is 本机网络. iOS and Android do not tell an app all of it: what
+// they keep has no line there.
 func (p *Page) localSection(c *ui.Context, n model.NetInfo) {
 	ipv6 := n.IPv6
-	if ipv6 == "" {
+	if ipv6 == "" && (!p.e.Mobile || n.Interface != "") { // else nobody looked for one
 		ipv6 = i18n.T("无公网地址")
 	}
 	iface := n.Interface
@@ -23,14 +25,17 @@ func (p *Page) localSection(c *ui.Context, n model.NetInfo) {
 	}
 	card(c, i18n.T("本机网络"), nil, func() {
 		lines(c, func() {
-			for _, kv := range [][2]string{
-				{i18n.T("网络接口"), env.Dash(iface)},
-				{i18n.T("局域网 IP"), env.Dash(n.LANIP)},
-				{i18n.T("网关"), env.Dash(n.Gateway)},
-				{i18n.T("系统 DNS"), env.Dash(strings.Join(n.DNS, ", "))},
+			for i, kv := range [][2]string{
+				{i18n.T("网络接口"), iface},
+				{i18n.T("局域网 IP"), n.LANIP},
+				{i18n.T("网关"), n.Gateway},
+				{i18n.T("系统 DNS"), strings.Join(n.DNS, ", ")},
 				{"IPv6", ipv6},
 			} {
-				row := line(c, kv[0], func() { value(c, kv[1]) })
+				if p.e.Mobile && kv[1] == "" && i != 1 { // without a 局域网 IP there is no network
+					continue
+				}
+				row := line(c, kv[0], func() { value(c, env.Dash(kv[1])) })
 				if env.FormOf(c) == env.FormTablet {
 					row.MinHeight(touchLineHigh) // level with 代理状态 beside it
 				}

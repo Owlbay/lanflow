@@ -5,6 +5,8 @@ package env
 // a confirmation in the middle everywhere.
 
 import (
+	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,7 +15,8 @@ import (
 )
 
 const (
-	dialogPad = 20 // around what a dialog holds
+	modalPad  = 20 // around what a Modal holds
+	sheetFoot = 16 // free under a sheet's content, where the system's bar takes less
 
 	// A sheet pulled further down than sheetClose goes as the finger lets
 	// go, and further than sheetFlick at more than sheetSpeed a second.
@@ -25,7 +28,10 @@ const (
 	keyboardMin = 120 // the system's own bars are far less tall than its keyboard
 )
 
-// phoneDialog is where the dialog on top of a phone's page is, for NoteRoom.
+// motionSheetBack brings a sheet back that was not pulled far enough.
+var motionSheetBack = ui.Animation{Duration: 280 * time.Millisecond, Ease: ui.EaseOut}
+
+// phoneDialog is where the dialog on top of the page is, for NoteRoom.
 type phoneDialog struct {
 	panel   ui.Rect // as the last frame had it; empty for no dialog
 	buttons float32 // where its bottom buttons begin; 0 for none
@@ -56,19 +62,35 @@ func beginModalPass(c *ui.Context) {
 // Unlike Context.Shortcut, it uses an overlay shortcut on the root so it stays
 // armed on the exact frame a modal closes and predictive back does not drop
 // straight to the launcher.
+//
+// The back gesture that began beside a menu has closed that as the finger
+// landed: it closes no dialog, and goes nowhere, on top.
 func BackShortcut(c *ui.Context, active bool) bool {
+	if p := floatPressOf(c); p.gesture && FormOf(c) != FormDesktop {
+		// Escape comes first, for what is open: it is taken above that.
+		ui.Overlay(c, func() {
+			on := ui.Box(c.Key("back gesture")).Absolute().Width(0).Height(0).AccessHidden(true)
+			escape, back := on.OverlayShortcut(0, ui.KeyEscape), on.OverlayShortcut(0, ui.KeyBack)
+			if escape || back || on.PressedOutside() { // or it was given up
+				p.gesture = false
+				c.Invalidate()
+			}
+		})
+		return false
+	}
 	if !active || modalStateOf(c).open {
 		return false
 	}
 	return c.Root().OverlayShortcut(0, ui.KeyBack)
 }
 
-// NoteRoom returns the function that places a phone's notifications: given how
-// far above the window's end they would end, room, and how high they are
-// together, it returns how far they do. Over a dialog they go above it, or,
-// where it is too tall for that, above its bottom buttons, which must take
-// their taps. Call NoteRoom in every build, after the dialogs.
-func NoteRoom(c *ui.Context) func(room, high float32) float32 {
+// NoteRoom returns the function that places a phone's and a tablet's
+// notifications: given how far above the window's end they would end, room, how
+// high they are together, where they start, left, and how wide they are, 0 for in
+// the middle of a phone, it returns how far they do. Over a dialog they go above
+// it, or, where it is too tall for that, above its bottom buttons, which must
+// take their taps. Call NoteRoom in every build, after the dialogs.
+func NoteRoom(c *ui.Context) func(room, high, left, wide float32) float32 {
 	const gap = 12
 	ms := modalStateOf(c)
 	was := ms.wasOpen
@@ -81,8 +103,10 @@ func NoteRoom(c *ui.Context) func(room, high float32) float32 {
 	*at = phoneDialog{}
 	_, window := c.Size()
 	top, _, _, _ := c.SafeArea()
-	return func(room, high float32) float32 {
+	return func(room, high, left, wide float32) float32 {
 		switch {
+		case wide > 0 && (d.panel.X >= left+wide || d.panel.X+d.panel.W <= left):
+			return room
 		case d.panel.H == 0, window-room <= d.panel.Y, window-room-high >= d.panel.Y+d.panel.H:
 			return room
 		case d.panel.Y-gap-high >= top:
@@ -149,9 +173,58 @@ func keepFoot(p ui.Element, bottom float32) float32 {
 // panelKey is the key of the dialog over a scrim.
 type panelKey struct{ scrim uint64 }
 
+// panelInset is what a dialog's content keeps free at its panel's edges, for
+// the system's bars: of a phone's sheet alone.
+type panelInset struct {
+	left, right, bottom float32
+	keyboard            bool // the sheet is above the keyboard
+}
+
+// panelCover darkens a dialog's panel under another over it. The scrim of the
+// first has darkened the page: a second over it all would twice.
+type panelCover struct {
+	on    bool
+	going glide
+	from  float32
+	to    float32
+}
+
+// paint draws it over r.
+func (v *panelCover) paint(p *ui.Painter, r ui.Rect, radii [4]float32, col ui.Color, still bool) {
+	to := float32(0)
+	if v.on {
+		to = 1
+	}
+	now := v.from + (v.to-v.from)*v.along(p)
+	if to != v.to {
+		v.from, v.to, v.going = now, to, glide{start: p.Now()}
+		if still {
+			v.going = glide{}
+		}
+		now = v.from + (v.to-v.from)*v.along(p)
+	}
+	if now > 0 {
+		p.FillRadii(r, radii, col.Alpha(now))
+	}
+}
+
+func (v *panelCover) along(p *ui.Painter) float32 {
+	return v.going.paint(p, MotionDialogIn)
+}
+
+// lastPanel is the panel of the dialog built last.
+func lastPanel(c *ui.Context) *ui.Element {
+	type key struct{}
+	return ui.Local(c.Root(), key{}, func() ui.Element { return ui.Element{} })
+}
+
+func coverOf(p ui.Element) *panelCover {
+	return ui.Local(p, "cover", func() panelCover { return panelCover{} })
+}
+
 // panel shows a dialog's panel over the page while *open: in the middle, or,
-// sheet, at the bottom.
-func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.Element {
+// sheet, at the bottom. fn gives it its size, its padding and its content.
+func panel(c *ui.Context, open *bool, sheet bool, fn func(back, panel ui.Element, in panelInset)) ui.Element {
 	if !*open {
 		return ui.Element{}
 	}
@@ -161,14 +234,22 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 	if sheet {
 		in, out = MotionSheetIn, MotionSheetOut
 	}
+	under := *lastPanel(c)
+	over := under.Valid() // built in this very pass, so that it shows too
+	if over {
+		coverOf(under).on = true
+	}
 	// The scrim is apart from what is over it, which moves. It is the first
 	// thing built, and so takes the key the caller gave c, for both.
 	var key panelKey
 	ui.Overlay(c, func() {
 		scrim := ui.Box(c)
 		key.scrim = scrim.ID()
-		scrim.Absolute().Left(0).Top(0).Right(0).Bottom(0).Background(k.Scrim).IgnoreInput(true).AccessHidden(true).
+		scrim.Absolute().Left(0).Top(0).Right(0).Bottom(0).IgnoreInput(true).AccessHidden(true).
 			Transition(ui.ElementTransition{Duration: in.Duration, ExitDuration: out.Duration, Position: true, Enter: &ui.Motion{}, Exit: &ui.Motion{}})
+		if !over {
+			scrim.Background(k.Scrim)
+		}
 	})
 	return ui.DialogBase(c.Key(key), open, func(back, p ui.Element) {
 		defer func() {
@@ -180,11 +261,14 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 		*depth++
 		defer func() { *depth-- }()
 		*phoneDialogOf(c) = phoneDialog{panel: p.LayoutBounds()}
+		*lastPanel(c) = p
+		cover := coverOf(p)
+		cover.on = false // unless another dialog is built over it
 		move := ui.ElementTransition{
 			Duration: in.Duration, Ease: ui.EaseOut, ExitDuration: out.Duration, Position: true,
 			Enter: &ui.Motion{Scale: DialogScale}, Exit: &ui.Motion{Scale: DialogScale},
 		}
-		Elevate(c, p.Gap(12).Background(k.Card).TextColor(k.Text), ElevPopup)
+		Elevate(c, p.Background(k.Float).TextColor(k.Text), ElevPopup)
 		top, right, bottom, left := c.SafeArea()
 		bottom = keepFoot(p, bottom)
 		foot := dialogFoot(c)
@@ -193,9 +277,12 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 		w, h := DialogArea(c)
 		if !sheet {
 			back.Transition(move)
-			p.Padding(dialogPad).Radius(s.Dialog).Margin(top, right, bottom, left).
-				MaxWidth(max(w-2*dialogMargin, 0)).MaxHeight(max(h-2*dialogMargin, 0))
-			fn(p)
+			p.Radius(s.Dialog).Margin(top, right, bottom, left).
+				MaxWidth(max(w-2*sideMargin(c), 0)).MaxHeight(max(h-2*marginY(c, h), 0))
+			p.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+				cover.paint(pt, r, [4]float32{s.Dialog, s.Dialog, s.Dialog, s.Dialog}, k.Scrim, still)
+			})
+			fn(back, p, panelInset{})
 			return
 		}
 		// It moves with the backdrop, which nothing shows: up by its pose, and
@@ -213,15 +300,21 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 		if bottom >= keyboardMin {
 			over, bottom = bottom, 0
 		}
-		p.Padding(dialogPad, dialogPad+right, dialogPad+bottom, dialogPad+left).
-			Radius(SheetRadius, SheetRadius, 0, 0).
-			Margin(0, 0, over, 0).MaxHeight(max(h+bottom-sheetPeek, 0))
+		p.Radius(SheetRadius, SheetRadius, 0, 0).Margin(0, 0, over, 0).MaxHeight(max(h+bottom-sheetPeek, 0))
+		inset := panelInset{left: left, right: right, bottom: bottom, keyboard: over > 0}
+		if onSide(c) { // in the middle, clear of a notch
+			inset.left, inset.right = 0, 0
+			p.Width(sheetWidth(c)).AlignSelf(ui.Center)
+		}
+		p.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+			cover.paint(pt, r, [4]float32{SheetRadius, SheetRadius, 0, 0}, k.Scrim, still)
+		})
 		m := ui.Local(p, "sheet", func() sheetMove { return sheetMove{} })
 		m.held = false
 		gone := ui.Local(c.Root(), key, func() sheetGone { return sheetGone{} })
 		pose, by := ui.Pose{}, ui.Animation{Duration: in.Duration, Ease: ui.EaseOut}
 		if m.released {
-			by = ui.Snappy
+			by = motionSheetBack
 		}
 		entered, tall := true, p.LayoutBounds().H // 0 in its first frame
 		switch {
@@ -249,7 +342,7 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(panel ui.Element)) ui.
 				gone.since = pt.Now() // this is its copy, leaving
 			}
 		})
-		fn(p)
+		fn(back, p, inset)
 		if m.held {
 			pose, by = ui.Pose{Y: m.off}, ui.Snappy
 		}
@@ -275,6 +368,25 @@ type sheetMove struct {
 	held     bool    // this build has it at off
 	off      float32 // how far down
 	past     bool    // past where it closes, which was felt
+}
+
+// sheetWidth is how wide a phone's sheet is: as the window, or on its side as
+// a form is elsewhere.
+func sheetWidth(c *ui.Context) float32 {
+	w, _ := c.Size()
+	if onSide(c) {
+		area, _ := DialogArea(c)
+		return min(DialogFormWidth, area)
+	}
+	return w
+}
+
+// sideMargin is the room at the sides of a dialog in the middle.
+func sideMargin(c *ui.Context) float32 {
+	if FormOf(c) == FormPhone {
+		return phoneMargin
+	}
+	return dialogMargin
 }
 
 // pullSheet has sheet follow a finger that pulls head, its handle and title,
@@ -311,127 +423,150 @@ func pullSheet(c *ui.Context, sheet, head ui.Element) (closed bool) {
 	return false
 }
 
-// barItem is what a sheet's title bar has at an end, w wide.
-type barItem struct {
-	w    float32
-	draw func()
-}
-
-// sheetHead is the top of a phone's sheet: its handle and its title bar, by
-// which it is pulled down. A title that has no room between start and end, as
-// with large text, goes on a line of its own under them.
-func sheetHead(c *ui.Context, title string, icon func(), start, end barItem) ui.Element {
-	const gap = 8
-	size, weight := TextStyle(c, TextDialog)
-	need, _ := c.MeasureText(0, ui.Span{Text: title, Size: size, Weight: weight})
-	if icon != nil {
-		need += Sizes(c).Icon + gap
-	}
-	w, _ := DialogArea(c)
-	w -= 2 * dialogPad
-	inBar := need+1 <= w-start.w-end.w-2*gap
-
-	head := ui.Column(c).Gap(6).Shrink(0).Margin(-dialogPad+8, 0, 0, 0)
-	if !typingOf(c).composing { // else SubmitButton must get the focus
-		head.KeepFocus()
-	}
-	return head.Children(func() {
-		ui.Box(c).Size(36, 5).Radius(RadiusFull).Background(Tokens(c).Off).AlignSelf(ui.Center)
-		side := func(j ui.Align, it barItem) {
-			ui.Row(c).Grow(1).Basis(0).MinWidth(min(it.w, w)).Justify(j).AlignItems(ui.Center).Children(func() {
-				if it.draw != nil {
-					it.draw()
-				}
-			})
-		}
-		if inBar || start.w+end.w > 0 {
-			bar := ui.Row(c).Gap(gap).MinHeight(TouchSize).AlignItems(ui.Center)
-			if !inBar {
-				bar.Wrap() // two long labels
-			}
-			bar.Children(func() {
-				side(ui.Start, start)
-				if inBar {
-					dialogTitle(c, title, icon)
-				}
-				side(ui.End, end)
-			})
-		}
-		if !inBar {
-			dialogTitle(c, title, icon).Justify(ui.Center).TextAlign(ui.Center)
-		}
-	})
-}
-
 // AlertOptions are what a confirmation says.
 type AlertOptions struct {
 	Title string
-	Body  string // what cannot be seen from the title: what comes of it
-	OK    string // what it does, as 「重置」
+	// Name, when set, is what Title has at %s: whole where the title then has
+	// two lines at most, or scrolls with the body; else cut in its middle,
+	// and whole above Body.
+	Name string
+	Body string // what cannot be seen from the title: what comes of it
+	OK   string // what it does, as 「重置」
 	// Danger marks what cannot be undone.
 	Danger bool
-	Icon   func()
 	// Cancel is 取消 unless set. With OnCancel it is the other of two
-	// answers, and does not get the focus.
+	// answers, and OK gets the focus: Enter is the button that stands out.
 	Cancel   string
 	OnCancel func()
 }
 
+// settleTime is how long a confirmation shows before it takes an answer but
+// 取消, and another layer of a dialog before it takes a click: the second of two
+// quick clicks was not meant for it.
+const settleTime = 400 * time.Millisecond
+
 // Alert asks for a confirmation in the middle of the window while *open, with
-// the focus on 取消, and reports OK chosen. Pages ask through Env.Confirm.
+// the focus on 取消 (but see OnCancel), and reports OK chosen. One that follows another at the same
+// place needs a key of its own, else it takes over its focus. Pages ask through
+// Env.Confirm.
 func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
-	touch := FormOf(c) != FormDesktop
-	width := float32(380)
-	if FormOf(c) == FormPhone {
-		width = 320
-	}
-	panel(c, open, false, func(p ui.Element) {
-		p.Role(ui.RoleAlertDialog).Label(o.Title)
+	panel(c, open, false, func(_, p ui.Element, _ panelInset) {
+		s := Sizes(c)
+		p.Role(ui.RoleAlertDialog)
+		since := ui.Local(p, "since", func() time.Time { return c.Now() })
+		soon := c.Now().Sub(*since) < settleTime
 		w, _ := DialogArea(c)
-		ui.Column(c).Width(max(0, min(width, w-dialogRoom))).Gap(8).MinHeight(0).Shrink(1).Children(func() {
-			dialogTitle(c, o.Title, o.Icon)
-			if o.Body != "" {
-				dialogScroll(c).Children(func() {
-					Text(c, TextBody, o.Body).TextColor(Tokens(c).Muted)
+		width := float32(DialogConfirmWidth)
+		switch {
+		case onSide(c):
+			width = DialogFormWidth
+		case FormOf(c) == FormPhone && stacks(c):
+			width = w
+		case FormOf(c) == FormPhone:
+			width = PhoneConfirmWidth
+		}
+		if w > 0 {
+			width = min(width, max(w-2*sideMargin(c), 0))
+		}
+		p.Width(width)
+		// A long title in large text would push the buttons out: it scrolls too.
+		whole := stacks(c) || lowOnSide(c)
+		title, body, parted := o.Title, o.Body, ""
+		if o.Name != "" {
+			name := o.Name
+			if !whole {
+				size, weight := TextStyle(c, TextDialog)
+				_, line := c.MeasureText(0, ui.Span{Text: fmt.Sprintf(o.Title, "A"), Size: size, Weight: weight})
+				fits := func(n string) bool {
+					_, h := c.MeasureText(width-2*s.DialogPad-2, ui.Span{Text: fmt.Sprintf(o.Title, n), Size: size, Weight: weight})
+					return h < 2.5*line
+				}
+				// A name of parts, as com.example.app, is one word, which takes a
+				// line of its own though it may not need one.
+				if parts := strings.ReplaceAll(name, ".", ".\u200b"); parts != name && !fits(name) && fits(parts) {
+					parted = fmt.Sprintf(o.Title, parts)
+				} else {
+					name = CutMiddle(name, fits)
+				}
+			}
+			title = fmt.Sprintf(o.Title, name)
+			if name != o.Name {
+				body = o.Name + "\n" + body
+			}
+		}
+		p.Label(title)
+		f := &dialogFrame{}
+		f.within(c, func() {
+			gap := float32(DialogTitleGap)
+			if FormOf(c) == FormDesktop {
+				gap = NoteTitleGap
+			}
+			top := gap
+			if whole {
+				top = s.DialogPadTop
+			} else {
+				dialogHead(c, f, headOptions{title: title, parted: parted, tight: true})
+			}
+			if whole || body != "" {
+				dialogScroll(c).Gap(gap).Padding(top, s.DialogPad, dialogEdge, s.DialogPad).Children(func() {
+					if whole {
+						Text(c, TextDialog, title).Role(ui.RoleHeading).Level(1).Shrink(0)
+					}
+					if body != "" {
+						Text(c, TextBody, body).TextColor(Tokens(c).Muted).Shrink(0)
+					}
 				})
 			}
-			dialogButtons(c, ui.Row(c)).Gap(8).Wrap().Justify(ui.End).Margin(12, 0, 0, 0).Shrink(0).Children(func() {
-				label, kind := o.Cancel, Primary
-				if label == "" {
-					label = i18n.T("取消")
-				}
-				if o.Danger {
-					kind = Danger
-				}
-				no := Button(c, Btn{Kind: Secondary, OnCard: true, Label: label})
-				yes := Button(c, Btn{Kind: kind, Label: o.OK})
-				if o.OnCancel == nil {
-					no.AutoFocus()
-				}
-				if touch {
-					no.Grow(1).Justify(ui.Center)
-					yes.Grow(1).Justify(ui.Center)
-				}
-				if no.Clicked() {
-					*open = false
-					if o.OnCancel != nil {
-						o.OnCancel()
+			label, kind := o.Cancel, Primary
+			if label == "" {
+				label = i18n.T("取消")
+			}
+			if o.Danger {
+				kind = Danger
+			}
+			dialogBottom(c, f, footOptions{
+				no: alertButton(c, Btn{Kind: Secondary, OnCard: true, Label: label}, func(el ui.Element) {
+					if o.OnCancel == nil {
+						el.AutoFocus()
 					}
-				}
-				if yes.Clicked() {
-					ok, *open = true, false
-				}
+					if !early(el, soon && o.OnCancel != nil) && el.Clicked() {
+						*open = false
+						if o.OnCancel != nil {
+							o.OnCancel()
+						}
+					}
+				}),
+				yes: alertButton(c, Btn{Kind: kind, Label: o.OK}, func(el ui.Element) {
+					if o.OnCancel != nil {
+						el.AutoFocus()
+					}
+					if soon {
+						el.KeepFocus() // else Enter would be its answer after such a click
+					}
+					if !early(el, soon) && el.Clicked() {
+						ok, *open = true, false
+					}
+				}),
+				room: width - 2*s.DialogPad, bottom: s.DialogPad,
 			})
 		})
 	})
 	return ok
 }
 
-func dialogTitle(c *ui.Context, title string, icon func()) ui.Element {
-	return ui.Row(c).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		if icon != nil {
-			ui.Box(c).Shrink(0).Children(icon)
+// alertButton is one of a confirmation's buttons. A phone's have less at their
+// sides: two of them fit in more languages.
+func alertButton(c *ui.Context, b Btn, then func(ui.Element)) footButton {
+	w, phone := buttonWidth(c, b), FormOf(c) == FormPhone
+	if phone {
+		w -= 2 * (Sizes(c).ButtonPad - alertButtonPad)
+	}
+	return footButton{w, func() ui.Element {
+		el := Button(c.Key(b.Kind), b)
+		if phone {
+			el.PaddingX(alertButtonPad)
 		}
-		Text(c, TextDialog, title).Shrink(1).Role(ui.RoleHeading).Level(1)
-	})
+		then(el)
+		return el
+	}}
 }

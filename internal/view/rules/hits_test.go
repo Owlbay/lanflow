@@ -334,7 +334,7 @@ func TestJumpToSecondOfSameContent(t *testing.T) {
 	eachLayout(t, func(t *testing.T, api *coreAPI, p *Page, tt *ui.Tester) {
 		p.filter, p.query = 2, "google"
 		openResult(t, api, p, tt, model.RuleMatch{Host: "x.com", RuleIndex: 2, Rule: "Domain,x.com", Custom: true, CustomID: "b", Policy: "DIRECT"})
-		if err := tt.Click("规则 #3"); err != nil {
+		if err := tt.Click("定位到该规则"); err != nil {
 			t.Fatal(err)
 		}
 		if p.testOpen || p.filter != 0 || p.query != "" || !p.isCustomHighlighted("b") || p.isCustomHighlighted("a") {
@@ -342,7 +342,7 @@ func TestJumpToSecondOfSameContent(t *testing.T) {
 		}
 		// Written by the user in capitals, reported in the core's spelling.
 		openResult(t, api, p, tt, model.RuleMatch{Host: "openai.com", RuleIndex: 3, Rule: "DomainSuffix,openai.com", Custom: true, CustomID: "c", Policy: "节点选择"})
-		if err := tt.Click("规则 #4"); err != nil {
+		if err := tt.Click("定位到该规则"); err != nil {
 			t.Fatal(err)
 		}
 		if p.testOpen || !p.isCustomHighlighted("c") {
@@ -377,7 +377,7 @@ func TestJumpScrollsCustomList(t *testing.T) {
 			t.Fatal("the row is in view before the jump")
 		}
 		openResult(t, api, p, tt, model.RuleMatch{Host: "r25.com", RuleIndex: 25, Rule: "Domain,r25.com", Custom: true, CustomID: "r25", Policy: "DIRECT"})
-		if err := tt.Click("规则 #26"); err != nil {
+		if err := tt.Click("定位到该规则"); err != nil {
 			t.Fatal(err)
 		}
 		tt.Frame()
@@ -514,81 +514,35 @@ func TestHitsNote(t *testing.T) {
 	}
 }
 
-// The way to the rule a test hit is large enough for a finger, all of it,
-// and leaves the result its space at the top, also where it wraps to a line
-// of its own.
-func TestJumpLinkTouchSize(t *testing.T) {
-	first, wrapped := 0, 0
+// The way to the rule a test hit is a row of its own, all of it large enough
+// for a finger.
+func TestJumpRowTouchSize(t *testing.T) {
 	for _, size := range []struct {
 		form env.Form
 		w, h int
 	}{{env.FormPhone, 360, 800}, {env.FormPhone, 390, 844}, {env.FormTablet, 744, 1133}} {
-		for _, host := range []string{"openai.com", "raw.githubusercontent.com", "a-very-long-name.of-a-host.in-some-region.example.com"} {
-			t.Run(fmt.Sprintf("%d/%s", size.w, host), func(t *testing.T) {
-				api := newCoreAPI()
-				e, _ := testEnv(api.Fake)
-				e.API, e.Phone, e.Mobile, e.Touch = api, size.form == env.FormPhone, true, true
-				p := New(e)
-				tt := ui.NewTester(envtest.Themed(size.form, p.View), size.w, size.h)
-				hit := model.RuleMatch{Host: host, RuleIndex: 3, Rule: "DomainSuffix,openai.com", Custom: true, CustomID: "c", Policy: "节点选择"}
-				for i, at := range [][2]float32{{0.5, 0.5}, {0.5, 0.04}, {0.5, 0.96}, {0.04, 0.5}, {0.96, 0.5}} {
-					openResult(t, api, p, tt, hit)
-					info, ok := tt.AccessByRole(ui.RoleButton, "规则 #4")
-					b := info.Bounds
-					if !ok || b.W < env.TouchSize || b.H < env.TouchSize {
-						t.Fatalf("规则 #4 is %v × %v", b.W, b.H)
-					}
-					if i == 0 {
-						name := resultHost(t, tt, host)
-						if space := spaceAbove(tt, name); space < 11 { // 12, less a part of a pixel
-							t.Errorf("%v above the host", space)
-						}
-						if b.Y+b.H/2 > name.Y+name.H {
-							wrapped++
-						} else {
-							first++
-						}
-						// No more images: fewer pixels to fill, which is slow under
-						// the race detector. The layout is in DIPs.
-						tt.SetScale(0.1)
-					}
-					if tt.ClickAt(b.X+b.W*at[0], b.Y+b.H*at[1]); p.testOpen {
-						t.Errorf("no jump from a touch at %v of %v", at, b)
-					}
-					tt.Advance(time.Second)
+		t.Run(fmt.Sprint(size.w), func(t *testing.T) {
+			api := newCoreAPI()
+			e, _ := testEnv(api.Fake)
+			e.API, e.Phone, e.Mobile, e.Touch = api, size.form == env.FormPhone, true, true
+			p := New(e)
+			tt := ui.NewTester(envtest.Themed(size.form, p.View), size.w, size.h)
+			tt.SetScale(0.1)
+			hit := model.RuleMatch{Host: "openai.com", RuleIndex: 3, Rule: "DomainSuffix,openai.com", Custom: true, CustomID: "c", Policy: "节点选择"}
+			for _, at := range [][2]float32{{0.5, 0.5}, {0.5, 0.04}, {0.5, 0.96}, {0.04, 0.5}, {0.96, 0.5}} {
+				openResult(t, api, p, tt, hit)
+				info, ok := tt.AccessByRole(ui.RoleButton, "定位到该规则")
+				b := info.Bounds
+				if !ok || b.W < env.TouchSize || b.H < env.TouchSize {
+					t.Fatalf("定位到该规则 is %v × %v", b.W, b.H)
 				}
-			})
-		}
+				if tt.ClickAt(b.X+b.W*at[0], b.Y+b.H*at[1]); p.testOpen {
+					t.Errorf("no jump from a touch at %v of %v", at, b)
+				}
+				tt.Advance(time.Second)
+			}
+		})
 	}
-	if first == 0 || wrapped == 0 {
-		t.Errorf("the link is on the first line %d times and wrapped %d times", first, wrapped)
-	}
-}
-
-// resultHost is where the result of a test, not the field above it, names
-// the host.
-func resultHost(t *testing.T, tt *ui.Tester, host string) ui.Rect {
-	t.Helper()
-	var at ui.Rect
-	for _, a := range tt.AccessAll() {
-		if a.Name == host && a.Bounds.Y > at.Y {
-			at = a.Bounds
-		}
-	}
-	if at.W == 0 {
-		t.Fatalf("no %q in the result", host)
-	}
-	return at
-}
-
-// spaceAbove measures the plain background between r and what is above it.
-func spaceAbove(tt *ui.Tester, r ui.Rect) float32 {
-	img := tt.Image()
-	x, y := int(r.X+r.W/2), int(r.Y)-1
-	for bg := img.RGBAAt(int(r.X)-4, int(r.Y+r.H/2)); y >= 0 && img.RGBAAt(x, y) == bg; {
-		y--
-	}
-	return r.Y - float32(y+1)
 }
 
 // A list of rules that cannot be read is said to be, not passed over: the
@@ -597,23 +551,19 @@ func TestUnreadRulesReported(t *testing.T) {
 	eachLayout(t, func(t *testing.T, core *coreAPI, p *Page, tt *ui.Tester) {
 		p.e.API = ruleSwitchAPI{core}
 		var toasts []string
-		p.e.Toast = func(m string, bad bool) { toasts = append(toasts, m) }
-		p.e.Run = func(job func() error, _ string) {
-			if err := job(); err != nil {
-				p.e.Toast(err.Error(), true)
-			}
-		}
+		p.e.Notify = func(n env.Note) { toasts = append(toasts, n.Title+"："+n.Detail) }
 		rules := core.Rules()
 		rules[0].Disabled = true
 		core.set(nil)
 		p.setDisabled(rules[4], true)
 		p.restoreAllDisabled()
-		if want := "没有读到规则，请重试。"; len(toasts) != 2 || toasts[0] != want || toasts[1] != want {
+		want := "没有读到规则，请重试。"
+		if len(toasts) != 2 || toasts[0] != "规则没有停用："+want || toasts[1] != "停用的规则没有恢复："+want {
 			t.Fatalf("toasts %q", toasts)
 		}
 		toasts = nil
 		core.set(rules[:4])
-		if p.setDisabled(rules[4], true); len(toasts) != 1 || toasts[0] != "规则已变化，请重试。" {
+		if p.setDisabled(rules[4], true); len(toasts) != 1 || toasts[0] != "规则没有停用：规则已变化，请重试。" {
 			t.Fatalf("toasts %q", toasts)
 		}
 	})

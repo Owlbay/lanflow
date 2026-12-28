@@ -125,6 +125,29 @@ func (s *Service) applyOverrideChangeLocked(o model.Override, prep *prepared) er
 	return nil
 }
 
+// overridesUndo returns what takes a change of the overrides from here on back
+// when err, what the reload for it returned, asks for that (takenBack). It
+// returns err. opMu must be held.
+func (s *Service) overridesUndo() func(err error) error {
+	list, subs := s.d.store.Overrides(), s.d.store.List()
+	return func(err error) error {
+		if !takenBack(err) {
+			return err
+		}
+		uerr := s.storeOverrides(list)
+		for _, sub := range subs { // a deleted one is not selected any more
+			if now, ok := s.d.store.Get(sub.ID); ok && uerr == nil && !equalStrings(now.Overrides, sub.Overrides) {
+				_, uerr = s.mergeSub(sub.ID, func(cur *model.Subscription) { cur.Overrides = sub.Overrides })
+			}
+		}
+		if uerr != nil {
+			s.alog.Warnf("take the change of the overrides back: %v", uerr)
+		}
+		s.refreshStore(TopicSettings, TopicSubs)
+		return err
+	}
+}
+
 // fetchOverride downloads a URL override: its text, and the type detected
 // from the link's extension and the content (profile.DetectOverrideType).
 func (s *Service) fetchOverride(rawURL string) (string, string, error) {
@@ -137,7 +160,7 @@ func (s *Service) fetchOverride(rawURL string) (string, string, error) {
 	defer cancel()
 	text, typ, err := profile.FetchOverride(ctx, s.fetchClient(true, 0), rawURL)
 	if err != nil {
-		return "", "", fmt.Errorf(i18n.T("下载覆写失败：%v"), err)
+		return "", "", err // already says 下载失败 / 下载超时
 	}
 	return text, typ, nil
 }
@@ -238,6 +261,7 @@ func (s *Service) SaveOverrideEntry(in model.Override) (out model.Override, err 
 	if err != nil {
 		return in, err
 	}
+	undo := s.overridesUndo()
 	out, err = s.d.store.PutOverride(in)
 	if err != nil {
 		if prep != nil {
@@ -250,14 +274,14 @@ func (s *Service) SaveOverrideEntry(in model.Override) (out model.Override, err 
 	if prev.ID != "" && s.affectsCurrent(prev) {
 		s.refreshStore(TopicSettings)
 		if prep != nil && s.affectsCurrent(out) {
-			return out, s.reloadPrepared(*prep)
+			return out, undo(s.reloadPrepared(*prep))
 		}
 		if prep != nil {
 			prep.discard()
 		}
-		return out, s.reloadLocked()
+		return out, undo(s.reloadLocked())
 	}
-	return out, s.applyOverrideChangeLocked(out, prep)
+	return out, undo(s.applyOverrideChangeLocked(out, prep))
 }
 
 // DeleteOverrideEntry removes an override entry (API).
@@ -273,13 +297,13 @@ func (s *Service) deleteOverrideLocked(id string) error {
 	if !ok {
 		return nil
 	}
-	affects := s.affectsCurrent(o)
+	affects, undo := s.affectsCurrent(o), s.overridesUndo()
 	if err := s.d.store.DeleteOverride(id); err != nil {
 		return fmt.Errorf(i18n.T("删除覆写失败：%v"), err)
 	}
 	s.refreshStore(TopicSettings, TopicSubs)
 	if affects {
-		return s.reloadLocked()
+		return undo(s.reloadLocked())
 	}
 	return nil
 }
@@ -292,11 +316,12 @@ func (s *Service) MoveOverrideEntry(id string, delta int) error {
 	if !ok {
 		return errOverrideMissing
 	}
+	undo := s.overridesUndo()
 	if err := s.d.store.MoveOverride(id, delta); err != nil {
 		return fmt.Errorf(i18n.T("调整覆写顺序失败：%v"), err)
 	}
 	if o.Enabled {
-		return s.applyOverrideChangeLocked(o, nil)
+		return undo(s.applyOverrideChangeLocked(o, nil))
 	}
 	s.refreshStore(TopicSettings)
 	return nil
@@ -338,11 +363,12 @@ func (s *Service) UpdateOverrideEntry(id string) (err error) {
 	if err != nil {
 		return fmt.Errorf(i18n.T("覆写未更新：%v"), err)
 	}
+	undo := s.overridesUndo()
 	if _, err := s.d.store.PutOverride(o); err != nil {
 		prep.discard()
 		return fmt.Errorf(i18n.T("保存覆写失败：%v"), err)
 	}
-	return s.applyOverrideChangeLocked(o, prep)
+	return undo(s.applyOverrideChangeLocked(o, prep))
 }
 
 // overridesSnapshot builds the Overrides read from the store: the list,

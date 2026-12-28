@@ -18,6 +18,7 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
+	"lanflow/internal/profile"
 )
 
 // translations are the languages the interface is translated into.
@@ -80,8 +81,9 @@ func wordsWhole(t *testing.T, tt *ui.Tester) {
 		own[i18n.T(key)] = true
 	}
 	delete(own, "Telegram") // in the sample data it is the app
+	delete(own, "香港 01")    // and this a node, whose name may lose its middle
 	for _, e := range layoutOf(tt) {
-		if e.cut && own[e.text] {
+		if e.cut && own[e.text] && !inNote(e) {
 			t.Errorf("%v is cut short", e)
 		}
 	}
@@ -177,7 +179,7 @@ func TestStrayHan(t *testing.T) {
 		stray bool
 	}{
 		{"a text", func(c *ui.Context) { ui.Text(c, "端口") }, true},
-		{"a placeholder", func(c *ui.Context) { ui.TextInput(c, new(string)).Placeholder("留空则使用订阅提供的名称") }, true},
+		{"a placeholder", func(c *ui.Context) { ui.TextInput(c, new(string)).Placeholder("留空则用订阅的名称") }, true},
 		{"a name", func(c *ui.Context) { ui.ButtonBase(c).Size(9, 9).Label("服务") }, true},
 		{"a description", func(c *ui.Context) { ui.ButtonBase(c).Size(9, 9).Label("x").Description("更新失败") }, true},
 		{"a value", func(c *ui.Context) { ui.TextInput(c, new("内核意外退出")).Label("x") }, true},
@@ -210,13 +212,14 @@ func TestStrayHan(t *testing.T) {
 var sampleTexts = strings.NewReplacer(
 	"端口 7890 被占用", "", "端口 7891 已被其他程序占用", "", "Mihomo 内核意外退出（exit status 1）", "",
 	"「备用机场」更新失败：连接超时", "", "更新失败：连接超时。仍在使用上次的配置。", "", "证书固定：此主机暂时跳过解密", "",
+	profile.DefaultAggregateExclude, "", // a pattern for the names of nodes
 )
 
 var readSampleHan = sync.OnceValues(func() (map[string]bool, error) {
 	seen, missing, both := map[string]bool{}, []string(nil), []string(nil)
 	for _, s := range []string{
 		// Names in the sample data that are in the catalog too.
-		"节点选择", "流媒体", "自动选择", "故障转移", "中转", "链式代理", "全局覆写",
+		"节点选择", "流媒体", "自动选择", "故障转移", "中转", "链式代理", "全局覆写", profile.ManualGroupName,
 		i18n.Autonym(i18n.JA), // the language selector names each language in itself
 	} {
 		seen[s] = true

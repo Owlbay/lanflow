@@ -9,6 +9,8 @@ import (
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
+	"lanflow/internal/view/env/envtest"
 )
 
 // TestSyncChoiceDialog: turning sync on beside a different lanflow.yaml
@@ -32,9 +34,16 @@ func TestSyncChoiceDialog(t *testing.T) {
 	if f.Settings().Sync.Mode != model.SyncOff {
 		t.Fatal("sync turned on before the choice")
 	}
-	if err := tt.Click("使用文件中的配置"); err != nil {
-		t.Fatal(err)
+	// 继续 waits for a choice, and choosing alone does nothing.
+	if b, ok := tt.AccessByRole(ui.RoleButton, "继续"); !ok || !b.Disabled {
+		t.Fatalf("继续 before a choice: %+v (%v)", b, ok)
 	}
+	clickRole(t, tt, ui.RoleRadio, "使用文件中的配置")
+	tt.Frame()
+	if n := len(f.Sync().Choices); n != 1 || f.Settings().Sync.Mode != model.SyncOff {
+		t.Fatalf("applied before 继续: %d choices", n)
+	}
+	clickRole(t, tt, ui.RoleButton, "继续")
 	tt.Frame()
 	ch := f.Sync().Choices
 	if len(ch) != 2 || ch[1] != model.SyncUseFile || f.Settings().Sync.Dir != "/Users/demo/OneDrive/Lanflow" {
@@ -118,7 +127,7 @@ func TestSyncPassphraseSet(t *testing.T) {
 	if tt.HasText("设置同步口令") {
 		t.Fatal("dialog still open after success")
 	}
-	if !strings.Contains(strings.Join(r.toasts, "\n"), "已用口令加密") {
+	if len(r.toasts) != 0 { // the rows below show it
 		t.Fatalf("toasts %q", r.toasts)
 	}
 	if !tt.HasText("修改口令…") || !tt.HasText("在本机忘记口令") {
@@ -390,5 +399,45 @@ func TestSyncDataUnverified(t *testing.T) {
 	tt := ui.NewTester(p.View, 1000, 1600)
 	if !strings.Contains(strings.Join(tt.Texts(), "\n"), "数据包清单的校验码不符。查看计划并确认。") || !tt.HasText("查看计划…") {
 		t.Fatalf("unverified row missing: %q", tt.Texts())
+	}
+}
+
+// A sync folder that may not be read is said on the sync tab and in 授权,
+// with the way to pick it again.
+func TestSyncFolderDeniedView(t *testing.T) {
+	const msg = "没有权限读取同步文件夹，同步已暂停。"
+	api := envtest.PermsOver(fake.NewInstant())
+	api.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Dir: "/tmp/sync", Path: "/tmp/sync/lanflow.yaml",
+		State: model.SyncStateError, Denied: true, Error: msg}
+	api.SetPermission(perm.SyncFolder, perm.Blocked, true)
+	e, _ := testEnv(api.Fake)
+	e.API = api
+	p := New(e)
+	picked := 0
+	p.pickFolder = func() { picked++ }
+	p.tab = tabSync
+	tt := ui.NewTester(p.View, 1000, 1400)
+	if !tt.HasText(msg) || tt.HasText("同步文件的修改没有加载，配置保持不变："+msg) {
+		t.Fatalf("sync tab: %q", tt.Texts())
+	}
+	if err := tt.Click("重新选择…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if picked != 1 {
+		t.Fatalf("picked %d times", picked)
+	}
+
+	p.tab = tabPermissions
+	tt.Frame()
+	if tt.HasText("打开系统设置") {
+		t.Fatalf("授权 leads to the settings: %q", tt.Texts())
+	}
+	if err := tt.Click("重新选择…"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if picked != 2 || p.tab != tabSync {
+		t.Fatalf("picked %d times, tab %v", picked, p.tab)
 	}
 }

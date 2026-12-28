@@ -112,10 +112,10 @@ func better(a, b model.ExitInfo) bool {
 }
 
 // youPlace returns the user's place and whether it is a guess. Only an
-// endpoint measured over the physical interface (BoundIface) is the
-// user's location: anything else may be a TUN's proxy exit.
+// endpoint measured as their own (EndpointInfo.Own) is the user's
+// location: anything else may be a TUN's proxy exit.
 func (p *Page) youPlace() (*model.Place, bool) {
-	if y := p.e.API.You(); y != nil && y.Place != nil && y.BoundIface != "" {
+	if y := p.e.API.You(); y != nil && y.Place != nil && y.Own() {
 		return y.Place, false
 	}
 	// Before a measurement 「你」 sits at the system time zone's city,

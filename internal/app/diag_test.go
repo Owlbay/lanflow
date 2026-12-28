@@ -41,7 +41,7 @@ func TestAppLogRecordsActions(t *testing.T) {
 	if err := h.s.SetSystemProxy(true); err != nil {
 		t.Fatal(err)
 	}
-	h.s.notify(Notice{Kind: "error", Title: "订阅更新失败", Detail: "https://a.example/s?token=abc 超时"})
+	h.s.Raise(NewNotice(EvSubFailed, "订阅更新失败", "").Because(errors.New("https://a.example/s?token=abc 超时")))
 	h.mgr.startErr = errors.New("boom")
 	_ = h.s.RestartCore()
 
@@ -50,7 +50,7 @@ func TestAppLogRecordsActions(t *testing.T) {
 		all = append(all, e.Level+" "+e.Payload)
 	}
 	text := strings.Join(all, "\n")
-	for _, want := range []string{"info start core: ok", "info system proxy on: ok", "error notice [error] 订阅更新失败", "error restart core: failed"} {
+	for _, want := range []string{"info start core: ok", "info system proxy on: ok", "error notice [sub.failed] 订阅更新失败", "error restart core: failed"} {
 		if !strings.Contains(text, want) {
 			t.Errorf("app log lacks %q:\n%s", want, text)
 		}

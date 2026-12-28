@@ -300,7 +300,7 @@ func TestAggregateSaveFailsBehindDialog(t *testing.T) {
 			tt.Frame()
 			var want []string
 			if name != "" {
-				want = []string{"保存「聚合订阅」失败：写入配置失败"}
+				want = []string{"「聚合订阅」没有保存"}
 			}
 			if shows := slices.ContainsFunc(tt.AccessAll(), func(a ui.AccessInfo) bool { return a.Role == ui.RoleDialog }); shows != (name != "") {
 				t.Fatalf("%q, form %d: a dialog shows: %v", name, form, shows)
@@ -522,23 +522,23 @@ func TestAggregateSubSourceKeepsID(t *testing.T) {
 				if !under {
 					p.openAggregate(&sub)
 				}
-				shows := func(where string) {
+				shows := func(where string, role ui.Role) {
 					t.Helper()
 					tt.Frame()
 					tt.Frame()
 					if d.contents() != d.opened {
 						t.Fatalf("%s: counts as changed:\n%s\n%s", where, d.opened, d.contents())
 					}
-					if v := access(t, tt, ui.RoleMenuButton, "订阅", 0).Value; v != tc.label {
+					if v := access(t, tt, role, "订阅", 0).Value; v != tc.label {
 						t.Fatalf("%s: select shows %q, want %q", where, v, tc.label)
 					}
 					if deleted := strings.HasPrefix(tc.name, "deleted"); tt.HasText(gone) != deleted {
 						t.Fatalf("%s: says it is deleted: %v", where, !deleted)
 					}
 				}
-				shows("card")
+				shows("card", ui.RoleMenuButton)
 				d.openSource(len(d.sources) - 1)
-				shows("展开编辑")
+				shows("展开编辑", ui.RolePopUpButton) // a row with a list to search
 				d.dlg.srcOpen = false
 				tt.Frame()
 
@@ -550,7 +550,7 @@ func TestAggregateSubSourceKeepsID(t *testing.T) {
 					if !d.open || d.err == "" || len(d.sources) != 1 || d.sources[0].sub != "s2" {
 						t.Fatalf("saved: open %v, error %q, sources %+v", d.open, d.err, d.sources)
 					}
-					shows("after saving")
+					shows("after saving", ui.RoleMenuButton)
 				} else if d.open || d.err != "" {
 					t.Fatalf("not saved: %q", d.err)
 				}
@@ -728,14 +728,15 @@ func TestAggregateSourceLargeEditor(t *testing.T) {
 	if !d.dlg.srcOpen || d.dlg.src != 1 {
 		t.Fatalf("large editor not open: %+v", d.dlg)
 	}
-	// Large with nothing in it, inside the window, and larger still.
+	// Large with nothing in it, inside the window, and larger still. (The
+	// dialog is 680 wide, whatever the window is.)
 	big := access(t, tt, ui.RoleTextField, "YAML 配置", 0).Bounds
-	if big.H < 500 || big.W < card.W*1.3 {
+	if big.H < 500 || big.W < card.W*1.1 {
 		t.Fatalf("large editor is %v x %v, the card %v x %v", big.W, big.H, card.W, card.H)
 	}
-	done := access(t, tt, ui.RoleButton, "完成", 0).Bounds
-	if done.Y+done.H > 900 || big.Y+big.H > done.Y {
-		t.Fatalf("editor %+v, button %+v", big, done)
+	panel := access(t, tt, ui.RoleDialog, "YAML 配置 #2", 0).Bounds
+	if panel.Y < 0 || panel.Y+panel.H > 900 || big.Y+big.H > panel.Y+panel.H {
+		t.Fatalf("editor %+v, dialog %+v", big, panel)
 	}
 	// The keyboard is in the editor; what is typed goes to this source.
 	tt.Type("proxies: []")
@@ -746,7 +747,7 @@ func TestAggregateSourceLargeEditor(t *testing.T) {
 	if full.W <= big.W || full.H < big.H {
 		t.Fatalf("enlarged to %v x %v from %v x %v", full.W, full.H, big.W, big.H)
 	}
-	clickAccess(t, tt, ui.RoleButton, "完成", 0)
+	clickAccess(t, tt, ui.RoleButton, "关闭", 0)
 	if d.dlg.srcOpen || d.sources[1].yaml != "proxies: []" || d.sources[0].url != "" || d.sources[2].links != "" {
 		t.Fatalf("after editing: %+v", d.sources)
 	}
@@ -756,9 +757,9 @@ func TestAggregateSourceLargeEditor(t *testing.T) {
 		tt.SetSize(size[0], size[1])
 		tt.Frame()
 		tt.Frame()
-		area, done := access(t, tt, ui.RoleTextField, "节点链接", 0).Bounds, access(t, tt, ui.RoleButton, "完成", 0).Bounds
-		if area.H < 120 || done.Y+done.H > float32(size[1]) || area.Y+area.H > done.Y {
-			t.Fatalf("%v: editor %+v, button %+v", size, area, done)
+		area, panel := access(t, tt, ui.RoleTextField, "节点链接", 0).Bounds, access(t, tt, ui.RoleDialog, "节点链接 #3", 0).Bounds
+		if area.H < 120 || panel.Y+panel.H > float32(size[1]) || area.Y+area.H > panel.Y+panel.H {
+			t.Fatalf("%v: editor %+v, dialog %+v", size, area, panel)
 		}
 	}
 }
@@ -1177,5 +1178,54 @@ func TestNewAggregateLang(t *testing.T) {
 		if got, want := profile.SettleAggregateLang(p.agg.fullSpec(), nil).Lang, strings.TrimPrefix(c.want, i18n.ZH); got != want {
 			t.Errorf("opened in %s, saved in %s: %q, want %q", c.lang, c.later, got, want)
 		}
+	}
+}
+
+// What keeps the form from being built or saved goes once the form is changed:
+// a source chosen, or anything else, but not by the IDs a preview gives.
+func TestAggregateErrorGoes(t *testing.T) {
+	const none = "请至少填写一个来源：订阅链接、YAML 配置、节点链接或已有订阅。"
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		api := failingAPI{fake.NewInstant()}
+		e, _ := testEnv(api)
+		e.SetForm(form)
+		p := NewAggregates(e)
+		w, h := 1180, 780
+		if form == env.FormPhone {
+			w, h = 390, 844
+		}
+		tt := ui.NewTester(envtest.Themed(form, p.View), w, h)
+		p.openAggregate(nil)
+		d := &p.agg
+		frame := func() { tt.Frame(); tt.Frame() }
+		says := func(when, text string, want bool) {
+			t.Helper()
+			frame()
+			if tt.HasText(text) != want {
+				t.Errorf("form %d, %s: says %q: %v, want %v (%q)", form, when, text, !want, want, d.err)
+			}
+		}
+		for _, x := range []struct {
+			name string
+			try  func()
+		}{{"built", p.previewAggregate}, {"saved", p.saveAggregate}} {
+			x.try()
+			says(x.name+" with no source", none, true)
+			d.sources[0].kind = slices.Index(aggKinds, model.AggSourceSub) // its first subscription is chosen
+			says(x.name+", a source chosen", none, false)
+			d.sources[0].kind, d.sources[0].sub, d.sources[0].subAuto = slices.Index(aggKinds, model.AggSourceURL), "", false
+		}
+		d.sources[2].links = "trojan://pw@tw.example.com:443#台湾"
+		d.listenOn, d.listen = true, "80x"
+		p.saveAggregate()
+		wrong := d.err
+		says("a bad port", wrong, true)
+		d.listen = "90x" // no better, and another one
+		says("another port", wrong, false)
+		d.listenOn = false
+		p.saveAggregate()
+		says("not stored", "写入配置失败", true)
+		d.name = "别的名称"
+		says("renamed", "写入配置失败", false)
 	}
 }

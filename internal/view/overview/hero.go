@@ -4,7 +4,9 @@
 package overview
 
 import (
+	"errors"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -13,6 +15,7 @@ import (
 	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
@@ -24,8 +27,28 @@ type connecting struct {
 	starting int  // StartCore calls under way
 	stopping int  // StopCore and CancelStart calls under way
 
+	off atomic.Int64 // how often disconnect was asked; for any goroutine
+
 	portFor string // the port conflict that port was looked for
 	port    int    // a free one instead, 0 while not known
+}
+
+// vpn is what the user has to allow of a phone's VPN, and its state; neither
+// while the core runs, or is not there.
+func (p *Page) vpn(st model.Status) (n env.PermissionNote, state perm.State) {
+	if !p.e.Mobile || st.Core == model.CoreRunning || st.Core == model.CoreMissing {
+		return n, ""
+	}
+	n = p.e.PermissionNote(env.PermissionUse{ID: perm.VPN, Impact: i18n.T("没有允许 VPN，无法连接"), Ask: func() { p.startCore(nil) }})
+	if n.Restricted {
+		n.Text = env.VPNManaged()
+	}
+	for _, ps := range p.e.API.Permissions() {
+		if ps.ID == perm.VPN {
+			state = ps.State
+		}
+	}
+	return n, state
 }
 
 // conn returns the state to show and where the big switch is: the core's, or
@@ -33,7 +56,13 @@ type connecting struct {
 func (p *Page) conn(st model.Status) (env.ConnState, env.SwitchState) {
 	s := env.ConnStateOf(st, p.e.Mobile)
 	up, down := p.link.starting > 0, p.link.stopping > 0
+	vpn, _ := p.vpn(st)
+	if s == env.ConnError && (vpn.Missing || vpn.Restricted) {
+		s = env.ConnOff // the last start's error is not what keeps it from connecting now
+	}
 	switch {
+	case vpn.Waiting && !down: // also for a click on a widget or a tile
+		return env.ConnStarting, env.SwitchTurningOn
 	case p.link.goal && up && (down || s == env.ConnOff || s == env.ConnError):
 		s = env.ConnStarting
 	case !p.link.goal && (up || down):
@@ -53,6 +82,9 @@ func (p *Page) conn(st model.Status) (env.ConnState, env.SwitchState) {
 
 // canCancel reports whether a tap calls off the start on show.
 func (p *Page) canCancel(st model.Status) bool {
+	if vpn, _ := p.vpn(st); vpn.Waiting {
+		return true
+	}
 	st.Core = model.CoreStarting // a start just asked for counts
 	return env.CanCancelStart(st, p.e.API.CoreDownload())
 }
@@ -66,11 +98,22 @@ func (p *Page) tapConnect() {
 		p.disconnect(p.e.API.StopCore)
 	case env.SwitchTurningOn:
 		if p.canCancel(st) {
-			p.disconnect(p.e.API.CancelStart)
+			p.cancelStart()
 		}
 	default:
 		p.startCore(nil)
 	}
+}
+
+// cancelStart calls off a start, also one that waits for the user to allow the
+// VPN.
+func (p *Page) cancelStart() {
+	p.disconnect(func() error {
+		if p.e.Mobile {
+			_ = p.e.API.CancelPermission(perm.VPN) // it knows the VPN, and has nothing else to say
+		}
+		return p.e.API.CancelStart()
+	})
 }
 
 // background runs job off the UI thread and then done on it. Unlike Env.Run
@@ -94,7 +137,9 @@ func (p *Page) startCore(prepare func() error) {
 	p.link.portFor = "" // look again, should another port not do either
 	p.link.goal = true
 	p.link.starting++
-	start := func() { p.background(p.e.API.StartCore, p.connected) }
+	off := p.link.off.Load()
+	still := func() bool { return p.link.off.Load() == off }
+	start := func() { p.background(func() error { return p.e.StartCore(still) }, p.connected) }
 	if prepare == nil {
 		start()
 		return
@@ -112,15 +157,21 @@ func (p *Page) startCore(prepare func() error) {
 func (p *Page) connected(err error) {
 	p.link.starting--
 	if !p.link.goal { // called off
-		p.failed(err)
+		p.ended(i18n.T("没能连接"), err)
+		if st := p.e.API.Status(); p.e.Mobile && err == nil && p.link.starting == 0 && st.Core == model.CoreRunning {
+			p.disconnect(p.e.API.StopCore) // as the VPN was allowed: too late for CancelStart
+		}
 		return
 	}
 	switch st := p.e.API.Status(); {
+	case errors.Is(err, app.ErrAuthNeeded): // the card says so
+		p.link.goal = false
+		env.Haptic(env.HapticError)
 	case env.ConnStateOf(st, p.e.Mobile) == env.ConnError:
 		env.Haptic(env.HapticError)
 	case err != nil:
 		env.Haptic(env.HapticError)
-		p.failed(err)
+		p.notify(i18n.T("没能连接"), err)
 	case st.Core == model.CoreRunning:
 		env.Haptic(env.HapticSuccess)
 	}
@@ -129,17 +180,31 @@ func (p *Page) connected(err error) {
 // disconnect has job, StopCore or CancelStart, end the connection.
 func (p *Page) disconnect(job func() error) {
 	p.link.goal = false
+	p.link.off.Add(1)
 	p.link.stopping++
 	p.background(job, func(err error) {
 		p.link.stopping--
-		p.failed(err)
+		p.ended(i18n.T("没能断开"), err)
 	})
 }
 
-// failed notifies of err, unless the connection card gives the reason.
-func (p *Page) failed(err error) {
-	if err != nil && env.ConnStateOf(p.e.API.Status(), p.e.Mobile) != env.ConnError {
-		p.e.Toast(err.Error(), true)
+// failed notifies of err, what a switch of this page failed with.
+func (p *Page) failed(err error) { p.notify(i18n.T("开关没有切换"), err) }
+
+// ended notifies of err, with which the connection was ended: title, unless it
+// did end and only left the system proxy behind.
+func (p *Page) ended(title string, err error) {
+	if st := p.e.API.Status(); st.Core != model.CoreRunning && st.SystemProxy {
+		title = i18n.T("系统代理没有关闭")
+	}
+	p.notify(title, err)
+}
+
+// notify says that title did not happen, unless the connection card gives the
+// reason.
+func (p *Page) notify(title string, err error) {
+	if env.ConnStateOf(p.e.API.Status(), p.e.Mobile) != env.ConnError {
+		p.e.Failed(title, err)
 	}
 }
 
@@ -170,9 +235,10 @@ func (p *Page) changePort(port int) {
 	p.startCore(func() error {
 		err := app.EditSettings(p.e.API, func(s *model.Settings) { s.MixedPort = port })
 		if err != nil { // the card still tells of the old port: say this too
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.T("代理端口没有修改"), err)
+			return app.AsTold(err)
 		}
-		return err
+		return nil
 	})
 }
 
@@ -185,6 +251,10 @@ func (p *Page) heroCard(c *ui.Context, st model.Status, rs []route) ui.Element {
 	state, sw := p.conn(st)
 	health := p.checkNode(st)
 	label, kind := connText(state, health)
+	vpn, asked := p.vpn(st)
+	if vpn.Waiting && state == env.ConnStarting {
+		label, kind = vpn.Text, "orange"
+	}
 	return env.Card(c.Key("connection")).MinHeight(heroHeight).Padding(z.CardPadWide).Gap(16).Justify(ui.SpaceBetween).Children(func() {
 		ui.Row(c).Gap(12).AlignItems(ui.Start).Children(func() {
 			ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(12).Children(func() {
@@ -202,11 +272,19 @@ func (p *Page) heroCard(c *ui.Context, st model.Status, rs []route) ui.Element {
 				}
 			}
 			env.Switch(c, env.SwitchHero, sw, label, p.tapConnect).Shrink(0).
-				Disabled(st.Core == model.CoreMissing && sw == env.SwitchOff)
+				Disabled((st.Core == model.CoreMissing || vpn.Restricted) && sw == env.SwitchOff)
 		})
 		// The buttons go under the facts where there is no room beside them.
 		ui.Row(c).Gap(16).GapY(12).Wrap().Justify(ui.SpaceBetween).AlignItems(ui.End).MinHeight(z.Control).Children(func() {
 			switch state {
+			case env.ConnOff:
+				if st.NeedsKeychain {
+					p.heroMissing(c, p.e.KeychainNote(func() { p.startCore(nil) }))
+					return
+				}
+				if p.heroVPN(c, vpn, asked) {
+					return
+				}
 			case env.ConnError:
 				p.heroError(c, st)
 				return
@@ -214,6 +292,9 @@ func (p *Page) heroCard(c *ui.Context, st model.Status, rs []route) ui.Element {
 				hint := ui.Row(c).AlignSelf(ui.Center)
 				if p.canCancel(st) {
 					hint.Children(func() { env.Text(c, env.TextCaption, i18n.T("再点一次可取消")).TextColor(k.Muted) })
+				}
+				if vpn.Waiting { // the prompt is over the page
+					return
 				}
 			case env.ConnOn, env.ConnIdle:
 				p.heroFacts(c, st, rs, state)
@@ -389,6 +470,31 @@ func (p *Page) heroError(c *ui.Context, st model.Status) {
 			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重试"), OnClick: func() { p.startCore(nil) }})
 		}
 	})
+}
+
+// heroVPN is what the card of a phone that is not connected says of the VPN:
+// that the system will ask, or why it cannot connect. False: nothing.
+func (p *Page) heroVPN(c *ui.Context, vpn env.PermissionNote, state perm.State) bool {
+	switch {
+	case vpn.Missing || vpn.Restricted:
+		p.heroMissing(c, vpn)
+	case state == perm.NotAsked || state == perm.Dismissed:
+		env.Text(c, env.TextCaption, i18n.T("首次连接，系统会询问是否允许 VPN。流量在本机处理。")).
+			TextColor(env.Tokens(c).Muted).Grow(1).Basis(0).MinWidth(0)
+	default:
+		return false
+	}
+	return true
+}
+
+// heroMissing is the permission that keeps the core from starting, with its
+// button.
+func (p *Page) heroMissing(c *ui.Context, n env.PermissionNote) {
+	env.Text(c, env.TextBodyStrong, n.Text).Role(ui.RoleAlert).
+		Grow(1).Shrink(1).Basis(heroReasonWidth).MinWidth(0).AlignSelf(ui.Center)
+	if !n.Restricted {
+		p.heroButtons(c, func() { env.PermissionButton(c, n) })
+	}
 }
 
 // firstSentence is what s says first, in any of the languages: they end a

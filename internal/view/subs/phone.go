@@ -62,6 +62,7 @@ func (p *Page) phoneView(c *ui.Context, subs []model.Subscription, switching str
 			// No list to scroll: the large title shows.
 			p.e.PhoneScroll(env.Subs).Y = 0
 		}
+		p.keyBanner(c, env.BannerPlace{Side: env.Sizes(c).PagePad, Bottom: env.Sizes(c).CardGap})
 		p.empty(c)
 		return
 	}
@@ -71,6 +72,7 @@ func (p *Page) phoneView(c *ui.Context, subs []model.Subscription, switching str
 	}
 	p.settleRefresh()
 	sc.Children(func() {
+		p.keyBanner(c, env.BannerPlace{Side: env.Sizes(c).PagePad, Bottom: env.Sizes(c).CardGap})
 		phoneCards(c, func() {
 			show := p.toShow(subs)
 			for i, s := range subs {

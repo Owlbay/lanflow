@@ -6,11 +6,7 @@ func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
 			// ---- internal/app/tailscale.go ----
-			"检测到 Tailscale，已启用兼容模式":                                          "Tailscale detected, compatibility mode on",
-			"tailnet 地址和 MagicDNS 域名将直接经 Tailscale 访问，不经过 Lanflow 的节点和 TUN。": "Tailnet addresses and MagicDNS names now go straight through Tailscale, bypassing Lanflow's nodes and TUN.",
-			"Tailscale 正在使用出口节点":                                             "Tailscale is using an exit node",
-			"出口节点和 Lanflow 的 TUN 都会接管全部流量，同时开启会互相冲突。请在 Tailscale 中关闭出口节点，或关闭 Lanflow 的 TUN 只用系统代理。": "An exit node and Lanflow's TUN both take over all traffic and conflict when both are on. Turn the exit node off in Tailscale, or turn Lanflow's TUN off and use the system proxy only.",
-			"Tailscale 兼容设置未能生效": "Tailscale compatibility settings could not be applied",
+			"检测到 Tailscale，已启用兼容模式": "Tailscale detected, compatibility mode on",
 			"Tailscale 正在使用出口节点，接管了全部流量。请在 Tailscale 中关闭出口节点后再开启 Lanflow 的 TUN；不关闭时可只用系统代理，tailnet 仍可直接访问":                                                          "Tailscale is using an exit node and has taken over all traffic. Turn the exit node off in Tailscale before turning on Lanflow's TUN; otherwise use the system proxy only, and the tailnet stays reachable directly",
 			"Tailscale 兼容已关闭：tailnet 地址和 MagicDNS 域名按订阅规则处理，开启 TUN 时通常无法访问。":                                                                                        "Tailscale compatibility is off: tailnet addresses and MagicDNS names follow the subscription's rules and are usually unreachable while TUN is on.",
 			"未检测到 Tailscale。Tailscale 连上后，Lanflow 会在 10 秒内自动应用兼容配置。":                                                                                                "Tailscale not detected. Once Tailscale connects, Lanflow applies the compatibility configuration within 10 seconds.",

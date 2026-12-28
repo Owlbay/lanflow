@@ -163,6 +163,14 @@ func TestReadCache(t *testing.T) {
 	}
 }
 
+// TestProvidersReadOverTheWire: the window, a process of its own, is told that
+// the proxy providers are read.
+func TestProvidersReadOverTheWire(t *testing.T) {
+	if s := rpctest.Start(t, nil); !dialWindow(t, s).Proxies().ProvidersRead {
+		t.Error("the window does not know")
+	}
+}
+
 func sameLogs(a, b []model.LogEntry) bool {
 	if len(a) != len(b) {
 		return false
@@ -188,7 +196,7 @@ func TestHandlerMayCall(t *testing.T) {
 			got <- len(c.TakeNotices())
 		}
 	})
-	s.Fake.PushNotice(app.Notice{Kind: "toast", Title: "hi"})
+	s.Fake.PushNotice(app.NewNotice(app.EvConnRecovered, "hi", ""))
 	select {
 	case n := <-got:
 		if n != 1 {

@@ -124,7 +124,7 @@ func (p *Page) importClipboard(c *ui.Context) {
 		return
 	}
 	p.importFirst(fromClipboard, func() (subs.Imported, error) {
-		return subs.ImportLink(p.e.API, subs.Link{URL: link, Use: true})
+		return subs.ImportLink(p.e, subs.Link{URL: link, Use: true})
 	})
 }
 
@@ -156,8 +156,9 @@ func (p *Page) importFile() {
 			// Even while an import started elsewhere runs: the user has
 			// chosen the file.
 			p.importFirst(fromFile, func() (subs.Imported, error) {
-				defer p.e.DropTemp(path)
-				return subs.ImportFile(p.e.API, path, !p.e.API.Status().HasSubscriptions)
+				r, err := subs.ImportFile(p.e, path, !p.e.API.Status().HasSubscriptions)
+				p.e.UsedTemp(path, err)
+				return r, err
 			})
 		})
 	}
@@ -174,14 +175,18 @@ func (p *Page) importFile() {
 // subscription that came from elsewhere meanwhile is in use.
 func (p *Page) importFirst(from importSource, job func() (subs.Imported, error)) {
 	w := &p.welcome
-	w.from, w.err = from, ""
+	w.err = ""
 	p.e.FlushUndo()
 	var r subs.Imported
-	p.e.Then(func() (err error) {
+	p.e.WithKey(env.KeyWork{Name: "import-first", Do: func() (err error) {
 		r, err = job()
 		return err
-	}, func(err error) {
+	}, Busy: func(on bool) {
 		w.from = notImporting
+		if on {
+			w.from = from
+		}
+	}, Done: func(err error) {
 		if err != nil {
 			w.err = err.Error()
 		}
@@ -193,13 +198,13 @@ func (p *Page) importFirst(from importSource, job func() (subs.Imported, error))
 		switch {
 		case w.seen != nil && told:
 		case err != nil:
-			p.e.Toast(err.Error(), true)
+			p.e.Failed(i18n.T("订阅没有导入"), err)
 		case r.StartErr != nil:
-			p.e.Toast(r.StartMessage(), true)
+			p.e.Note(r.NotStarted())
 		case r.Started:
 			p.e.Toast(i18n.T("已导入并启动"), false)
-		default:
+		case p.e.Unseen(env.Subs):
 			p.e.Toast(i18n.T("订阅已导入"), false)
 		}
-	})
+	}})
 }

@@ -130,7 +130,7 @@ func buildDoc(st localState, links docLinks) syncfile.Doc {
 // import path applies; resolve gives a keychain reference's value
 // ("" when this machine has none). Subscription links and manual nodes
 // whose secrets cannot be resolved are listed.
-func docToExport(doc syncfile.Doc, resolve func(ref string) string) (model.SettingsExport, []string, []string) {
+func docToExport(doc syncfile.Doc, resolve func(ref, kind string) string) (model.SettingsExport, []string, []string) {
 	set := doc.Settings
 	ex := model.SettingsExport{App: exportApp, Format: exportFormat, Settings: &set, Overrides: &model.Overrides{PerSub: map[string]string{}}}
 	for _, o := range doc.Overrides {
@@ -153,7 +153,7 @@ func docToExport(doc syncfile.Doc, resolve func(ref string) string) (model.Setti
 				nodeMissing = true
 				*p = ""
 			case strings.HasPrefix(*p, syncfile.KeychainPrefix):
-				v := resolve(*p)
+				v := resolve(*p, refNode)
 				if v == "" {
 					nodeMissing = true
 					*p = ""
@@ -173,7 +173,7 @@ func docToExport(doc syncfile.Doc, resolve func(ref string) string) (model.Setti
 	for _, sub := range doc.Subscriptions {
 		u := sub.URL
 		if strings.HasPrefix(u, syncfile.KeychainPrefix) {
-			u = resolve(u)
+			u = resolve(u, refLink)
 		}
 		if u == "" || syncfile.IsSealed(u) {
 			missingSubs = append(missingSubs, sub.Name)
@@ -194,20 +194,37 @@ func overrideFromDoc(o syncfile.Override) model.Override {
 	return out
 }
 
-// secretStore returns the keychain the service uses (nil = none).
+// secretStore returns the store the service uses (nil = none): the keychain, or
+// where that asks the user, the file with the one key that is in it.
 func (s *Service) secretStore() SecretStore {
-	if s.cs.secrets != nil {
+	switch {
+	case s.cs.secrets != nil:
 		return s.cs.secrets
+	case s.secrets != nil:
+		return s.secrets
 	}
 	return Secrets
 }
 
+// What a keychain reference may name, by the field it stands in.
+const (
+	refLink   = "sub-"
+	refNode   = "node-"
+	refWebDAV = webdavSecretKey
+)
+
 // resolveRef reads a keychain reference; "" when the keychain does not
-// have it (or there is no keychain).
-func (s *Service) resolveRef(ref string) string {
+// have it (or there is no keychain), or it is not one of kind: whoever writes
+// the file must not have another secret of this machine read as a link, nor
+// touched, which reading does (localSecrets).
+func (s *Service) resolveRef(ref, kind string) string {
 	key, ok := syncfile.KeychainKey(ref)
 	st := s.secretStore()
 	if !ok || st == nil {
+		return ""
+	}
+	if !strings.HasPrefix(key, kind) || kind == refWebDAV && key != kind {
+		s.alog.Warnf("config sync: a reference to %q where %s is expected; ignored", key, kind)
 		return ""
 	}
 	v, err := st.Get(key)
@@ -247,7 +264,11 @@ func (s *Service) parseImport(data []byte) (ex model.SettingsExport, notes []str
 	if err != nil {
 		return ex, nil, fmt.Errorf(i18n.T("文件无效：%v"), err)
 	}
-	plain, _ := s.unsealDoc(doc)
+	key, err := s.keyFor(doc)
+	if err != nil {
+		return ex, nil, s.authNeeded(err)
+	}
+	plain, _ := unsealDocWithKey(doc, key.key)
 	ex, missingSubs, missingNodes := docToExport(plain, s.resolveRef)
 	for _, name := range missingSubs {
 		notes = append(notes, fmt.Sprintf(i18n.T("订阅「%s」（文件中只有钥匙串引用，本机钥匙串里没有它的链接）"), name))

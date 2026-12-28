@@ -37,6 +37,38 @@ var ErrUserStop = i18n.Error("用户已停止代理")
 // active VPN session.
 var ErrVPNRevoked = i18n.Error("VPN 已被系统断开")
 
+// ErrVPNTaken reports that another VPN app took the VPN over. Only a tunnel
+// that can tell it from the user turning the VPN off reports it.
+var ErrVPNTaken = i18n.Error("VPN 被其他应用接管")
+
+// ErrVPNEnded reports that the system ended the VPN for a reason that is
+// neither the user's doing nor a failure. It is only kept in the messages.
+var ErrVPNEnded = i18n.Error("系统断开了 VPN")
+
+// ErrVPNKilled reports, of a VPN that ran before Lanflow was opened, that its
+// process went without a word (tunnel.LastEnd).
+var ErrVPNKilled = i18n.Error("VPN 进程意外结束")
+
+// ToldError is an exit that the VPN itself has notified the user of: Lanflow
+// does not do that again.
+type ToldError struct{ Err error }
+
+func (e *ToldError) Error() string { return e.Err.Error() }
+func (e *ToldError) Unwrap() error { return e.Err }
+
+// ErrVPNMissing reports that the VPN was not started because the user has yet
+// to allow it, has removed it in the system settings, or has turned to another
+// one (tunnel.Permission). Nothing is wrong with the config: trying again
+// changes nothing before the user has.
+var ErrVPNMissing = i18n.Error("未获得建立 VPN 的许可")
+
+// VPNConfigError is a failure of the system to read or save the VPN's
+// configuration, of which Err says no more to the user than that.
+type VPNConfigError struct{ Err error }
+
+func (e *VPNConfigError) Error() string { return e.Err.Error() }
+func (e *VPNConfigError) Unwrap() error { return e.Err }
+
 // Spec describes one Mihomo run.
 type Spec struct {
 	Bin        string   // absolute path of the mihomo binary
@@ -70,6 +102,15 @@ type Runner interface {
 // spec.Config itself and reloads it as it always did.
 type ConfigStager interface {
 	StageConfig(ctx context.Context, spec Spec) (path string, err error)
+}
+
+// ConfigKeeper is implemented by a Runner whose core runs on a copy of the
+// config that outlives Lanflow, and that the system may start on it without
+// Lanflow (the iOS tunnel). KeptConfig returns the copy that core runs on,
+// with its paths as they were in spec.WorkDir: spec.Config may have become
+// another one since. It fails when that copy is not known to be what runs.
+type ConfigKeeper interface {
+	KeptConfig(spec Spec) ([]byte, error)
 }
 
 // ErrStageUnsupported: see ConfigStager.

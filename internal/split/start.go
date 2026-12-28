@@ -35,14 +35,13 @@ func start(exe string, detach func(*exec.Cmd), args ...string) (int, error) {
 	return pid, nil
 }
 
-// StartService starts the service process of exe.
-func StartService(exe string, login bool) error {
+// StartService starts the service process of exe and returns its pid.
+func StartService(exe string, login bool) (int, error) {
 	args := []string{ServiceFlag}
 	if login {
 		args = append(args, LoginFlag)
 	}
-	_, err := start(exe, detachService, args...)
-	return err
+	return start(exe, detachService, args...)
 }
 
 // StartWindow starts a window process of exe that opens open ("" =
@@ -83,6 +82,10 @@ type ConnectOptions struct {
 	OnUI    func(rpc.UICommand)
 	OnState func(up bool, err error)
 	Hold    func() bool
+	// OnRefused, unless nil, is told of each attempt to reconnect that the
+	// service pid refused, for its protocol version or as another copy of
+	// Lanflow. version is its own, "" for one too old to say.
+	OnRefused func(pid int, version string)
 	// NeedsReplace, when set, checks whether a running service PID should
 	// be replaced (e.g. a non-elevated service when the window is elevated).
 	NeedsReplace func(pid int) bool
@@ -119,7 +122,12 @@ func Connect(ctx context.Context, o ConnectOptions) (*remote.Client, rpc.AttachR
 		Reconnect: &remote.Reconnect{
 			Start:   o.Start,
 			OnState: o.OnState,
-			Hold:    func() bool { return replacing.Load() || hold != nil && hold() },
+			OnFail: func(err error) {
+				if e, ok := refused(err); ok && o.OnRefused != nil {
+					o.OnRefused(e.PID, e.Version)
+				}
+			},
+			Hold: func() bool { return replacing.Load() || hold != nil && hold() },
 			// After a reconnect the window attaches again; a window that
 			// another process took over meanwhile is not expected (the
 			// service only forwards while this one is attached).
@@ -242,11 +250,49 @@ func olderService(c *remote.Client, o ConnectOptions) (int, bool) {
 // protocolMismatch reports a handshake refused for the protocol version,
 // with the serving process.
 func protocolMismatch(err error) (int, bool) {
+	e, ok := refused(err)
+	return e.PID, ok
+}
+
+func refused(err error) (rpc.ErrorData, bool) {
 	var re *rpc.Error
 	if errors.As(err, &re) && re.Code == rpc.CodeHandshake && re.Data != nil && re.Data.Kind == "protocol" && re.Data.PID > 0 {
-		return re.Data.PID, true
+		return *re.Data, true
 	}
-	return 0, false
+	return rpc.ErrorData{}, false
+}
+
+// Program is an executable file as it was when a process started, which an
+// update may replace later.
+type Program struct{ file os.FileInfo }
+
+// ThisProgram is the one at exe, called as this process starts.
+func ThisProgram(exe string) Program {
+	fi, err := os.Stat(exe)
+	if err != nil {
+		return Program{}
+	}
+	os.SameFile(fi, fi) // on Windows this looks up now which file it is
+	return Program{fi}
+}
+
+// OfService is the executable the service pid runs, to open a window of its
+// version with; "" when that is unknown or gone. same: it is p's file still, as
+// an older version was put in the place of the service's.
+func (p Program) OfService(pid int) (exe string, same bool) {
+	if pid <= 0 {
+		return "", false
+	}
+	exe, _ = rpc.SameProgram(pid)
+	fi, err := os.Stat(exe)
+	if err != nil {
+		return "", false
+	}
+	return exe, p.is(fi)
+}
+
+func (p Program) is(fi os.FileInfo) bool {
+	return p.file != nil && os.SameFile(p.file, fi) && p.file.Size() == fi.Size() && p.file.ModTime().Equal(fi.ModTime())
 }
 
 // replace ends the older service pid (StopService, asking it with quit

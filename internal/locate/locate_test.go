@@ -271,7 +271,7 @@ func TestDirectNoFallback(t *testing.T) {
 	l.l.directClient = func(context.Context, time.Duration) (*http.Client, string, error) {
 		return nil, "", netinfo.ErrNoPhysical
 	}
-	if ep, err := l.Direct(context.Background()); err == nil || !strings.Contains(err.Error(), "物理网卡") || ep.IP != "" {
+	if ep, err := l.Direct(context.Background()); err == nil || err.Error() != "找不到物理网卡，无法实测本机出口" || ep.IP != "" {
 		t.Errorf("Direct without interface = %+v, %v", ep, err)
 	}
 	failing := ts.Client()
@@ -281,6 +281,52 @@ func TestDirectNoFallback(t *testing.T) {
 	l.l.directClient = func(context.Context, time.Duration) (*http.Client, string, error) { return failing, "en0", nil }
 	if ep, err := l.Direct(context.Background()); err == nil || !strings.Contains(err.Error(), "无法绑定物理网卡 en0") || ep.IP != "" {
 		t.Errorf("Direct with bind failure = %+v, %v", ep, err)
+	}
+}
+
+// On a phone Direct measures with the clients it is given, and with none, or
+// when the VPN comes up during the request, it has no address: that would be
+// the proxy's.
+func TestDirectPastVPN(t *testing.T) {
+	ts := newTraceServer(t, traceBody("198.51.100.7", "JP", "NRT"))
+	l, _, _ := newTestLocator(t, ts, "")
+	l.l.directClient = func(context.Context, time.Duration) (*http.Client, string, error) {
+		t.Error("asked for a physical interface")
+		return nil, "", netinfo.ErrNoPhysical
+	}
+	errUp := errors.New("the VPN is up")
+	var up, comesUp bool
+	requests := 0
+	var fails error
+	client := &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+		requests++
+		up = comesUp
+		if fails != nil {
+			return nil, fails
+		}
+		return ts.Client().Transport.RoundTrip(r)
+	})}
+	l.MeasurePastVPN(func(context.Context, time.Duration) (*http.Client, error) {
+		if up {
+			return nil, errUp
+		}
+		return client, nil
+	})
+
+	ep, err := l.Direct(context.Background())
+	if err != nil || ep.IP != "198.51.100.7" || ep.BoundIface != "" || !ep.PastVPN || !ep.Own() || ep.Place == nil || ep.Place.City != "东京" {
+		t.Errorf("Direct = %+v, %v", ep, err)
+	}
+	comesUp = true
+	if ep, err := l.Direct(context.Background()); !errors.Is(err, errUp) || ep.IP != "" || requests != 2 {
+		t.Errorf("the VPN came up meanwhile: %+v, %v, %d requests", ep, err, requests)
+	}
+	if ep, err := l.Direct(context.Background()); !errors.Is(err, errUp) || ep.IP != "" || requests != 2 {
+		t.Errorf("under the VPN: %+v, %v, %d requests", ep, err, requests)
+	}
+	up, comesUp, fails = false, false, errors.New("no route to host")
+	if _, err := l.Direct(context.Background()); err == nil || !strings.Contains(err.Error(), "获取本机出口信息失败") || strings.Contains(err.Error(), "网卡") {
+		t.Errorf("offline: %v", err)
 	}
 }
 

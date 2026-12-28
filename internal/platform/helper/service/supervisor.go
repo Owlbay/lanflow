@@ -343,12 +343,27 @@ func (s *Supervisor) Shutdown() {
 	}
 }
 
+// identity answers a ping.
+func (s *Supervisor) identity(version string) protocol.Response {
+	r := protocol.Response{OK: true, Version: version, Protocol: protocol.Version, DataDir: s.Policy.Config.DataDir}
+	for _, c := range s.Policy.cores() {
+		r.Cores = append(r.Cores, c.Path)
+	}
+	r.CorePath = r.Cores[0]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.proc != nil {
+		r.Running, r.RunningCore = true, s.spec.Bin
+	}
+	return r
+}
+
 // NewHandler maps protocol requests onto the supervisor.
 func NewHandler(s *Supervisor, version string) protocol.Handler {
 	return func(ctx context.Context, req protocol.Request) protocol.Response {
 		switch req.Op {
 		case protocol.OpPing:
-			return protocol.Response{OK: true, Version: version, Protocol: protocol.Version, CorePath: s.Policy.Config.Core, Running: s.Running()}
+			return s.identity(version)
 		case protocol.OpStart:
 			if req.Spec == nil {
 				return protocol.Response{Error: "start 请求缺少 spec"}

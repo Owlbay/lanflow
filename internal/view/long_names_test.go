@@ -123,7 +123,7 @@ var longNamesOn = []struct {
 	{name: "aggregate-members", page: env.Aggregate, prep: aggregateMembers, forms: "dtp", large: "dtp"},
 	{name: "aggregate-nodes", page: env.Aggregate, prep: aggregateNodes, forms: "dt", large: "dt"},
 	{name: "aggregate-batch", page: env.Aggregate, prep: aggregateBatch, forms: "dtp", large: "dtp"},
-	{name: "palette", page: env.Overview, prep: openPalette("03"), forms: "dt", large: "dt"},
+	{name: "dialog-palette", page: env.Overview, prep: openPalette("03"), forms: "dt", large: "dt"},
 }
 
 // chainsDialog opens the list of chains, of long nodes, one named as they are
@@ -146,11 +146,11 @@ func chainsDialog(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	tt.Frame()
 }
 
-// chooseHop opens the menu of a new chain's first hop.
+// chooseHop opens the nodes to choose a new chain's first hop from.
 func chooseHop(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	chainError(t, api, s, tt)
 	tt.Frame()
-	hop, ok := tt.AccessByRole(ui.RoleMenuButton, i18n.T("入口"))
+	hop, ok := tt.AccessByRole(ui.RolePopUpButton, i18n.T("入口"))
 	if !ok {
 		t.Fatalf("no hop to choose: %q", tt.Texts())
 	}
@@ -162,7 +162,11 @@ func chooseHop(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 func chosenHops(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	chainsDialog(t, api, s, tt)
 	pass(tt, time.Second)
-	click(t, tt, i18n.T("编辑"))
+	row, ok := tt.AccessByRole(ui.RoleButton, "中转") // which is no node's name
+	if !ok {
+		t.Fatalf("no chain: %q", tt.Texts())
+	}
+	tt.ClickAt(row.Bounds.X+row.Bounds.W/4, row.Bounds.Y+row.Bounds.H/2)
 	settleFrames(tt)
 }
 
@@ -204,7 +208,7 @@ func aggregateBatch(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	t.Fatalf("no %q in sight: %q", batch, tt.Texts())
 }
 
-// listExits opens the list of the exits to check: a menu, on a phone a page.
+// listExits opens the list of the exits to check, on a phone a page.
 func listExits(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 	if row, ok := tt.AccessByRole(ui.RoleButton, i18n.T("出口")); ok {
 		tt.ClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)

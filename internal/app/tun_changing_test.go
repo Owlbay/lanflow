@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"lanflow/internal/platform/perm"
 )
 
 // TestTUNChanging: from the call of SetTUN to its outcome the status says
@@ -101,19 +103,17 @@ func TestTUNChanging(t *testing.T) {
 	changing("")
 
 	// Without the helper there is an outcome at once.
-	if err := h.s.UninstallTUNHelper(); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.s.SetTUN(true); err != ErrHelperRequired {
+	must(t, h.s.RunPermissionOp(perm.RemoveHelper))
+	if err := h.s.SetTUN(true); !lacksHelper(err) {
 		t.Fatalf("without the helper: %v", err)
 	}
 	changing("")
 }
 
-// TestAllDelaysCancelled: TestAllDelays tells that it was stopped, unless
-// every node was done by then.
+// TestAllDelaysCancelled: a delay test tells that it was stopped, unless every
+// node was done by then.
 func TestAllDelaysCancelled(t *testing.T) {
-	h, _ := delayNodes(t, 2)
+	h, names := delayNodes(t, 2)
 	asked, answer := delayAnswers(h)
 	all := run(h.s.TestAllDelays)
 	<-asked
@@ -132,12 +132,17 @@ func TestAllDelaysCancelled(t *testing.T) {
 	answer <- 70
 	returnsNil(t, all)
 
-	group := run(func() error { return h.s.TestGroupDelay("测速") })
-	if !waitFor(func() bool { return h.s.Proxies().TestTotal == 2 }) {
-		t.Fatal("no test")
+	for n, test := range map[int]func() error{
+		2: func() error { return h.s.TestGroupDelay("测速") },
+		1: func() error { return h.s.TestProxyDelay(names[0]) },
+	} {
+		some := run(test)
+		if !waitFor(func() bool { return h.s.Proxies().TestTotal == n }) {
+			t.Fatal("no test")
+		}
+		if err := h.s.CancelDelayTests(); err != nil {
+			t.Fatal(err)
+		}
+		returnsCancelled(t, some)
 	}
-	if err := h.s.CancelDelayTests(); err != nil {
-		t.Fatal(err)
-	}
-	returnsNil(t, group)
 }

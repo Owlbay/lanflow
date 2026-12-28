@@ -28,7 +28,8 @@ type overrideListUI struct {
 		open      bool
 		name, url string
 		busy      bool
-		err       string
+		urlErr    string // what is wrong with the link
+		err       string // why the download failed
 	}
 	sel struct {
 		open    bool
@@ -146,7 +147,7 @@ func (p *Page) overrideTab(c *ui.Context, _ *ui.Theme) {
 			button(i18n.T("新建…"), func() { p.openName("", "") })
 			button(i18n.T("从文件导入…"), func() { go p.importOverrideFile() })
 			button(i18n.T("从链接导入…"), func() {
-				p.ovl.link.open, p.ovl.link.name, p.ovl.link.url, p.ovl.link.err = true, "", "", ""
+				p.openOverrideLink()
 			})
 		})
 	})
@@ -211,7 +212,7 @@ func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, su
 		if env.Item(m, i18n.T("作用于所有订阅")).Checked(o.Global).Disabled(id == "global").Chosen() {
 			n := o
 			n.Global = !o.Global
-			p.saveEntry(n, "")
+			p.saveEntry(n)
 		}
 		m.Separator()
 		if env.Item(m, i18n.T("上移")).Disabled(index == 0).Chosen() {
@@ -241,7 +242,7 @@ func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, su
 		if flip(c, "on", i18n.Tf("启用 %s", o.Name), &on, busy) {
 			n := o
 			n.Enabled = on
-			p.saveEntry(n, "")
+			p.saveEntry(n)
 		}
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
@@ -270,18 +271,15 @@ func (p *Page) overrideRow(c *ui.Context, o model.Override, index, count int, su
 func (p *Page) moveOverride(id string, delta int) {
 	e := p.e
 	e.FlushUndo()
-	e.Run(func() error { return e.API.MoveOverrideEntry(id, delta) }, "")
+	e.WithKey(env.KeyWork{Do: func() error { return e.API.MoveOverrideEntry(id, delta) }, Failed: i18n.T("覆写顺序没有生效")})
 }
 
 // updateOverride downloads a linked entry again.
 func (p *Page) updateOverride(o model.Override) {
 	e, id := p.e, o.ID
 	e.FlushUndo()
-	p.setBusy(id, true)
-	e.Run(func() error {
-		defer p.setBusy(id, false)
-		return e.API.UpdateOverrideEntry(id)
-	}, i18n.Tf("已更新「%s」", o.Name))
+	e.WithKey(env.KeyWork{Do: func() error { return e.API.UpdateOverrideEntry(id) }, Busy: func(on bool) { p.setBusy(id, on) },
+		Done: e.Ended(i18n.Tf("「%s」的更新没有生效", o.Name), p.sayAway(i18n.Tf("已更新「%s」", o.Name)))}) // the row says when it was
 }
 
 func (p *Page) setBusy(id string, on bool) {
@@ -299,27 +297,29 @@ func (p *Page) setBusy(id string, on bool) {
 
 // saveEntry saves an entry off the UI thread; a new one (empty ID) opens
 // its editor afterwards.
-func (p *Page) saveEntry(o model.Override, ok string) {
+func (p *Page) saveEntry(o model.Override) {
 	e := p.e
 	e.FlushUndo()
+	// It may be stored, and the core refuse it.
+	failed := i18n.Tf("「%s」没有生效", o.Name)
 	if o.ID != "" {
-		p.setBusy(o.ID, true)
+		failed = i18n.Tf("「%s」的修改没有生效", o.Name)
 	}
-	e.Run(func() error {
-		saved, err := e.API.SaveOverrideEntry(o)
+	var saved model.Override
+	e.WithKey(env.KeyWork{Do: func() (err error) {
+		saved, err = e.API.SaveOverrideEntry(o)
+		return err
+	}, Busy: func(on bool) {
 		if o.ID != "" {
-			p.setBusy(o.ID, false)
+			p.setBusy(o.ID, on)
 		}
-		if err != nil {
-			return err
-		}
+	}, Done: e.Ended(failed, func() {
 		if o.ID == "" && o.Source != model.OverrideURL {
 			p.mu.Lock()
 			p.ovl.openAfter = saved.ID
 			p.mu.Unlock()
 		}
-		return nil
-	}, ok)
+	})})
 }
 
 // openName opens the naming dialog: a new entry when id is "".
@@ -341,12 +341,18 @@ func (p *Page) importOverrideFile() {
 	if err != nil || len(paths) == 0 {
 		return
 	}
-	path := paths[0]
+	e.OnUI(func() { p.addOverrideFile(paths[0]) })
+}
+
+// addOverrideFile adds the file at path as a local entry.
+func (p *Page) addOverrideFile(path string) {
+	e := p.e
 	e.FlushUndo()
-	e.Run(func() error {
-		defer e.DropTemp(path)
+	read, imported := false, p.sayAway(i18n.Tf("已导入 %s", filepath.Base(path)))
+	e.WithKey(env.KeyWork{Do: func() (err error) {
+		defer func() { e.UsedTemp(path, err) }()
 		data, err := os.ReadFile(path)
-		if err != nil {
+		if read = err == nil; !read {
 			return i18n.Error(i18n.Tf("读取文件失败：%v", err))
 		}
 		name := strings.TrimSuffix(filepath.Base(path), filepath.Ext(path))
@@ -356,7 +362,19 @@ func (p *Page) importOverrideFile() {
 		}
 		_, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal, Type: typ, Text: string(data)})
 		return err
-	}, i18n.Tf("已导入 %s", filepath.Base(path)))
+	}, Done: func(err error) {
+		failed := i18n.T("文件没有导入")
+		if read { // it may be stored, and the core refuse it
+			failed = i18n.Tf("「%s」没有生效", filepath.Base(path))
+		}
+		e.Ended(failed, imported)(err)
+	}})
+}
+
+// openOverrideLink opens 从链接导入覆写, empty.
+func (p *Page) openOverrideLink() {
+	d := &p.ovl.link
+	d.open, d.name, d.url, d.urlErr, d.err = true, "", "", "", ""
 }
 
 // openSelection opens a subscription's override selection.
@@ -384,39 +402,29 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 			}
 			d.open = false
 			if d.id == "" {
-				p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal}, "")
+				p.saveEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideLocal})
 				return
 			}
 			for _, o := range e.API.OverrideList() {
 				if o.ID == d.id {
 					o.Name = name
-					p.saveEntry(o, "")
+					p.saveEntry(o)
 				}
 			}
 		}
-		env.Dialog(c.Key(d.session), &d.open, env.DialogOptions{Title: title, Width: 380, Unsaved: d.text != d.was,
+		env.Dialog(c.Key(d.session), &d.open, env.DialogOptions{Title: title, Unsaved: d.text != d.was, Enter: true,
 			OK: &env.Btn{Label: label, Disabled: strings.TrimSpace(d.text) == "", OnClick: save}},
 			func() {
-				if env.Input(c.Key("name"), &d.text, "").Placeholder(i18n.T("覆写名称")).Label(i18n.T("覆写名称")).AutoFocus().Submitted() {
-					save()
-				}
+				env.RowGroup(c, func() { overrideNameRow(c, &d.text) })
 			}, nil)
 	}
 	if d := &p.ovl.link; d.open {
-		label := i18n.T("导入")
-		if d.busy {
-			label = i18n.T("正在下载…")
-		}
-		env.Dialog(c.Key("ov-link"), &d.open, env.DialogOptions{Title: i18n.T("从链接导入覆写"), Width: 420,
-			Unsaved: d.url != "" || d.name != "",
-			OK:      &env.Btn{Label: label, Busy: d.busy, OnClick: p.importOverrideLink}},
-			func() {
-				dialogNote(c, i18n.T("支持 YAML 和 JavaScript 文件的链接。"))
-				if env.AddressKeys(env.Input(c.Key("url"), &d.url, d.err)).Placeholder("https://").Label(i18n.T("覆写链接")).AutoFocus().ReadOnly(d.busy).Changed() {
-					d.err = ""
-				}
-				env.Input(c.Key("name"), &d.name, "").Placeholder(i18n.T("名称（留空则用文件名）")).Label(i18n.T("覆写名称")).ReadOnly(d.busy)
-			}, nil)
+		env.Dialog(c.Key("ov-link"), &d.open, env.DialogOptions{Title: i18n.T("从链接导入覆写"), Enter: true,
+			Unsaved: d.url != "" || d.name != "", Working: i18n.T("正在下载…"), Err: d.err,
+			OK: &env.Btn{Label: i18n.T("导入"), Busy: d.busy, Disabled: strings.TrimSpace(d.url) == "", OnClick: func() {
+				p.importOverrideLink(func() { d.open = false })
+			}}},
+			func() { p.overrideLinkRows(c) }, nil)
 	}
 	if d := &p.ovl.sel; d.open {
 		list := p.overrides()
@@ -432,62 +440,107 @@ func (p *Page) overrideListDialogs(c *ui.Context, _ *ui.Theme) {
 				}
 			}
 			d.open = false
-			for _, s := range e.API.Subscriptions() {
-				if s.ID == d.subID {
-					s.Overrides = ids
-					e.FlushUndo()
-					e.Run(func() error { return e.API.EditSubscription(s) }, i18n.T("已保存"))
-				}
-			}
+			p.saveSelection(d.subID, ids)
 		}
-		env.Dialog(c.Key("ov-sel-"+d.subID), &d.open, env.DialogOptions{Title: i18n.Tf("选择覆写 · %s", d.subName), Width: 420,
+		env.Dialog(c.Key("ov-sel-"+d.subID), &d.open, env.DialogOptions{Title: i18n.T("选择覆写"), Sub: d.subName,
 			Unsaved: changed, OK: &env.Btn{Label: i18n.T("保存"), OnClick: save}},
 			func() {
 				if len(list) == 0 {
 					env.Text(c, env.TextBody, i18n.T("还没有覆写")).TextColor(env.Tokens(c).Muted)
+					return
 				}
-				for _, o := range list {
-					if o.Global {
-						on := true
-						env.Checkbox(c.Key(o.ID), &on, i18n.Tf("%s（全局）", o.Name)).Disabled(true)
-						continue
-					}
-					on := d.chosen[o.ID]
-					if env.Checkbox(c.Key(o.ID), &on, o.Name).Changed() {
-						d.chosen[o.ID] = on
-					}
-				}
+				p.selectionRows(c, list)
 			}, nil)
 	}
 }
 
-// importOverrideLink downloads the link of the import dialog.
-func (p *Page) importOverrideLink() {
+// saveSelection has the subscription id use the overrides ids.
+func (p *Page) saveSelection(id string, ids []string) {
+	e := p.e
+	for _, s := range e.API.Subscriptions() {
+		if s.ID == id {
+			s.Overrides = ids
+			e.FlushUndo()
+			e.WithKey(env.KeyWork{Do: func() error { return e.API.EditSubscription(s) },
+				Done: e.Ended(i18n.T("覆写选择没有生效"), p.sayAway(i18n.T("已保存")))})
+		}
+	}
+}
+
+// selectionRows are the overrides, each with whether the subscription uses it;
+// the global ones always count.
+func (p *Page) selectionRows(c *ui.Context, list []model.Override) {
+	d := &p.ovl.sel
+	env.RowGroup(c, func() {
+		for _, o := range list {
+			if o.Global {
+				on := true
+				env.RowSwitch(c, o.Name, i18n.T("全局"), &on).Disabled(true)
+				continue
+			}
+			on := d.chosen[o.ID]
+			if env.RowSwitch(c, o.Name, "", &on).Changed() {
+				d.chosen[o.ID] = on
+			}
+		}
+	})
+}
+
+// overrideLinkRows are the fields of 从链接导入覆写, in the dialog and on the
+// phone's page. It reports Enter in one.
+func (p *Page) overrideLinkRows(c *ui.Context) (submitted bool) {
+	d := &p.ovl.link
+	env.RowGroup(c, func() {
+		in := env.AddressKeys(env.RowInput(c, &d.url, env.RowInputOptions{Label: i18n.T("覆写链接"), Placeholder: "https://", Err: d.urlErr, Disabled: d.busy,
+			Button: &env.Btn{Label: i18n.T("粘贴"), OnClick: func() {
+				clip := strings.TrimSpace(c.ReadClipboard())
+				if !httpURL(clip) {
+					d.urlErr = i18n.T("剪贴板里没有链接")
+					env.ShowErrors(c)
+					return
+				}
+				d.url, d.urlErr, d.err = clip, "", ""
+			}}}))
+		if in.Changed() {
+			d.urlErr, d.err = "", ""
+		}
+		submitted = in.Submitted()
+		submitted = env.RowInput(c, &d.name, env.RowInputOptions{Label: i18n.T("覆写名称"), Placeholder: i18n.T("留空则用文件名"), Disabled: d.busy}).
+			Autocorrect(false).Capitalize(ui.CapitalizeNone).Submitted() || submitted
+	}, env.RowGroupOptions{Note: i18n.T("支持 YAML 和 JavaScript 文件的链接。")})
+	return submitted
+}
+
+// importOverrideLink downloads the link of 从链接导入覆写, and calls done once
+// it is in.
+func (p *Page) importOverrideLink(done func()) {
 	e := p.e
 	d := &p.ovl.link
 	u := strings.TrimSpace(d.url)
-	if !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
-		d.err = i18n.T("请输入以 http:// 或 https:// 开头的链接。")
+	d.urlErr, d.err = "", ""
+	if !httpURL(u) {
+		d.urlErr = i18n.T("请输入以 http:// 或 https:// 开头的链接。")
 		return
 	}
 	name := overrideLinkName(u, d.name)
-	d.busy, d.err = true, ""
 	// The dialog cannot be closed while busy, so it is still this one.
 	var saved model.Override
+	away := p.away()
 	e.FlushUndo()
-	e.Then(func() error {
+	e.WithKey(env.KeyWork{Name: "override-link", Do: func() error {
 		var err error
 		saved, err = e.API.SaveOverrideEntry(model.Override{Name: name, Enabled: true, Source: model.OverrideURL, URL: u})
 		return err
-	}, func(err error) {
-		d.busy = false
+	}, Busy: func(on bool) { d.busy = on }, Done: func(err error) {
 		if err != nil {
 			d.err = err.Error() // shown inline
 			return
 		}
-		d.open = false
-		e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
-	})
+		done()
+		if saved.IsScript() || away() { // else the list shows it
+			e.Toast(importedScriptNote(saved, i18n.Tf("已导入「%s」", name)), false)
+		}
+	}})
 }
 
 // importedScriptNote tells the user when a link turned out to serve a script:

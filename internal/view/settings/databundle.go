@@ -3,7 +3,8 @@ package settings
 import (
 	"errors"
 	"path/filepath"
-	"strconv"
+	"slices"
+	"strings"
 	"time"
 	"unicode/utf8"
 
@@ -57,7 +58,7 @@ type dataExportDialog struct {
 	plain         bool // no passphrase: the file is readable by anyone
 	secrets       bool // links and credentials inside
 	err           string
-	session       int
+	errAgain      bool // it is about the passphrase typed again
 }
 
 // dataImportPass asks the passphrase of an encrypted .lanflow file.
@@ -271,29 +272,31 @@ func (p *Page) dataBundleRows(c *ui.Context, st model.ConfigSyncStatus, busy boo
 func (p *Page) openDataPlan(st model.ConfigSyncStatus) {
 	e := p.e
 	d := &p.sync.data
-	d.busy = true
 	include := d.includeContent
 	var plan model.DataPlan
-	e.Then(func() (err error) {
+	e.WithKey(env.KeyWork{Name: "data-plan", Do: func() (err error) {
 		plan, err = e.API.DataBundlePlan(include)
 		return err
-	}, func(err error) {
-		d.busy = false
+	}, Busy: func(on bool) { d.busy = on }, Done: func(err error) {
 		switch {
 		case errors.Is(err, app.ErrDataNeedsPassphrase):
-			e.Toast(err.Error(), true)
+			e.Failed(planFailed(), err)
 			if st.Encrypted {
 				p.openPassDialog(passUnlock)
 			} else {
 				p.openPassDialog(passSet)
 			}
 		case err != nil:
-			e.Toast(err.Error(), true)
+			e.Failed(planFailed(), err)
 		default:
 			d.plan = newDataPlanDialog(plan, false)
 		}
-	})
+	}})
 }
+
+// planFailed is the title when the plan of the sync folder's data, which writes
+// nothing, was not made.
+func planFailed() string { return i18n.T("没能列出数据差异") }
 
 func newDataPlanDialog(plan model.DataPlan, pack bool) *dataPlanDialog {
 	return &dataPlanDialog{open: true, plan: plan, choices: map[string]string{}, pack: pack}
@@ -325,22 +328,25 @@ func (p *Page) planLanflowImport(path, pass string) {
 	e := p.e
 	d := &p.sync.data
 	ip := d.pass
-	d.busy = true
-	if ip != nil {
-		ip.busy = true
-	}
 	var plan model.DataPlan
-	e.Then(func() (err error) {
+	e.WithKey(env.KeyWork{Name: "data-import-plan", Do: func() (err error) {
 		plan, err = e.API.ImportLanflowPackPlan(path, pass)
 		if !needsPackPass(err) {
-			e.DropTemp(path)
+			e.UsedTemp(path, err)
 		}
 		return err
-	}, func(err error) {
-		d.busy = false
+	}, Busy: func(on bool) {
+		d.busy = on
 		if ip != nil {
-			ip.busy = false
+			ip.busy = on
 		}
+	}, Refused: func(err error, again func()) {
+		if ip != nil && ip.open {
+			ip.err = e.RefusedText(err) // the dialog's button does it again
+		} else {
+			e.NoteRefused("data-import-plan", err, again)
+		}
+	}, Done: func(err error) {
 		switch {
 		case needsPackPass(err):
 			n := 0
@@ -356,14 +362,14 @@ func (p *Page) planLanflowImport(path, pass string) {
 			if ip != nil {
 				ip.open = false
 			}
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("文件没有导入"), err)
 		default:
 			if ip != nil {
 				ip.open = false
 			}
 			d.plan = newDataPlanDialog(plan, true)
 		}
-	})
+	}})
 }
 
 // applyDataPlan applies the plan with the choices made.
@@ -372,22 +378,21 @@ func (p *Page) applyDataPlan(pd *dataPlanDialog) {
 	if pd.busy || pd.unresolved() > 0 {
 		return
 	}
-	pd.busy, pd.err = true, ""
+	pd.err = ""
 	id, choices, pack := pd.plan.ID, pd.allChoices(), pd.pack
 	var res model.DataApplyResult
-	e.Then(func() (err error) {
+	e.WithKey(env.KeyWork{Name: "data-apply", Do: func() (err error) {
 		if pack {
 			res, err = e.API.ImportLanflowPackApply(id, choices)
 		} else {
 			res, err = e.API.DataBundleApply(id, choices)
 		}
 		return err
-	}, func(err error) {
-		pd.busy = false
+	}, Busy: func(on bool) { pd.busy = on }, Refused: func(err error, _ func()) { pd.err = e.RefusedText(err) }, Done: func(err error) {
 		switch {
 		case errors.Is(err, app.ErrDataPlanStale):
 			pd.open = false
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("更改没有应用"), err)
 		case err != nil:
 			pd.err = err.Error()
 		default:
@@ -396,46 +401,66 @@ func (p *Page) applyDataPlan(pd *dataPlanDialog) {
 			if res.BackupDir != "" {
 				msg += i18n.Tf("；被替换的内容已备份到 %s", res.BackupDir)
 			}
-			e.Toast(msg, len(res.Errors) > 0)
-			for _, m := range res.Errors {
-				e.Toast(m, true)
+			if len(res.Errors) == 0 {
+				e.Toast(msg, false)
+				return
 			}
+			n := env.Failure(i18n.T("有数据没有应用"), errors.New(strings.Join(res.Errors, "\n")))
+			n.Detail = strings.TrimPrefix(n.Detail+"\n"+msg, "\n")
+			e.Note(n)
 		}
-	})
+	}})
 }
 
 // submitExport asks where to save, then writes the pack off the UI
 // thread. A plaintext export asks once more first.
 func (p *Page) submitExport(x *dataExportDialog) {
-	e := p.e
+	x.errAgain = false
 	switch {
 	case x.plain:
 	case x.pass == "":
 		x.err = i18n.T("请输入导出口令。")
 		return
 	case utf8.RuneCountInString(x.pass) < syncfile.MinPassphraseLen:
-		x.err = syncfile.ErrShortPassphrase.Error()
+		x.err = i18n.T("导出口令至少需要 8 个字符")
 		return
 	case x.pass != x.confirm:
-		x.err = i18n.T("两次输入的口令不一致。")
+		x.err, x.errAgain = i18n.T("两次输入的口令不一致。"), true
 		return
 	}
 	x.err = ""
 	pass, secrets := x.pass, x.secrets
 	if x.plain {
 		pass = ""
-		body := i18n.T("文件不加密，任何拿到它的人都能读到订阅内容。")
-		if secrets {
-			body = i18n.T("文件不加密，并且包含订阅链接和凭据，任何拿到它的人都能直接使用。")
-		}
-		e.Confirm(i18n.T("不加密导出？"), body, i18n.T("不加密导出"), true, func() {
-			x.open = false
-			go p.saveLanflowPack("", secrets)
+		p.confirmPlainExport(secrets, func() {
+			p.readingAll(func() {
+				x.open = false
+				go p.saveLanflowPack("", secrets)
+			})
 		})
 		return
 	}
-	x.open = false
-	go p.saveLanflowPack(pass, secrets)
+	p.readingAll(func() {
+		x.open = false
+		go p.saveLanflowPack(pass, secrets)
+	})
+}
+
+// readingAll does then, an export of a data bundle, once all that is stored can
+// be read; until then the form stays.
+func (p *Page) readingAll(then func()) {
+	p.e.Reading("export-pack", func(u model.Unreadable) bool {
+		return u.Auth || len(u.Links)+len(u.Nodes)+len(u.Aggregates) > 0 // no password is in one
+	}, then, nil)
+}
+
+// confirmPlainExport asks before a pack is written that anyone can read.
+func (p *Page) confirmPlainExport(secrets bool, then func()) {
+	body := i18n.T("文件不加密，任何拿到它的人都能读到订阅内容。")
+	if secrets {
+		body = i18n.T("文件不加密，并且包含订阅链接和凭据，任何拿到它的人都能直接使用。")
+	}
+	p.e.Confirm(i18n.T("不加密导出？"), body, i18n.T("不加密导出"), true, then)
 }
 
 // saveLanflowPack asks for the file (the system dialog blocks) and writes
@@ -491,8 +516,9 @@ func (p *Page) dataPlanDialogView(c *ui.Context, pd *dataPlanDialog) {
 	}
 	groups := groupDataPlan(pd.plan.Items)
 	unresolved := pd.unresolved()
-	env.Dialog(c.Key("data-plan"), &pd.open, env.DialogOptions{Title: title, Width: 640, Unsaved: len(pd.choices) > 0,
-		OK: &env.Btn{Label: i18n.T("确认并应用"), Busy: pd.busy, Disabled: unresolved > 0, OnClick: func() { p.applyDataPlan(pd) }}},
+	env.Dialog(c.Key("data-plan"), &pd.open, env.DialogOptions{Title: title, Width: env.DialogWideWidth, Expanded: &p.dlgFull, Unsaved: len(pd.choices) > 0,
+		OK:      &env.Btn{Label: i18n.T("确认并应用"), Busy: pd.busy, Disabled: unresolved > 0, OnClick: func() { p.applyDataPlan(pd) }},
+		Working: i18n.T("正在处理"), Err: pd.err},
 		func() {
 			k := env.Tokens(c)
 			dialogNote(c, i18n.T("会被覆盖的内容先备份到数据目录的 sync-backups 文件夹。"))
@@ -501,97 +527,111 @@ func (p *Page) dataPlanDialogView(c *ui.Context, pd *dataPlanDialog) {
 			}
 			if len(groups) == 0 {
 				dialogNote(c, i18n.T("没有可同步的数据。"))
+				return
 			}
-			if unresolved > 0 {
-				ui.Row(c).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-					env.Text(c, env.TextCaption, i18n.Tf("还有 %d 个冲突项未选择；全部：", unresolved)).TextColor(k.BadText)
-					for _, ch := range []syncfile.DataChoice{syncfile.DataKeepLocal, syncfile.DataUseRemote, syncfile.DataKeepBoth} {
-						label := dataChoiceLabel(string(ch), pd.pack)
-						env.Button(c.Key("data-all-"+string(ch)), env.Btn{Kind: env.Secondary, OnCard: true, Label: label, Disabled: pd.busy,
-							OnClick: func() { pd.setAll(string(ch)) }})
-					}
-				})
+			if groups[0].id == dgConflict {
+				choices := []string{string(syncfile.DataKeepLocal), string(syncfile.DataUseRemote), string(syncfile.DataKeepBoth)}
+				names := make([]string, len(choices))
+				for i, ch := range choices {
+					names[i] = dataChoiceLabel(ch, pd.pack)
+				}
+				var chosen []string // of each conflict
+				for _, it := range groups[0].items {
+					chosen = append(chosen, pd.choices[it.Key])
+				}
+				planBatch(c, names, batchValue(chosen, func(one string) string { return dataChoiceLabel(one, pd.pack) }), unresolved, func(i int) { pd.setAll(choices[i]) })
 			}
 			for _, g := range groups {
 				p.dataGroupView(c, pd, g)
 			}
-			if pd.err != "" {
-				errorText(c, pd.err)
-			}
 		}, nil)
 }
 
-func (p *Page) dataGroupView(c *ui.Context, pd *dataPlanDialog, g dataGroup) {
-	k := env.Tokens(c)
-	ui.Column(c.Key("data-g-" + g.id)).Gap(6).Children(func() {
-		col := k.Muted
-		if g.id == dgConflict || g.id == dgProblem {
-			col = k.BadText
+// batchValue is what planBatch shows for conflicts of which chosen, "" for none
+// yet: the name of the one that all have, 自定义 for several, and "" while one has
+// none.
+func batchValue(chosen []string, name func(choice string) string) string {
+	if len(chosen) == 0 || slices.Contains(chosen, "") {
+		return ""
+	}
+	for _, one := range chosen {
+		if one != chosen[0] {
+			return i18n.T("自定义")
 		}
-		env.Text(c, env.TextCaption, i18n.Tf("%s · %d", g.title, len(g.items))).TextColor(col)
+	}
+	return name(chosen[0])
+}
+
+// planBatch is one choice for all conflicts of a plan, of which left have none
+// yet; value is the one they share.
+func planBatch(c *ui.Context, names []string, value string, left int, pick func(i int)) {
+	note := ""
+	if left > 0 {
+		note = i18n.Tf("还有 %d 项冲突没有选择", left)
+	}
+	env.RowGroup(c.Key("batch"), func() {
+		env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("全部冲突"), Value: value, Empty: i18n.T("请选择"), Options: names, OnPick: pick})
+	}, env.RowGroupOptions{Note: note})
+}
+
+func (p *Page) dataGroupView(c *ui.Context, pd *dataPlanDialog, g dataGroup) {
+	env.RowGroup(c.Key("data-g-"+g.id), func() {
 		for _, it := range g.items {
-			ui.Row(c.Key("data-i-" + it.Key)).Gap(8).AlignItems(ui.Center).Wrap().Children(func() {
-				ui.Column(c).Gap(1).Children(func() {
-					env.Text(c, env.TextBodyStrong, dataItemName(it))
-					env.Text(c, env.TextCaption, dataKindLabel(it.Kind)).TextColor(k.Muted)
-					for _, pr := range it.Problems {
-						env.Text(c, env.TextCaption, pr).TextColor(k.BadText)
-					}
-				})
-				ui.Spacer(c)
-				if g.id == dgSame || len(it.Allowed) == 0 {
-					return
-				}
-				// A conflict shows nothing chosen until the user chooses.
-				sel := -1
-				_, picked := pd.choices[it.Key]
-				labels := make([]string, len(it.Allowed))
-				for i, a := range it.Allowed {
-					labels[i] = dataChoiceLabel(a, pd.pack)
-					if a == pd.choiceOf(it) && (picked || g.id != dgConflict) {
-						sel = i
-					}
-				}
-				env.Segment(c.Key("data-c-"+it.Key), labels, sel, func(i int) { pd.choices[it.Key] = it.Allowed[i] }).
-					Label(dataItemName(it)).Disabled(pd.busy)
+			if g.id == dgSame || len(it.Allowed) == 0 {
+				planRow(c, dataItemName(it), dataKindLabel(it.Kind), it.Problems, "", nil, nil)
+				continue
+			}
+			// A conflict shows nothing chosen until the user chooses.
+			value := i18n.T("请选择")
+			if _, picked := pd.choices[it.Key]; picked || g.id != dgConflict {
+				value = dataChoiceLabel(pd.choiceOf(it), pd.pack)
+			}
+			labels := make([]string, len(it.Allowed))
+			for i, a := range it.Allowed {
+				labels[i] = dataChoiceLabel(a, pd.pack)
+			}
+			planRow(c, dataItemName(it), dataKindLabel(it.Kind), it.Problems, value, labels, func(v string) {
+				pd.choices[it.Key] = mapValue(v, labels, it.Allowed)
 			})
 		}
+	}, env.RowGroupOptions{Title: i18n.Tf("%s · %d", g.title, len(g.items))})
+}
+
+// passphraseRows are a new passphrase and the same again; err is about the
+// second when again is set.
+func passphraseRows(c *ui.Context, label string, pass, confirm *string, err string, again bool) (submitted bool) {
+	first, second := err, ""
+	if again {
+		first, second = "", err
+	}
+	env.RowGroup(c.Key("passphrase"), func() {
+		submitted = env.RowInput(c, pass, env.RowInputOptions{Label: label, Placeholder: i18n.T("至少 8 个字符"), Err: first}).Password().Submitted()
+		submitted = env.RowInput(c, confirm, env.RowInputOptions{Label: i18n.T("再次输入口令"), Err: second}).Password().Submitted() || submitted
 	})
+	return submitted
 }
 
 func (p *Page) dataExportDialogView(c *ui.Context, x *dataExportDialog) {
-	env.Dialog(c.Key("data-export"), &x.open, env.DialogOptions{Title: i18n.T("导出 .lanflow"), Unsaved: x.pass != "" || x.confirm != "",
+	env.Dialog(c.Key("data-export"), &x.open, env.DialogOptions{Title: i18n.T("导出 .lanflow"), Unsaved: x.pass != "" || x.confirm != "", Enter: true,
 		OK: &env.Btn{Label: i18n.T("导出…"), OnClick: func() { p.submitExport(x) }}},
 		func() {
 			dialogNote(c, i18n.T("包含全部配置、本地文件订阅、聚合订阅和聚合模板。导出口令与同步口令无关，丢失后文件无法打开。"))
-			env.Checkbox(c.Key("data-export-secrets"), &x.secrets, i18n.T("包含订阅链接和凭据"))
-			env.Checkbox(c.Key("data-export-plain"), &x.plain, i18n.T("不加密（任何拿到文件的人都能读取）"))
-			if x.plain {
-				if x.err != "" {
-					errorText(c, x.err)
-				}
-				return
-			}
-			input := func(key, label string, value *string, err string) bool {
-				in := env.Input(c.Key(key+"-"+strconv.Itoa(x.session)), value, err)
-				return in.Password().Placeholder(label).Label(label).Submitted()
-			}
-			submitted := input("data-export-1", i18n.T("导出口令"), &x.pass, "")
-			submitted = input("data-export-2", i18n.T("再次输入口令"), &x.confirm, x.err) || submitted
-			if submitted {
-				p.submitExport(x)
+			env.RowGroup(c, func() {
+				env.RowSwitch(c, i18n.T("包含订阅链接和凭据"), "", &x.secrets)
+				env.RowSwitch(c, i18n.T("不加密（任何拿到文件的人都能读取）"), "", &x.plain)
+			})
+			if !x.plain {
+				passphraseRows(c, i18n.T("导出口令"), &x.pass, &x.confirm, x.err, x.errAgain)
 			}
 		}, nil)
 }
 
 func (p *Page) dataImportPassView(c *ui.Context, ip *dataImportPass) {
-	env.Dialog(c.Key("data-import-pass"), &ip.open, env.DialogOptions{Title: i18n.T("输入导出口令"), Width: 440,
+	env.Dialog(c.Key("data-import-pass"), &ip.open, env.DialogOptions{Title: i18n.T("输入导出口令"), Enter: true, Working: i18n.T("正在处理"),
 		OK: &env.Btn{Label: i18n.T("打开"), Busy: ip.busy, Disabled: ip.pass == "", OnClick: func() { p.planLanflowImport(ip.path, ip.pass) }}},
 		func() {
-			in := env.Input(c.Key("data-import-pass-"+strconv.Itoa(ip.session)), &ip.pass, ip.err).Password().Disabled(ip.busy).
-				Placeholder(i18n.T("导出口令")).Label(i18n.T("导出口令"))
-			if in.Submitted() {
-				p.planLanflowImport(ip.path, ip.pass)
-			}
+			env.RowGroup(c.Key(ip.session), func() {
+				env.RowInput(c, &ip.pass, env.RowInputOptions{Label: i18n.T("导出口令"), Err: ip.err}).Password()
+			})
 		}, nil)
 }

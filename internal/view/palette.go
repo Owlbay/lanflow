@@ -12,10 +12,12 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
 	"lanflow/internal/view/logs"
 	"lanflow/internal/view/settings"
+	"lanflow/internal/view/subs"
 )
 
 // The global search (⌘K / Ctrl+K, docs/design.md §9): one field that
@@ -92,6 +94,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		page := p
 		add(palPages, pageIcons[string(p)], env.Title(p), "", string(p)+" "+i18n.Both(pageTitleKeys[p]), func() { s.navigate(page, "") })
 	}
+	add(palPages, "bell", i18n.T("消息|页"), "", i18n.Both("消息|页")+" messages notifications", s.OpenMessages)
 
 	// Actions: the shortcuts' (keys.go), then the rest. iOS and Android have
 	// no system proxy, TUN or terminal, Android no 抓包 either, and its core
@@ -115,12 +118,12 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		add(palActions, "bolt", hotkey.ActionName(a), note, a, func() { s.keys.run(action) })
 	}
 	job := func(icon, key, okMsg, match string, fn func() error) {
-		add(palActions, icon, i18n.T(key), "", i18n.Both(key)+" "+match, func() { s.run(fn, okMsg) })
+		add(palActions, icon, i18n.T(key), "", i18n.Both(key)+" "+match, func() { s.try(i18n.Tf("「%s」没有完成", i18n.T(key)), fn, okMsg) })
 	}
 	running := st.Core == model.CoreRunning
 	if running {
 		if !android {
-			job("refresh", "重启内核", i18n.T("内核已重启"), "restart core mihomo", api.RestartCore)
+			job("refresh", "重启内核", i18n.T("内核已重启"), "restart core mihomo", s.env.RestartCore)
 		}
 		job("power", "停止内核", "", "stop core mihomo", api.StopCore)
 		job("bolt", "测试全部节点延迟", "", "delay latency test all", func() error {
@@ -140,9 +143,9 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			job("refresh", "批量更新规则集", i18n.T("规则集已更新"), i18n.Both("规则集")+" update all rule providers", api.UpdateAllRuleProviders)
 		}
 	} else {
-		job("play", "启动内核", "", "start core mihomo", api.StartCore)
+		job("play", "启动内核", "", "start core mihomo", func() error { return s.env.StartCore(nil) })
 	}
-	if st.HasSubscriptions {
+	if subs.Updatable(api.Subscriptions()) {
 		job("refresh", "更新全部订阅", i18n.T("订阅已更新"), "update subscriptions", api.UpdateAllSubscriptions)
 	}
 	add(palActions, "plus", i18n.T("导入订阅链接"), "", i18n.Both("导入订阅链接")+" import subscription url", func() { s.navigate(env.Subs, "import-url") })
@@ -150,7 +153,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 	if running {
 		add(palActions, "close", i18n.T("关闭全部连接"), "", i18n.Both("关闭全部连接")+" close connections", func() {
 			s.ask(i18n.T("关闭全部连接？"), i18n.T("正在进行的下载、通话等会中断，应用会重新建立连接。"), i18n.T("关闭全部"), true, func() {
-				s.run(api.CloseAllConnections, i18n.T("已关闭全部连接"))
+				s.try(i18n.T("连接没有断开"), api.CloseAllConnections, i18n.T("已关闭全部连接"))
 			})
 		})
 		job("refresh", "清空 DNS 缓存", i18n.T("DNS 缓存已清空"), "flush dns cache", api.FlushDNSCache)
@@ -163,7 +166,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		})
 		add(palActions, "net", i18n.T("检测网站连通性"), "", i18n.Both("检测网站连通性")+" sites connectivity", func() {
 			s.navigate(env.Net, "")
-			s.run(api.TestSites, "")
+			s.try(i18n.T("没能重新检测"), api.TestSites, "")
 		})
 	}
 	if !mobile {
@@ -183,12 +186,12 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 	case api.CaptureStatus().Enabled:
 		add(palActions, "capture", i18n.T("关闭抓包"), "",
 			i18n.Both("关闭抓包")+" "+i18n.Both("关闭解密")+" capture mitm https decrypt stop off", func() {
-				s.run(func() error { return api.SetCapture(false) }, i18n.T("已关闭抓包"))
+				s.try(i18n.Tf("「%s」没有完成", i18n.T("关闭抓包")), func() error { return api.SetCapture(false) }, i18n.T("已关闭抓包"))
 			})
 	default:
 		add(palActions, "capture", i18n.T("开启抓包"), "",
 			i18n.Both("开启抓包")+" "+i18n.Both("开启解密")+" capture mitm https decrypt start on", func() {
-				s.run(func() error { return api.SetCapture(true) }, i18n.T("已开启抓包"))
+				s.try(i18n.T("抓包没有启用"), func() error { return api.SetCapture(true) }, i18n.T("已开启抓包"))
 			})
 	}
 	add(palActions, "down", i18n.T("导出诊断包"), "",
@@ -197,8 +200,8 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		})
 	add(palActions, "trash", i18n.T("重置流量统计"), "",
 		i18n.Both("重置流量统计")+" "+i18n.Both("重置统计")+" reset traffic stats statistics", func() {
-			s.ask(i18n.T("重置统计？"), i18n.T("将删除所有已记录的流量统计，且无法恢复。"), i18n.T("重置"), true, func() {
-				s.run(api.ResetTrafficStats, i18n.T("统计已重置"))
+			s.ask(i18n.T("重置统计？"), i18n.T("会删除全部流量记录，无法恢复。"), i18n.T("重置"), true, func() {
+				s.try(i18n.T("统计没有重置"), api.ResetTrafficStats, i18n.T("统计已重置"))
 			})
 		})
 	add(palActions, "doc", i18n.T("清空日志"), "", i18n.Both("清空日志")+" clear logs", func() {
@@ -230,6 +233,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			}
 		}
 		groups := map[string]bool{}
+		chains := api.ProxyChains()
 		for _, g := range px.Groups {
 			groups[g.Name] = true
 			if g.Hidden || (g.Name == "GLOBAL" && st.Mode != model.ModeGlobal) {
@@ -237,14 +241,19 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			}
 			name := g.Name
 			sub := i18n.Tn(len(g.All), "%s · %d 个节点", env.GroupTypeName(g.Type), len(g.All))
-			if g.Now != "" {
-				sub = env.GroupTypeName(g.Type) + " · " + g.Now
+			now := g.Now
+			if profile.IsChainClone(now) { // the path it stands for, as in 代理; none where the chain is gone
+				ch, _, _, _ := profile.ChainHopOf(now, chains)
+				now = strings.Join(ch.Hops, " → ")
+			}
+			if now != "" {
+				sub = env.GroupTypeName(g.Type) + " · " + now
 			}
 			add(palGroups, "proxies", g.Name, sub, "group "+string(g.Type), func() { s.navigate(env.Proxies, name) })
 		}
 		names := make([]string, 0, len(px.Proxies))
 		for n := range px.Proxies {
-			if !groups[n] && n != "DIRECT" && n != "REJECT" && n != "REJECT-DROP" && n != "PASS" && n != "COMPATIBLE" {
+			if !groups[n] && n != "DIRECT" && n != "REJECT" && n != "REJECT-DROP" && n != "PASS" && n != "COMPATIBLE" && !profile.IsChainClone(n) {
 				names = append(names, n)
 			}
 		}
@@ -252,7 +261,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 		for _, n := range names {
 			p := px.Proxies[n]
 			name := n
-			sub := p.Type
+			sub := env.ProtoName(p.Type)
 			if p.Delay > 0 {
 				sub += " · " + strconv.Itoa(p.Delay) + " ms"
 			}
@@ -260,7 +269,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 				group := main.Name
 				sub += " · " + i18n.Tf("切换「%s」到此节点", group)
 				add(palNodes, "proxies", n, sub, p.Provider, func() {
-					s.run(func() error { return api.SelectProxy(group, name) }, i18n.Tf("已切换到 %s", name))
+					s.try(i18n.T("节点没有切换"), func() error { return api.SelectProxy(group, name) }, i18n.Tf("已切换到 %s", name))
 				})
 				continue
 			}
@@ -279,7 +288,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			continue
 		}
 		add(palSubs, "subs", sub.Name, i18n.T("切换到此订阅"), "subscription", func() {
-			s.run(func() error { return api.UseSubscription(id) }, i18n.Tf("已切换到订阅「%s」", name))
+			s.try(switchFailed(), func() error { return api.UseSubscription(id) }, i18n.Tf("已切换到订阅「%s」", name))
 		})
 	}
 
@@ -464,7 +473,7 @@ func (s *Shell) paletteDialog(c *ui.Context) {
 		k := env.Tokens(c)
 		ui.Column(c).Width(env.DialogWidth(c, 560)).Gap(palGap).MinHeight(0).Shrink(1).Children(func() {
 			field := env.SearchBox(c.Key("pal-q"), &s.pal.query, i18n.T("搜索页面、操作、设置、节点、订阅…")).
-				Label(i18n.T("全局搜索")).Background(k.Track).NoShadow().AutoFocus()
+				Label(i18n.T("全局搜索")).Background(env.Groove(c)).NoShadow().AutoFocus()
 			// ↑ ↓ move the highlight; the field leaves them (one line).
 			if field.Shortcut(0, ui.KeyDown) {
 				s.pal.sel = min(s.pal.sel+1, max(len(shown)-1, 0))
@@ -525,7 +534,7 @@ func (s *Shell) palRow(c *ui.Context, i int, it palItem) (gone bool) {
 	muted := k.Muted
 	if i == s.pal.sel {
 		// Muted is too faint on Selected.
-		row.Background(k.Selected)
+		row.Background(k.FloatSelected)
 		muted = k.Text
 		if s.pal.moved {
 			row.ScrollIntoView()
@@ -579,4 +588,14 @@ func (s *Shell) palRun(c *ui.Context, it palItem, from env.LookFrom) {
 		it.run()
 	}
 	s.Redraw()
+}
+
+// try runs a command of the search: failed is the title of one that fails, ok
+// what is said of one that went through, "" for nothing.
+func (s *Shell) try(failed string, job func() error, ok string) {
+	var done func()
+	if ok != "" {
+		done = func() { s.toast(env.Note{Title: ok}) }
+	}
+	s.env.Try(failed, job, done)
 }

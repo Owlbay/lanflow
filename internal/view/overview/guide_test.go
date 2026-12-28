@@ -59,8 +59,16 @@ func TestGuide(t *testing.T) {
 				if !api.Status().SystemProxy {
 					t.Error("the system proxy is off")
 				}
-			} else if tt.HasText("打开系统代理") {
-				t.Errorf("a system proxy on a %s: %q", name, tt.Texts())
+			} else {
+				if tt.HasText("打开系统代理") || !tt.HasText("未连接") {
+					t.Errorf("a system proxy, or connected by itself, on a %s: %q", name, tt.Texts())
+				}
+				a, ok := tt.AccessByRole(ui.RoleButton, "连接 VPN")
+				if !ok {
+					t.Fatalf("no button: %q", tt.Texts())
+				}
+				tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+				tt.Frame()
 			}
 			if !tt.HasText("已连接") {
 				t.Fatalf("not connected: %q", tt.Texts())
@@ -128,6 +136,9 @@ func TestGuideWaitsForErrors(t *testing.T) {
 				t.Errorf("%s: the guide while the core starts again", name)
 			}
 			api.broken = false
+			if form != env.FormDesktop { // there the import started it
+				_ = api.StartCore()
+			}
 			tt.Frame()
 			if !tt.HasText("跳过") || p.guide.step != guideConnect {
 				t.Errorf("%s, at once %v: the guide does not go on: %q", name, atOnce, tt.Texts())

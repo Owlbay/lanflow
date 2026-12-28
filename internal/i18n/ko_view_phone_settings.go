@@ -4,9 +4,8 @@ package i18n
 func init() {
 	register(KO, func() map[string]string {
 		return map[string]string{
-			"%s 毫秒":          "%s ms",
-			"使用当前 Wi-Fi「%s」": "현재 Wi-Fi “%s” 사용",
-			"切换到":            "전환 대상",
+			"%s 毫秒": "%s ms",
+			"切换到":   "전환 대상",
 		}
 	})
 }

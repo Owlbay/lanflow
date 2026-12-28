@@ -1,0 +1,4 @@
+/* Why the system says Lanflow asks (mygo.json, macos.infoPlist). */
+"NSLocationUsageDescription" = "Wi-Fi에 따라 구독을 전환하려면 Wi-Fi 이름이 필요합니다.";
+"NSLocationWhenInUseUsageDescription" = "Wi-Fi에 따라 구독을 전환하려면 Wi-Fi 이름이 필요합니다.";
+"NSLocalNetworkUsageDescription" = "Lanflow가 로컬 네트워크의 프록시 서버(라우터나 NAS의 노드 등)와 기기에 연결합니다.";

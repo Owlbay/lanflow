@@ -13,6 +13,7 @@ import (
 
 	"lanflow/internal/core"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/platform/sysdns"
 )
 
@@ -275,9 +276,7 @@ func TestUninstallHelperAfterTUNOffMovesCoreToUser(t *testing.T) {
 	if err := h.s.SetSystemProxy(true); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.s.UninstallTUNHelper(); err != nil {
-		t.Fatal(err)
-	}
+	must(t, h.s.RunPermissionOp(perm.RemoveHelper))
 	if h.mgr.runner.(namedRunner).name != "exec" || h.helper.installed {
 		t.Fatal("removed a helper that still owns the running proxy")
 	}

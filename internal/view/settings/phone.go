@@ -111,13 +111,17 @@ type phoneSub struct {
 	// back; an error it returns keeps the page open and shows under the
 	// input. multiline edits lines, mono shows monospace, numeric asks
 	// for the number keyboard, address for a URL's, readOnly only shows it.
+	// done is its button, 完成 unless set.
 	text                                        string
-	note, placeholder                           string
+	note, placeholder, done                     string
 	multiline, mono, numeric, address, readOnly bool
 	save                                        func(text string) error
 	err                                         string
-	// The choices: picking one calls choose and pops the page.
+	// The choices: picking one calls choose and pops the page. More than a menu
+	// is for have a search over them.
 	options []string
+	query   string
+	scroll  ui.ScrollState
 	value   string
 	choose  func(v string)
 	// body draws a page of its own (a list of rules, its editor).
@@ -164,6 +168,10 @@ func (p *Page) pushEdit(title, note, text string, save func(string) error, opts 
 	p.sub = sub
 }
 
+// doneOpt is the editor's button, as in the dialog of a computer it is in place
+// of.
+func doneOpt(label string) func(*phoneSub) { return func(s *phoneSub) { s.done = label } }
+
 func multiline(s *phoneSub) { s.multiline, s.mono = true, true }
 func mono(s *phoneSub)      { s.mono = true }
 func numeric(s *phoneSub)   { s.numeric, s.mono = true, false }
@@ -187,14 +195,26 @@ func (p *Page) pushPage(title string, body func(c *ui.Context)) {
 func (p *Page) phoneSubView(c *ui.Context) {
 	sub, z := p.sub, env.Sizes(c)
 	room := env.BarRoom(c)
-	ui.Scroll(c.Key("sub:" + sub.title)).Fill().Children(func() {
+	shown := sub.options
+	if len(shown) > env.MenuMost {
+		ui.Row(c.Key("sub-search")).Padding(0, z.PagePad, 12, z.PagePad).Shrink(0).Children(func() {
+			if env.SearchBox(c, &sub.query, i18n.T("搜索")).Grow(1).Changed() {
+				sub.scroll.Y = 0
+			}
+		})
+		finds := env.Finds(sub.query)
+		shown = slices.DeleteFunc(slices.Clone(shown), func(o string) bool { return !finds(o) })
+	}
+	ui.Scroll(c.Key("sub:" + sub.title)).Grow(1).Basis(0).MinHeight(0).FillWidth().TrackScroll(&sub.scroll).Children(func() {
 		ui.Column(c).FillWidth().MinWidth(0).Padding(0, z.PagePad, 12+room, z.PagePad).Gap(z.CardGap).Children(func() {
 			switch {
 			case sub.body != nil:
 				sub.body(c)
+			case sub.options != nil && len(shown) == 0:
+				env.Text(c, env.TextBody, i18n.T("没有找到匹配的结果")).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).Padding(24, 0).Role(ui.RoleStatus)
 			case sub.options != nil:
 				phoneGroup(c, func() {
-					for _, o := range sub.options {
+					for _, o := range shown {
 						if phoneCheckRow(c, p.e.Kit, o, o == sub.value) {
 							choose := sub.choose
 							p.sub = nil
@@ -211,40 +231,45 @@ func (p *Page) phoneSubView(c *ui.Context) {
 	})
 }
 
-// phoneEditor is the editor of one text: a full-width field on a card, what
-// is wrong with it and the note under it, and 完成.
+// phoneEditor is the editor of one text: its row, several lines on a card, what is
+// wrong with it, the note under it, and its button.
 func (p *Page) phoneEditor(c *ui.Context, sub *phoneSub) {
-	k := env.Tokens(c)
-	env.Card(c).Padding(12).Gap(8).Children(func() {
-		if sub.multiline {
+	if sub.multiline {
+		env.Card(c).Padding(12).Gap(8).Children(func() {
 			linesField(c, "sub-edit", sub.title, &sub.text, sub.err, 8, 24).ReadOnly(sub.readOnly).Placeholder(sub.placeholder)
 			if sub.err != "" {
 				errorText(c, sub.err)
 			}
-		} else {
-			in := textField(c, "sub-edit", sub.title, &sub.text, sub.placeholder, sub.err).ReadOnly(sub.readOnly)
-			if sub.mono {
-				in.Font("monospace")
+			if sub.note != "" {
+				env.Text(c, env.TextCaption, sub.note).TextColor(env.Tokens(c).Muted).PaddingX(4)
 			}
-			if sub.numeric {
-				in.Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
-			}
-			if sub.address {
-				env.AddressKeys(in)
-			}
-			if in.Changed() {
-				sub.err = ""
-			}
-			if in.Submitted() {
-				p.PhonePop()
-			}
-		}
-		if sub.note != "" {
-			env.Text(c, env.TextCaption, sub.note).TextColor(k.Muted).PaddingX(4)
-		}
-	})
+		})
+	} else {
+		env.RowGroup(c, func() { p.phoneEditorRow(c, sub) }, env.RowGroupOptions{Note: sub.note})
+	}
 	if !sub.readOnly {
-		wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("完成"), OnClick: p.PhonePop})
+		wideSubmit(c, env.Btn{Kind: env.Primary, Label: valueOr(sub.done, i18n.T("完成")), OnClick: p.PhonePop})
+	}
+}
+
+func (p *Page) phoneEditorRow(c *ui.Context, sub *phoneSub) {
+	in := env.RowInput(c, &sub.text, env.RowInputOptions{Label: sub.title, Placeholder: sub.placeholder, Err: sub.err}).
+		Autocorrect(false).Capitalize(ui.CapitalizeNone).ReadOnly(sub.readOnly)
+	if sub.mono {
+		in.Font("monospace")
+	}
+	if sub.numeric {
+		in.Keyboard(ui.KeyboardNumber).FontFeatures("tnum")
+	}
+	if sub.address {
+		env.AddressKeys(in)
+	}
+	if in.Changed() {
+		sub.err = ""
+	}
+	if in.Submitted() {
+		env.ShowErrors(c)
+		p.PhonePop()
 	}
 }
 
@@ -259,8 +284,14 @@ func wideButton(c *ui.Context, b env.Btn) ui.Element {
 	return env.Button(c.Key("wide:"+b.Label), b).FillWidth().Justify(ui.Center)
 }
 
+// wideSubmit is a wideButton that submits the page's rows (env.SubmitButton),
+// which say once more what is wrong with them.
+func wideSubmit(c *ui.Context, b env.Btn) {
+	env.SubmitButton(c.Key("wide"), b).FillWidth().Justify(ui.Center)
+}
+
 func phoneGroupBox(c *ui.Context) ui.Element {
-	return env.Card(c).FillWidth().MinWidth(0).Clip().Dividers(1, env.Tokens(c).Hair)
+	return env.Card(c).FillWidth().MinWidth(0).Clip().Dividers(1, env.CardHair(c))
 }
 
 // phoneGroup is a card of rows with hairlines between them.
@@ -339,44 +370,6 @@ func (p *Page) phoneDelayRows(c *ui.Context, s model.Settings) {
 	}
 }
 
-// phoneWiFi is 按 Wi-Fi 切换订阅 on a phone: a row per rule (the Wi-Fi →
-// the subscription), 添加规则 at the end, each pushing its editor, and
-// 其他网络's choice.
-func (p *Page) phoneWiFi(c *ui.Context, s model.Settings) {
-	e := p.e
-	e.Kit.Section(c, i18n.T("按 Wi-Fi 切换订阅"), "", func() {
-		names, byName, byID := p.subNames()
-		for _, r := range p.wifiRules(s) {
-			ssid := r.SSID
-			sub := byID[r.SubscriptionID]
-			desc := ""
-			if sub == "" {
-				sub, desc = i18n.T(wifiNoSwitch), i18n.T("对应的订阅已不存在")
-			}
-			if p.navRow(c, ssid, desc, "→ "+sub) {
-				p.pushPage(ssid, func(c *ui.Context) { p.phoneWiFiRule(c, ssid) })
-			}
-		}
-		if actionRow(c, i18n.T("添加规则"), false, p.saving || len(names) == 0).Clicked() {
-			p.f2.wifiSSID, p.f2.wifiErr = strings.TrimSpace(e.API.NetInfo().SSID), ""
-			if len(names) > 0 {
-				p.f2.wifiSub = names[0]
-			}
-			p.pushPage(i18n.T("添加规则"), p.phoneWiFiAdd)
-		}
-		def := byID[s.SSIDDefaultSub]
-		if def == "" {
-			def = i18n.T(wifiNoSwitch)
-		}
-		p.selectRow(c, i18n.T("其他网络"), i18n.T("没有规则的 Wi-Fi；有线或读不到名称的网络不切换"), def,
-			append([]string{i18n.T(wifiNoSwitch)}, names...), func(v string) {
-				s := p.current()
-				s.SSIDDefaultSub = byName[v]
-				p.save(s, "", nil)
-			})
-	})
-}
-
 // subNames are the subscriptions' names in order, and the maps between
 // names and IDs.
 func (p *Page) subNames() ([]string, map[string]string, map[string]string) {
@@ -402,12 +395,10 @@ func (p *Page) phoneWiFiRule(c *ui.Context, ssid string) {
 		return
 	}
 	cur := byID[p.wifiRules(s)[i].SubscriptionID]
-	phoneBlock(c, i18n.T("切换到"), "", func() {
-		for _, name := range append([]string{i18n.T(wifiNoSwitch)}, names...) {
-			if phoneCheckRow(c, p.e.Kit, name, name == cur || (cur == "" && name == i18n.T(wifiNoSwitch))) && name != cur {
-				p.setWiFiRule(s, ssid, byName[name])
-			}
-		}
+	options := append([]string{i18n.T(wifiNoSwitch)}, names...)
+	env.RowGroup(c, func() {
+		env.RowChoice(c, env.RowChoiceOptions{Label: i18n.T("切换到"), Value: valueOr(cur, options[0]), Options: options, Disabled: p.saving,
+			OnPick: func(i int) { p.setWiFiRule(s, ssid, byName[options[i]]) }})
 	})
 	phoneGroup(c, func() {
 		if actionRow(c, i18n.T("删除规则"), true, p.saving).Clicked() {
@@ -417,45 +408,13 @@ func (p *Page) phoneWiFiRule(c *ui.Context, ssid string) {
 	})
 }
 
-// phoneWiFiAdd adds a rule: the Wi-Fi's name (the current one filled in),
-// the subscription, 添加.
-func (p *Page) phoneWiFiAdd(c *ui.Context) {
-	e := p.e
-	names, byName, _ := p.subNames()
-	cur := strings.TrimSpace(e.API.NetInfo().SSID)
-	label := i18n.T("Wi-Fi 名称（SSID）")
-	phoneGroup(c, func() {
-		ui.Box(c).Padding(12).Children(func() {
-			if textField(c, "wifi-ssid", label, &p.f2.wifiSSID, label, p.f2.wifiErr).Changed() {
-				p.f2.wifiErr = ""
-			}
-		})
-		if cur != "" && p.f2.wifiSSID != cur && actionRow(c, i18n.Tf("使用当前 Wi-Fi「%s」", cur), false, false).Clicked() {
-			p.f2.wifiSSID, p.f2.wifiErr = cur, ""
-		}
-	})
-	phoneBlock(c, i18n.T("切换到"), "", func() {
-		for _, name := range names {
-			if phoneCheckRow(c, e.Kit, name, name == p.f2.wifiSub) {
-				p.f2.wifiSub = name
-			}
-		}
-	})
-	if wideButton(c, env.Btn{Kind: env.Primary, Label: i18n.T("添加"), Disabled: p.saving || len(names) == 0}).Clicked() {
-		before := p.f2.wifiAdded
-		p.addWiFiRule(p.current(), byName)
-		if p.f2.wifiAdded != before {
-			p.sub = nil
-		}
-	}
-}
-
 // phoneCheckRow is a row of a list of choices, checked when on; it
 // reports a tap.
 func phoneCheckRow(c *ui.Context, kit env.Kit, label string, on bool) bool {
 	k, z := env.Tokens(c), env.Sizes(c)
 	row := ui.ButtonBase(c.Key("check:"+label)).Row().FillWidth().MinWidth(0).MinHeight(z.SettingRow).Padding(8, 16, 8, 20).Gap(12).
-		AlignItems(ui.Center).Justify(ui.Start).Label(label).Role(ui.RoleRadio).Checked(on).Cursor(ui.CursorPointer)
+		AlignItems(ui.Center).Justify(ui.Start).Label(label).Role(ui.RoleRadio).Checked(on).Cursor(ui.CursorPointer).
+		KeepFocus() // the keyboard of the search going would move the row from under the finger
 	hoverGround(c, row, 0)
 	row.Children(func() {
 		env.Text(c, env.TextBodyStrong, label).Grow(1).Shrink(1).MinWidth(0)

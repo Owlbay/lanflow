@@ -38,6 +38,10 @@ type laidOut struct {
 	middle      bool     // or has it in its middle (TruncateMiddle)
 	control     *laidOut // the innermost one around it that takes clicks
 	outer       *laidOut // the one around it
+	field       bool     // text is edited in it
+	id          uint64
+	labelledBy  uint64 // the id of the label that gives it its clicks
+	textCursor  bool   // the pointer over it is that of a field
 
 	size        float32  // of its text
 	ink, ground ui.Color // its text's color, and what is behind it
@@ -51,6 +55,7 @@ func (e *laidOut) String() string { return fmt.Sprintf("%q %+v", e.text+e.label,
 // Of MyGo's flags of an element and of what its style sets (ui/element.go).
 const (
 	uiClickable  = 1 << 0
+	uiEditable   = 1 << 2
 	uiScrollX    = 1 << 4
 	uiScrollY    = 1 << 5
 	uiClipX      = 1 << 6
@@ -83,6 +88,12 @@ func layoutOf(tt *ui.Tester) []*laidOut {
 		e.text, e.label, e.role = f("text").String(), f("label").String(), ui.Role(f("role").Uint())
 		e.box = ui.Rect{X: num(f("x")), Y: num(f("y")), W: num(f("w")), H: num(f("h"))}
 		e.tap = flags&(uiClickable|uiMenuButton) != 0
+		e.id, e.labelledBy = f("id").Uint(), 0
+		if f("labelledBy").Bool() {
+			e.labelledBy = f("nameFrom").FieldByName("id").Uint()
+		}
+		e.field = flags&uiEditable != 0
+		e.textCursor = f("cursor").Uint() == uint64(ui.CursorText)+1
 		e.disabled = in.disabled || flags&uiDisabled != 0
 		e.clear = in.clear || f("opacitySet").Bool() && f("opacity").Float() == 0
 		st := f("st")
@@ -132,6 +143,10 @@ func holds(a, b ui.Rect) bool {
 	return b.X >= a.X-slack && b.Y >= a.Y-slack && b.X+b.W <= a.X+a.W+slack && b.Y+b.H <= a.Y+a.H+slack
 }
 
+// inNote reports whether e is a text of a notification a finger can swipe, not
+// of its buttons: it is cut after two lines, and 「查看详情」 has all of it.
+func inNote(e *laidOut) bool { return e.control != nil && e.control.role == ui.RoleGroup }
+
 // overflows says what of the texts and controls of a page is wider than the
 // room it has and does not scroll into view, and which control's label does
 // not show whole.
@@ -142,7 +157,7 @@ func overflows(page []*laidOut) (out []string) {
 		case e.text == "" && !e.tap:
 		case !e.scrolls && (e.box.X < e.from-slack || e.box.X+e.box.W > e.to+slack):
 			out = append(out, fmt.Sprintf("%v shows from %.0f to %.0f only", e, e.from, e.to))
-		case e.text != "" && e.control != nil && e.cut:
+		case e.text != "" && e.control != nil && e.cut && !inNote(e):
 			out = append(out, fmt.Sprintf("%v, in %v, is cut short", e, e.control))
 		case e.text != "" && e.control != nil && e.control.role != ui.RoleDialog && !holds(e.control.box, e.box):
 			out = append(out, fmt.Sprintf("%v is outside of %v", e, e.control))
@@ -170,11 +185,98 @@ func notEnlarged(page []*laidOut) (out []string) {
 	return out
 }
 
-// smallTargets are the controls of a page under env.TouchSize one way.
+// within reports whether a is around e.
+func within(e, a *laidOut) bool {
+	for e = e.outer; e != nil && e != a; e = e.outer {
+	}
+	return e != nil
+}
+
+// fieldParts are what takes a tap for the text field f: f itself, the label it
+// is labelled by, and what has a field's pointer in f's row, which is as far up
+// as there is no other field.
+func fieldParts(page []*laidOut, f *laidOut) []*laidOut {
+	parts := []*laidOut{f}
+	for _, e := range page {
+		switch {
+		case e == f || !e.tap && !e.field:
+		case f.labelledBy != 0 && e.id == f.labelledBy:
+			parts = append(parts, e)
+		case e.textCursor && !e.field:
+			// The nearest around e that has fields in it has f and no other.
+			for a := e.outer; a != nil; a = a.outer {
+				var in []*laidOut
+				for _, o := range page {
+					if o.field && within(o, a) {
+						in = append(in, o)
+					}
+				}
+				if len(in) > 0 {
+					if len(in) == 1 && in[0] == f {
+						parts = append(parts, e)
+					}
+					break
+				}
+			}
+		}
+	}
+	return parts
+}
+
+// inOneTarget reports whether e is at a square of side across that parts cover
+// all of: their bounds would not do, which have the holes between them too.
+func inOneTarget(e *laidOut, parts []*laidOut, side float32) bool {
+	const slack = 0.5
+	var xs, ys []float32
+	for _, p := range parts {
+		xs = append(xs, p.box.X, p.box.X+p.box.W, p.box.X+p.box.W-side)
+		ys = append(ys, p.box.Y, p.box.Y+p.box.H, p.box.Y+p.box.H-side)
+	}
+	slices.Sort(xs)
+	slices.Sort(ys)
+	covered := func(x, y float32) bool {
+		return slices.ContainsFunc(parts, func(p *laidOut) bool {
+			return x >= p.box.X-slack && x <= p.box.X+p.box.W+slack && y >= p.box.Y-slack && y <= p.box.Y+p.box.H+slack
+		})
+	}
+	for _, x := range xs {
+		for _, y := range ys {
+			if x > e.box.X+e.box.W+slack || x+side < e.box.X-slack || y > e.box.Y+e.box.H+slack || y+side < e.box.Y-slack {
+				continue // not at e
+			}
+			all := true
+			// Every couple of DIPs, which no hole between boxes is under.
+			for dx := float32(0); all && dx <= side; dx += 2 {
+				for dy := float32(0); all && dy <= side; dy += 2 {
+					all = covered(x+dx, y+dy)
+				}
+			}
+			if all {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// smallTargets are the controls of a page under env.TouchSize one way. A text
+// field's row is made of several, which are measured as the one they are.
 func smallTargets(page []*laidOut) (out []string) {
 	const least = env.TouchSize - 0.01 // what adding positions rounds off
+	whole := map[*laidOut]bool{}
+	for _, f := range page {
+		if !f.field {
+			continue
+		}
+		parts := fieldParts(page, f)
+		for _, p := range parts {
+			if inOneTarget(p, parts, least) {
+				whole[p] = true
+			}
+		}
+	}
 	for i, e := range page {
-		if !e.tap && !touchRoles[e.role] || e.box.W >= least && e.box.H >= least {
+		if !e.tap && !e.field && !touchRoles[e.role] || e.box.W >= least && e.box.H >= least || whole[e] {
 			continue
 		}
 		switch e.role {
@@ -323,11 +425,10 @@ func opens(list []snapshot) []snapshot {
 	})
 }
 
-// longDialogs are the shell's dialogs that hold an env.LongText.
+// longDialogs are the shell's dialogs that hold an env.LongText and are not
+// among phoneSnapshots.
 func longDialogs() []snapshot {
-	return slices.DeleteFunc(slices.Clone(shellSnapshots), func(sh snapshot) bool {
-		return !slices.Contains([]string{"dialog-error-detail-long", "dialog-invalid-long", "dialog-crash", "dialog-consent-long"}, sh.name)
-	})
+	return slices.DeleteFunc(slices.Clone(shellSnapshots), func(sh snapshot) bool { return sh.name != "dialog-consent-long" })
 }
 
 // report fails for each problem once, though it is on many pages.
@@ -368,12 +469,10 @@ func eachSnapshot(t *testing.T, list []snapshot, open func(t *testing.T) (*fake.
 // and rows show whole, in both languages.
 func TestLargeText(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	enlarged := func(tt *ui.Tester) []string {
-		page := layoutOf(tt)
-		return append(overflows(page), notEnlarged(page)...)
-	}
+	enlarged := func(page []*laidOut) []string { return append(overflows(page), notEnlarged(page)...) }
 	open := func(t *testing.T, h int) (*fake.Fake, *Shell, *ui.Tester) {
 		api, s, tt := newPhoneSketch(t)
+		speak(t, api, i18n.Lang()) // which a save of the settings brings back
 		tt.SetPreferences(ui.Preferences{TextScale: 2})
 		tt.SetSize(390, h)
 		return api, s, tt
@@ -385,7 +484,7 @@ func TestLargeText(t *testing.T) {
 				seen := map[string]bool{}
 				for _, h := range []int{844, tall} {
 					_, s, tt := open(t, h)
-					check := func(where string) { report(t, seen, where, enlarged(tt)) }
+					check := func(where string) { report(t, seen, where, enlarged(layoutOf(tt))) }
 					onEveryPage(t, s, tt, check)
 					s.phoneShowHub()
 					settlePhone(tt)
@@ -394,14 +493,22 @@ func TestLargeText(t *testing.T) {
 				// The states of the pages: in one look, as the other has only
 				// bars of its own, and in the wider language but for two that
 				// click what is scrolled out, or named twice, in it.
-				if look := strings.Split(t.Name(), "/")[1]; look != "ios" {
-					return
-				}
+				// The new version's is Android's alone: the store updates an iPhone's.
+				ios := strings.Split(t.Name(), "/")[1] == "ios"
 				list := slices.DeleteFunc(slices.Concat(phoneSnapshots, moreSnapshots, longDialogs()), func(sh snapshot) bool {
+					if update := sh.name == "dialog-update"; update || !ios {
+						return update == ios
+					}
 					return (lang == i18n.EN) == (sh.name == "stats-proxy" || sh.name == "net-dns")
 				})
 				eachSnapshot(t, list, func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return open(t, tall) },
-					func(where string, tt *ui.Tester) { report(t, seen, where, enlarged(tt)) })
+					func(where string, tt *ui.Tester) {
+						page := layoutOf(tt)
+						if !ios { // the dialog alone: NEW in the bar behind it is wider than its tab
+							_, page = panelOf(tt)
+						}
+						report(t, seen, where, enlarged(page))
+					})
 			})
 		}
 	})

@@ -31,6 +31,37 @@ func NewServiceWithRules(t *testing.T, rules []model.CustomRule) (s *Service, re
 	}
 }
 
+// LockedCred is what that authentication is.
+const LockedCred = lockedCred
+
+// LockedAuth is a service with an authentication that cannot be read, for reason.
+type LockedAuth struct {
+	*Service
+	Allow   func() error    // the user allows the keychain
+	ForCore func() []string // the authentication the core is given
+}
+
+func NewServiceWithLockedAuth(t *testing.T, reason string) LockedAuth {
+	t.Helper()
+	l := newLockedData(t, nil)
+	ks := newLockedKeychain(nil)
+	switch reason {
+	case model.UnreadableWaiting:
+		ks = l.allowing()
+	case model.UnreadableChanged:
+		must(t, second(newLocalVaultKey(ks.Set)))
+	}
+	s, _ := l.openWithSecrets(ks)
+	if u := s.Unreadable(); u.Reason != reason || !u.Auth {
+		t.Fatalf("Unreadable = %+v", u)
+	}
+	return LockedAuth{s, func() error { return allowKeychain(s) }, func() []string {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		return s.lockedAuth.effective(s.state.settings.Advanced.Authentication)
+	}}
+}
+
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }

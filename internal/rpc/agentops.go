@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -120,7 +121,7 @@ var agentOps = map[string]agentOp{
 			if err := json.Unmarshal(args[0], &u); err != nil {
 				return nil, &Error{Code: CodeInvalidParams, Message: err.Error()}
 			}
-			return []any{}, s.o.API.UpdateUIState(func(p *model.UIState) { *p = u })
+			return []any{}, s.o.API.UpdateUIState(func(p *model.UIState) { p.Replace(u) })
 		},
 	},
 }
@@ -190,12 +191,14 @@ type PatchResult struct {
 //     and the sync folder (Sync, which SetConfigSync, a dangerous
 //     operation, sets after its checks), and which third parties the exit
 //     checks ask, what they download and whether they keep a history (Probe);
+//   - which notifications the system shows (Notify), those of the agents'
+//     own requests among them;
 //   - the built-in Tailscale node's state directory (LogoutTailscale
 //     moves it).
 var patchLocked = []string{
 	"UI", "AgentGrants", "ConnHiddenColumns", "RunAsAdmin",
 	"CorePath", "CoreVersion", "DownloadMirror", "CoreChannel", "CoreAutoInstall",
-	"WebDAV", "Feedback", "Sync", "Android", "Probe",
+	"WebDAV", "Feedback", "Sync", "Android", "Notify", "Probe",
 	"TailscaleBuiltin.StateGen",
 }
 
@@ -282,7 +285,7 @@ func (s *Server) patchSettings(ss *session, patch json.RawMessage, dry bool) (an
 	if dry || len(changed) == 0 {
 		return []any{res}, nil
 	}
-	id := ss.identity()
+	id, locked := ss.identity(), api.Status().AuthLocked
 	// Only what the patch changed is saved (UpdateSettings merges it into
 	// the settings stored then): the user may be changing others.
 	err = api.UpdateSettings(cur, next)
@@ -296,7 +299,7 @@ func (s *Server) patchSettings(ss *session, patch json.RawMessage, dry bool) (an
 	wrote := app.NormalizeSettings(next)
 	s.undo.push(undoEntry{client: id.String(), method: "PatchSettings", desc: i18n.Tf("恢复之前的设置（%s）", strings.Join(changed, ", ")),
 		high:    anyPathIn(model.SettingsChanged(cur, wrote), patchHigh),
-		restore: func() (string, error) { return restoreSettings(api, wrote, cur, nil) }})
+		restore: func() (string, error) { return restoreSettings(api, wrote, cur, nil, locked) }})
 	res.Applied = true
 	return []any{res}, nil
 }
@@ -323,6 +326,7 @@ func applyPatch(cur model.Settings, patch json.RawMessage, agent bool) (model.Se
 			}
 		}
 	}
+	patchClose(cur, &next, touched)
 	// lists the service would silently clean up are refused instead, so
 	// the caller learns which entry is wrong
 	if anyPathIn(touched, []string{"Tailscale"}) {
@@ -344,6 +348,21 @@ func applyPatch(cur model.Settings, patch json.RawMessage, agent bool) (model.Se
 	}
 	sort.Strings(changed)
 	return next, changed, nil
+}
+
+// patchClose has the two settings of what closing the window does agree in
+// next, which a patch that set touched made of cur. CloseWindow is the one that
+// counts; a patch may only know CloseToTray, as older versions had it.
+func patchClose(cur model.Settings, next *model.Settings, touched []string) {
+	switch {
+	case slices.Contains(touched, "CloseWindow"):
+		next.SetCloseWindow(next.CloseWindow)
+	case next.CloseToTray == cur.CloseToTray:
+	case next.CloseToTray:
+		next.SetCloseWindow(model.CloseHides)
+	default:
+		next.SetCloseWindow(model.CloseQuits)
+	}
 }
 
 // patchInto applies the JSON object raw to the struct dst; old is the

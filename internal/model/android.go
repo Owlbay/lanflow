@@ -40,6 +40,14 @@ type InstalledApp struct {
 	System  bool
 }
 
+// AndroidChannels are the channels of Lanflow's notifications the user has
+// turned off in Android's settings, which Lanflow cannot turn on again.
+type AndroidChannels struct {
+	ConnOff   bool // 连接中断
+	SubsOff   bool // 订阅与同步
+	StatusOff bool // the VPN's own notification, with 通知栏实时速度
+}
+
 // AndroidBatteryStatus describes the current device battery optimization and
 // WakeLock state on Android. Supported is false on non-Android platforms.
 type AndroidBatteryStatus struct {

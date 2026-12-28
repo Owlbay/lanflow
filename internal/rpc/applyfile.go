@@ -119,7 +119,7 @@ func lockedInFile(path string, cur model.Settings) ([]string, error) {
 		return nil, err
 	}
 	cur = app.NormalizeSettings(cur) // as the service holds them
-	next := app.NormalizeSettings(syncfile.KeepLocal(doc.Settings, cur))
+	next := app.FileSettings(doc.Settings, cur)
 	var out []string
 	for _, p := range model.SettingsChanged(cur, next) {
 		if pathIn(p, patchLocked) {

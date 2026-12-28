@@ -51,7 +51,7 @@ func bundleSub(sub model.Subscription) model.Subscription {
 	sub.FilePath = ""
 	sub.Upload, sub.Download, sub.Total = 0, 0, 0
 	sub.Expire, sub.UpdatedAt = time.Time{}, time.Time{}
-	sub.LastError = ""
+	sub.LastError, sub.SourceProblems = "", false
 	sub.ETag, sub.LastModified, sub.ContentHash = "", "", ""
 	return sub
 }
@@ -144,11 +144,12 @@ func (s *store) bundleSpec(id string) (model.AggregateSpec, bool, error) {
 	if err != nil {
 		return model.AggregateSpec{}, false, err
 	}
-	var spec model.AggregateSpec
-	if err := json.Unmarshal(data, &spec); err != nil {
+	var disk diskSpec
+	if err := json.Unmarshal(data, &disk); err != nil {
 		return model.AggregateSpec{}, false, fmt.Errorf(i18n.T("聚合订阅 %s 的配置已损坏：%w"), id, err)
 	}
-	if err := openAggregateSpec(s.vault, id, &spec); err != nil {
+	spec, err := openAggregateSpec(s.vault, id, disk)
+	if err != nil {
 		return model.AggregateSpec{}, false, fmt.Errorf(i18n.T("聚合订阅 %s 的配置解密失败：%w"), id, err)
 	}
 	return UpgradeAggregateSpec(spec), true, nil
@@ -261,7 +262,8 @@ func (s *store) bundleTarget(sub model.Subscription, id string, asCopy bool) mod
 	}
 	if cur, ok := s.get(id); ok {
 		sub.Upload, sub.Download, sub.Total = cur.Upload, cur.Download, cur.Total
-		sub.Expire, sub.UpdatedAt, sub.LastError = cur.Expire, cur.UpdatedAt, cur.LastError
+		sub.Expire, sub.UpdatedAt = cur.Expire, cur.UpdatedAt
+		sub.LastError, sub.SourceProblems = cur.LastError, cur.SourceProblems
 	}
 	return sub
 }

@@ -30,7 +30,7 @@ var ErrDisconnected = i18n.Error("与 Lanflow 后台服务的连接已断开，�
 //
 // Reads (methods without an error result) return zero values when the
 // call fails; LastError says why. Actions return the server's error, with
-// app.ErrHelperRequired mapped back so callers can test for it.
+// the well-known ones mapped back so callers can test for them (rpc.KnownError).
 type Client struct {
 	o Options
 	// Timeout bounds every call; 0 = none (actions such as delay tests
@@ -45,9 +45,10 @@ type Client struct {
 	subbed  bool
 	closed  bool
 
-	bgMu   sync.Mutex // SetBackground's sender (window.go)
-	bgWant *bool
-	bgBusy bool
+	hidden, front lastWord // SetBackground, SetFront (window.go)
+
+	detachMu sync.Mutex
+	detached bool // DetachUI, since AttachUI
 
 	cache  *readCache // Options.Cache
 	mirror *mirror    // Options.Incremental

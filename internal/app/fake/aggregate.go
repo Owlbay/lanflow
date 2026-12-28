@@ -103,6 +103,9 @@ func (f *Fake) settleLang(id string, spec model.AggregateSpec) model.AggregateSp
 }
 
 func (f *Fake) AggregateSpec(id string) (model.AggregateSpec, error) {
+	if err := f.subWaits(id); err != nil {
+		return model.AggregateSpec{}, err
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	spec, ok := f.aggs[id]
@@ -166,6 +169,9 @@ func (f *Fake) PreviewAggregate(in model.Subscription, spec model.AggregateSpec)
 }
 
 func (f *Fake) SaveAggregate(in model.Subscription, spec model.AggregateSpec, use bool) (sub model.Subscription, err error) {
+	if err := f.needKey(""); err != nil {
+		return sub, err
+	}
 	spec = f.settleLang(in.ID, withIDs(spec))
 	inputs := f.aggInputs(spec, in.UserAgent)
 	err = f.do(func() error {

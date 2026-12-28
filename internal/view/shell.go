@@ -5,11 +5,12 @@
 package view
 
 import (
+	"errors"
 	"log"
-	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -49,6 +50,10 @@ const (
 	// sidebar fits in less.
 	MinHeightWindows = 600
 	SidebarWidth     = env.SidebarWidth
+	// macMinExtra is what AppKit adds to the least height of a window whose
+	// content reaches under a title bar with a toolbar (TitleBarHiddenInset),
+	// as measured on macOS 27.
+	macMinExtra = 34
 )
 
 // FitWorkArea returns the default window size clamped to the work area
@@ -66,6 +71,23 @@ func FitWorkArea(wa mygo.Rectangle) (width, height int) {
 	return width, height
 }
 
+// WindowMinHeight returns the least height to give the window on goos. On
+// macOS it is no more than the work area's: a change of the appearance has
+// AppKit make a lower window as high as its least height, over the screen's
+// edge.
+func WindowMinHeight(goos string, wa mygo.Rectangle) int {
+	switch goos {
+	case "windows":
+		return MinHeightWindows
+	case "darwin":
+		if wa.Height > 0 {
+			return min(MinHeight, wa.Height) - macMinExtra
+		}
+		return MinHeight - macMinExtra
+	}
+	return MinHeight
+}
+
 // Options configure the shell.
 type Options struct {
 	// Mac selects macOS labels and modifiers.
@@ -74,8 +96,6 @@ type Options struct {
 	Windows bool
 	// Linux is true on Linux desktops.
 	Linux bool
-	// Elevated reports whether the process runs elevated on Windows.
-	Elevated bool
 	// Sync runs Env.Run jobs on the calling thread, for tests.
 	Sync bool
 	// Remote: the window runs in its own process and the service process
@@ -90,6 +110,10 @@ type Options struct {
 	// and a bar of tabs (shell_phone.go) around pages of one column
 	// (env.Env.Phone, docs/phone-ui.md), on a tablet the desktop's pages.
 	Mobile bool
+	// Headless: the system may start the app with nothing on the screen
+	// (Android, for a tile or a widget). The window is made all the same, and
+	// is not in front before Shown.
+	Headless bool
 }
 
 // pageView is what every page package exports.
@@ -101,11 +125,12 @@ type pageView interface{ View(c *ui.Context) }
 type topicPage interface{ Topics() []app.Topic }
 
 // shellTopics are the topics the shell's own parts draw: the sidebar's
-// status bar and badge (Status), the queued notices (Notice) and the
-// language and appearance (Settings). They rebuild whatever page shows.
+// status bar and badge (Status), the queued notices (Notice), the bell's
+// number (Messages) and the language and appearance (Settings). They rebuild
+// whatever page shows.
 var (
-	shellTopics      = []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicNotice, app.TopicSettings, app.TopicCapture}
-	phoneShellTopics = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings}
+	shellTopics      = []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicNotice, app.TopicSettings, app.TopicCapture, app.TopicMessages}
+	phoneShellTopics = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings, app.TopicMessages}
 )
 
 // baseTopics follows the layout shown; safe from any goroutine.
@@ -145,19 +170,15 @@ type Shell struct {
 	nav       env.Nav
 	phoneForm atomic.Bool
 
-	mu      sync.Mutex
-	pending []func()
-	toasts  []env.Note
-	// noteCount counts, by merge key, how many times a notification that
-	// is still showing came (env.Note.Key): the toast reads ×N. UI thread.
-	noteCount map[string]int
-	// toastSwipe is how far a finger moved each toast it drags, by toast
-	// ID (shell_toast.go). UI thread.
-	toastSwipe map[string]float32
-	// undoToasts are the toasts showing that offer 撤销, by ID, and whether
-	// that is over (env.Note.Over). UI thread.
-	undoToasts map[string]func() bool
-	notices    []app.Notice
+	mu          sync.Mutex
+	pending     []func()
+	toasts      []queuedNote
+	keeping     int           // failures on their way into 消息 (keepFailure)
+	leaving     chan struct{} // closed as the window goes for good (commit)
+	notices     []app.Notice
+	overNotices []app.Notice // withdrawals of what may show (guarded by mu)
+	notes       notes        // what shows of toasts and notices (shell_notes.go); UI thread
+	noticeMu    sync.Mutex   // one takeNotices at a time
 
 	asked []*confirmReq // confirmations asked from any goroutine, under mu (ask)
 
@@ -168,20 +189,32 @@ type Shell struct {
 	invalidOpen  bool
 	recovery     bool
 	recoveryHit  bool
-	recoveryBusy bool          // an answer of the recovery prompt is being applied
-	consents     []*consentReq // agents waiting for the user (agents.go)
-	consentOpen  bool
-	fb           feedbackDialog // 反馈问题 and the crash prompt (feedback.go)
-	pal          palette        // the global search, ⌘K (palette.go)
-	gate         consentGate    // the disclaimer of the first run (shell_disclaimer.go)
-	hiddenOnce   bool
-	hiddenFlag   string // file that records the tray notice was shown (ConfigDir); "" = memory only
-	updateStamp  string // file that records the last launch-time update check; "" = check every launch
+	recoveryBusy bool      // an answer of the recovery prompt is being applied
+	agents       agentView // the agents' requests (agents.go)
+	book         *askBook  // which this process has, nil with Remote
+	// askNative is messageBox once there is a window (Attach), nil before and in
+	// tests, for a request the window does not get to show (bringAsk).
+	askNative   func(title, body string, buttons []string, cancel int) int
+	jobs        *trayJobs      // of its tray and shortcuts, likewise
+	fb          feedbackDialog // 反馈问题 and the crash prompt (feedback.go)
+	pal         palette        // the global search, ⌘K (palette.go)
+	gate        consentGate    // the disclaimer of the first run (shell_disclaimer.go)
+	gated       atomic.Bool    // it is in the way of what the window has to tell (inFront)
+	hiddenFlag  string         // file of earlier versions: the user was told that the app runs on (ConfigDir); "" = none
+	updateStamp string         // file that records the last launch-time update check; "" = check every launch
 
-	keys               *keys  // global shortcuts registered by this process (keys.go)
-	closeWindow        func() // Remote: close the window, ending its process (SetCloseWindow)
-	relaunchFn         func() // forwarded to settings.Page when lazily created
-	relaunchElevatedFn func() // forwarded to settings.Page when lazily created
+	// Closing the window (shell_close.go); mu.
+	closeAsk     *closeReq // the question what that does, while it is up
+	closeStoring string    // the answer to it, while that is being stored,
+	closeThen    func()    // and what closes the window after; nil: the user quits instead
+	closeAnswer  string    // that answer, for the next Closing
+	closeQuits   bool      // the window was closed last to quit, so AskQuit is about that
+
+	keys           *keys           // global shortcuts registered by this process (keys.go)
+	restartService func(old bool)  // SetRestartService
+	versions       *ServiceVersion // told of last, nil for none; UI thread
+	closeWindow    func()          // Remote: close the window, ending its process (SetCloseWindow)
+	relaunchFn     func()          // forwarded to settings.Page when lazily created
 
 	// Frames for data changes are rate-limited (redrawData): the streams
 	// tick several times a second, a frame rebuilds the whole page.
@@ -200,14 +233,25 @@ type Shell struct {
 	openURL func(url string)
 	// The long-text dialogs enlarged to the window (env.ExpandButton);
 	// kept across dialogs, as a user who wanted the room once will again.
-	detailBig, invalidBig, consentBig bool
+	detailBig, invalidBig bool
 
 	// appearance gives the app an appearance ("system", "light", "dark"):
 	// ApplyAppearance from Attach on, replaced in tests.
 	appearance func(string)
 
-	// notify shows a system notification; mygo by default, replaced in tests.
-	notify func(title, body string, onClick func())
+	// sys shows the system notifications, from Attach on: the notices when the
+	// service is in this process (Options.Remote), which tells it whether the
+	// window is in front otherwise (tellFront).
+	sys *delivery
+	// front is what tellFront told last; frontMu has it told in order.
+	front   atomic.Bool
+	frontMu sync.Mutex
+	// unsure: the window came up, and where is not known yet (opens). Until then
+	// neither it nor the system tells a notice.
+	unsure  atomic.Bool
+	unseen  atomic.Bool                 // the window has yet to be on the screen (Options.Headless)
+	focused func() bool                 // whether the window has the focus, from opens on
+	later   func(time.Duration, func()) // time.AfterFunc, replaced in tests
 
 	// Cached sidebar reads refreshed on their topics, so a frame does not
 	// read them again (sidebarState). The flags are set from onChange (any
@@ -222,17 +266,51 @@ type Shell struct {
 	// the page, scrolls holds the pages' scroll states for the large titles.
 	phoneHub bool
 	scrolls  map[env.Page]*ui.ScrollState
+	phoneBar ui.Handle // the bar of tabs
+
+	// openMessages opens 消息: OpenMessages.
+	openMessages func()
+
+	// 消息 (messages.go). msgsDirty is as sbSetDirty. began: the window was in
+	// front already; back: it is in sight again since the last frame.
+	msgs      messageView
+	msgsDirty atomic.Bool
+	// readFailed is up to where they could not be marked as read, 0 for none.
+	// clears are the 清除 that can be taken back, the oldest first; UI thread.
+	readFailed atomic.Uint64
+	clears     []*clearing
+	began      bool
+	back       atomic.Bool
+	wasFront   bool // the window was in front in the last frame
+	away       serviceAway
 }
 
 // New builds the shell and all pages over api.
 func New(api app.API, opts Options) *Shell {
-	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}}
+	s := &Shell{api: api, opts: opts, page: env.Overview, args: map[env.Page]string{}, sys: newDelivery(api.NotificationPermission), leaving: make(chan struct{})}
+	s.later = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
+	s.sys.wants, s.sys.pending = notifySwitches(api), pendingKeys(api)
+	s.unseen.Store(opts.Headless)
+	if opts.Remote {
+		s.agents.host, _ = api.(askHost)
+	} else {
+		s.book = &askBook{tells: noticerOf(api), changed: s.asksChanged}
+		s.agents.host = ownAsks{s.book}
+		s.jobs = &trayJobs{tells: s.book.tells, front: s.inFront, flash: s.flash, beside: opts.Mac}
+		s.sys.told = func(ask string) { s.book.saw(ask) }
+		s.sys.untold = func(ask string) {
+			s.ShowWindow()
+			s.bringAsk(ask, true)
+		}
+	}
 	s.keys = newKeys(s)
 	s.gate = consentGate{due: api.UIState().DisclaimerAccepted < model.DisclaimerVersion, quit: s.quit}
+	s.gated.Store(s.gate.due && !opts.Mobile)
 	s.env = &env.Env{
 		API:       api,
 		ProcIcons: procicon.New(api),
 		Navigate:  s.navigate,
+		Shows:     s.shows,
 		Arg:       s.takeArg,
 		Notify:    s.toast,
 		Toast: func(msg string, isError bool) {
@@ -254,15 +332,20 @@ func New(api app.API, opts Options) *Shell {
 		Go:      s.goDo,
 		Confirm: s.ask,
 		ConfirmOnce: func(key, title, body, okLabel string, onOK func()) {
+			if s.win != nil && !s.win.IsVisible() { // clicked in the tray, or a shortcut
+				s.ShowWindow()
+			}
 			s.askReq(&confirmReq{title: title, body: body, ok: okLabel, onOK: onOK, once: key})
 		},
-		Redraw: s.Redraw,
+		AskDiscard: s.askDiscard,
+		AskNamed:   s.askNamed,
+		InFront:    s.inFront,
+		Redraw:     s.Redraw,
 
 		RedrawData: s.redrawData,
 		Mac:        opts.Mac,
 		Windows:    opts.Windows,
 		Linux:      opts.Linux,
-		Elevated:   opts.Elevated,
 
 		SetGlobalShortcut: s.SetGlobalShortcut,
 		OpenFeedback:      func() { s.OpenFeedback("") },
@@ -301,9 +384,15 @@ func New(api app.API, opts Options) *Shell {
 	_ = s.getPage(env.Overview)
 	s.sbSetDirty.Store(true)
 	s.sbCapDirty.Store(true)
+	s.msgsDirty.Store(true)
+	s.topics[phoneMsgsPage] = map[app.Topic]bool{} // the shell's own alone
 	s.shown.Store(s.page)
+	s.openMessages = s.OpenMessages
 	s.off = api.OnChange(s.onChange)
 	s.onChange(app.TopicNotice) // those from before the window
+	if opts.Remote {
+		s.listAsks()
+	}
 	return s
 }
 
@@ -364,9 +453,6 @@ func (s *Shell) getPage(id env.Page) pageView {
 		if s.relaunchFn != nil {
 			sp.SetRelaunch(s.relaunchFn)
 		}
-		if s.relaunchElevatedFn != nil {
-			sp.SetRelaunchElevated(s.relaunchElevatedFn)
-		}
 		// 关于's 查看更新内容 opens the shell's update notes dialog.
 		sp.SetShowUpdateNotes(s.showUpdateNotes)
 		// A check that finds no newer version, automatic or manual, drops
@@ -407,9 +493,6 @@ func (s *Shell) Page() env.Page { return s.page }
 func (s *Shell) Attach(win *mygo.Window) {
 	s.win = win
 	s.invalidate = win.Invalidate
-	if s.notify == nil {
-		s.notify = systemNotify
-	}
 	if s.appearance == nil {
 		s.appearance = ApplyAppearance
 	}
@@ -421,19 +504,133 @@ func (s *Shell) Attach(win *mygo.Window) {
 	// not focused, and the service slows its streams while it is hidden
 	// or minimized (app.Service.SetBackground). Nothing draws at all
 	// while the window is out of sight; that is MyGo's doing.
-	s.active.Store(true)
-	win.OnFocus(func() { s.active.Store(true) })
-	win.OnBlur(func() { s.active.Store(false) })
+	win.OnFocus(func() { s.unsure.Store(false); s.setActive(true); s.cameToFront() })
+	win.OnBlur(func() { s.unsure.Store(false); s.setActive(false) })
 	win.OnHide(func() { s.setBackground(true) })
 	win.OnMinimize(func() { s.setBackground(true) })
 	win.OnShow(func() { s.setBackground(false) })
 	win.OnRestore(func() { s.setBackground(false) })
+	s.opens(win.IsFocused)
+	s.sys.start(systemShow, systemRemove) // now that it knows of the window
+	s.askNative = messageBox
+}
+
+const (
+	// focusComes is how long a window that shows may take to have the focus.
+	focusComes = 3 * time.Second
+	// focusLook is how often it is asked until then.
+	focusLook = 100 * time.Millisecond
+)
+
+// opens is told that the window is made, with whether it has the focus from now
+// on. One that is hidden (SetBackground) is not in front; about another the
+// system may say nothing when it opens behind others, so it is asked (look).
+func (s *Shell) opens(focused func() bool) {
+	s.focused = focused
+	s.active.Store(true)
+	switch {
+	case s.opts.Mobile:
+		if s.unseen.Load() {
+			s.sys.expectWindow() // it is about to show, unless the app was started without
+		}
+	case s.hidden.Load():
+		s.unsure.Store(true) // once it shows
+	default:
+		if !s.opts.Remote { // the service knows that one attached
+			s.sys.expectWindow()
+		}
+		s.unsure.Store(true)
+		s.look(focusComes)
+	}
+	s.tellFront()
+}
+
+// look asks for the focus until the window has it, or was given left to.
+func (s *Shell) look(left time.Duration) {
+	s.later(focusLook, func() {
+		if !s.unsure.Load() || s.hidden.Load() {
+			return // an event said so
+		}
+		on := s.focused()
+		if left -= focusLook; !on && left > 0 {
+			s.look(left)
+			return
+		}
+		if !s.unsure.CompareAndSwap(true, false) {
+			return
+		}
+		s.setActive(on)
+		if now := s.focused(); now != on { // an event came in between
+			on = now
+			s.setActive(on)
+		}
+		if on {
+			s.cameToFront()
+		}
+	})
+}
+
+// inFront reports whether the user is at the window, and it can tell what there
+// is: with the disclaimer in the way it cannot. Safe from any goroutine.
+func (s *Shell) inFront() bool {
+	if s.opts.Mobile { // no window events there
+		return !s.hidden.Load() && !s.unseen.Load()
+	}
+	return s.active.Load() && !s.hidden.Load() && !s.unsure.Load() && !s.gated.Load()
+}
+
+// setActive is told whether the window has the focus.
+func (s *Shell) setActive(on bool) {
+	s.active.Store(on)
+	s.notes.away.set(!on)
+	s.tellFront()
+}
+
+// tellFront tells who shows the system notifications whether the window is in
+// front, once that is known, and has what waited for it shown (drain). Each time,
+// changed or not: a service that has just started does not know.
+func (s *Shell) tellFront() {
+	if s.toldFront() {
+		s.Redraw()
+	}
+}
+
+// toldFront is tellFront, but for what the window shows: it reports whether that
+// came to the front.
+func (s *Shell) toldFront() (came bool) {
+	s.frontMu.Lock()
+	defer s.frontMu.Unlock()
+	if (s.unsure.Load() || s.unseen.Load()) && !s.hidden.Load() {
+		return false
+	}
+	front := s.inFront()
+	was := s.front.Swap(front)
+	if !s.opts.Remote {
+		s.sys.setFront(front)
+	} else if b, ok := s.api.(interface{ SetFront(bool) }); ok {
+		b.SetFront(front)
+	}
+	return front && !was
+}
+
+// cameToFront has the system asked how the permissions stand, which the user
+// may have changed in its settings, and does what waited for one.
+func (s *Shell) cameToFront() {
+	s.onUI(s.env.ResumePermitted) // known already, when it changed in the background
+	s.env.RecheckPermissions()
 }
 
 // SetBackground updates the shell and service background visibility state.
 // Phone builds wire OS suspend/resume events here directly because phone
 // windows do not emit desktop hide/minimize events.
 func (s *Shell) SetBackground(hidden bool) { s.setBackground(hidden) }
+
+// Shown is told each time the app comes to the screen, with Options.Headless:
+// the first time after a start with nothing there is no resume.
+func (s *Shell) Shown() {
+	s.unseen.Store(false)
+	s.setBackground(false)
+}
 
 // setBackground passes the window's visibility to a service that adapts
 // to it (the real one does, the fake does not), and tells the pages that
@@ -448,12 +645,28 @@ func (s *Shell) setBackground(hidden bool) {
 	if hidden && s.env != nil && s.env.Look.Busy() {
 		s.onUI(s.env.Look.Stop) // a phone's window does not say that it is hidden
 	}
+	if s.opts.Mobile {
+		s.notes.away.set(hidden)
+	}
 	wasHidden := s.hidden.Swap(hidden)
 	if b, ok := s.api.(interface{ SetBackground(bool) }); ok {
 		b.SetBackground(hidden)
 	}
+	if s.focused != nil && !s.opts.Mobile {
+		if hidden && !wasHidden {
+			s.unsure.Store(true) // where it shows again, until an event says so
+		} else if !hidden && wasHidden && s.unsure.Load() {
+			s.look(focusComes)
+		}
+	}
+	s.tellFront()
 	if !hidden {
 		if wasHidden {
+			s.back.Store(true)
+			if s.opts.Mobile && s.env != nil {
+				s.env.CameToFront()
+				s.onUI(s.env.ResumePermitted) // the service looks anew itself
+			}
 			s.Redraw()
 		}
 		return
@@ -491,12 +704,29 @@ func (s *Shell) CommitUndo() { s.commit()() }
 
 // commit begins to commit what CommitUndo tells; wait waits for it.
 func (s *Shell) commit() (wait func()) {
+	s.mu.Lock()
+	if !s.isLeaving() {
+		close(s.leaving) // what fails from here on is seen by nobody
+	}
+	s.mu.Unlock()
 	s.env.FlushUndo()
 	s.env.FlushLook()
 	return func() {
 		end := time.Now().Add(undoWait)
 		s.env.WaitUndo(undoWait)
 		s.env.WaitLook(time.Until(end))
+		s.waitKept(keepWait)
+	}
+}
+
+// isLeaving reports whether the window goes for good. The system does not say
+// that it leaves the front then.
+func (s *Shell) isLeaving() bool {
+	select {
+	case <-s.leaving:
+		return true
+	default:
+		return false
 	}
 }
 
@@ -582,22 +812,20 @@ func (s *Shell) onChange(t app.Topic) {
 	case app.TopicStatus:
 		s.sbCapDirty.Store(true)
 	case app.TopicNotice:
-		ns := s.api.TakeNotices()
-		if len(ns) > 0 {
-			s.mu.Lock()
-			s.notices = append(s.notices, ns...)
-			s.mu.Unlock()
-		}
-		for _, n := range ns {
-			if n.System && !s.opts.Remote { // the service process notifies itself
-				// Core crashes and failed auto-updates reach the user while
-				// the window is hidden (docs/design.md §9); the toast above
-				// still shows when the window is visible.
-				s.systemNotice(n)
-			}
+		s.takeNotices()
+	case app.TopicMessages:
+		s.msgsDirty.Store(true)
+		if !s.opts.Remote {
+			s.sys.messagesChanged()
 		}
 	case app.TopicProcIcons:
 		s.env.ProcIcons.Changed()
+	case app.TopicPerms:
+		s.sys.permissionChanged()
+		if s.agents.any.Load() { // their time stands still as the system asks for one
+			s.listAsks()
+		}
+		s.onUI(s.env.ResumePermitted)
 	case app.TopicCapture:
 		s.sbCapDirty.Store(true)
 		if s.win != nil { // docs/capture.md §7.2: 窗口标题加「· 解密中」
@@ -641,7 +869,7 @@ func (s *Shell) onChange(t app.Topic) {
 				// Settings changed behind the settings page (an import, another
 				// window): follow the stored shortcut.
 				if shortcut != s.keys.get(model.ShortcutSystemProxy) {
-					if err := s.SetGlobalShortcut(shortcut); err != nil {
+					if err := s.RegisterGlobalShortcut(); err != nil {
 						log.Printf("lanflow: global shortcut: %v", err)
 					}
 				}
@@ -654,6 +882,17 @@ func (s *Shell) onChange(t app.Topic) {
 	if s.wants(t) {
 		s.redrawData()
 	}
+}
+
+// shows is env.Env.Shows.
+func (s *Shell) shows(p env.Page) bool {
+	shown, _ := s.shown.Load().(env.Page)
+	page, section, in := strings.Cut(string(p), "#")
+	if shown != env.Page(page) || !in {
+		return shown == env.Page(page)
+	}
+	set, ok := s.pageIfCreated(env.Settings).(*settings.Page)
+	return ok && set.Shown() == section
 }
 
 // wants reports whether a change of t rebuilds the page shown: the
@@ -691,19 +930,84 @@ func (s *Shell) post(fn func()) {
 // toast queues the notification n, shown on the next build (from any
 // goroutine).
 func (s *Shell) toast(t env.Note) {
+	q := queuedNote{Note: t}
+	if t.Level == env.Attention && (s.isLeaving() || !s.inFront()) {
+		q.kept = s.keepFailure(t)
+	}
 	s.mu.Lock()
-	s.toasts = append(s.toasts, t)
+	s.toasts = append(s.toasts, q)
 	s.mu.Unlock()
 	s.Redraw()
+}
+
+// queuedNote is a note of the window's own; kept is what 消息 has of it, nil for
+// nothing: its card goes as that opens.
+type queuedNote struct {
+	env.Note
+	kept *app.Notice
+}
+
+// keepWait is the longest quitting waits for the failures it still has to keep.
+const keepWait = 500 * time.Millisecond
+
+// keepFailure puts n in 消息: what the user started here failed once they had
+// left, and its card may go before they read it. Not when the window says a
+// moment later that it is in front: the user has just answered the system's
+// prompt, which had the focus.
+func (s *Shell) keepFailure(n env.Note) *app.Notice {
+	kept := app.NewNotice(app.EvActionFailed, n.Title, n.Detail)
+	kept.Raw, kept.At = n.Raw, time.Now()
+	s.mu.Lock()
+	s.keeping++
+	s.mu.Unlock()
+	s.goDo(func() {
+		defer func() {
+			s.mu.Lock()
+			s.keeping--
+			s.mu.Unlock()
+		}()
+		if !s.opts.Sync {
+			select {
+			case <-s.leaving:
+			case <-time.After(focusLag):
+			}
+		}
+		if !s.isLeaving() && s.inFront() {
+			return
+		}
+		if err := s.api.KeepMessage(kept); err != nil {
+			log.Printf("lanflow: keep the message of a failure: %v", err)
+		}
+	})
+	return &kept
+}
+
+// waitKept waits for keepFailure, most at most.
+func (s *Shell) waitKept(most time.Duration) {
+	for end := time.Now().Add(most); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		s.mu.Lock()
+		n := s.keeping
+		s.mu.Unlock()
+		if n == 0 {
+			return
+		}
+	}
 }
 
 // run is Env.Run: the job off the UI thread, its outcome as a toast.
 func (s *Shell) run(job func() error, okMsg string) {
 	do := func() {
 		err := job()
-		if err != nil {
+		switch {
+		case app.Told(err): // by a notice
+		case errors.Is(err, app.ErrAuthCanceled), errors.Is(err, app.ErrDelayTestsCancelled): // the user knows
+		case env.AsksFirst(err) && s.env.InFront(): // not from the tray, over no window
+			s.env.OnUI(func() { s.env.AskAgain(err, job, okMsg) })
+		case errors.Is(err, app.ErrLocalNetwork): // with the way to the system settings
+			s.env.ToastError(err)
+		case err != nil:
 			s.errorToast(err.Error(), "")
-		} else if okMsg != "" {
+		case okMsg != "":
 			s.toast(env.Note{Title: okMsg})
 		}
 		s.Redraw()
@@ -819,68 +1123,32 @@ func (s *Shell) NeedsQuitConfirm() bool {
 	return s.api.Status().SystemProxy
 }
 
-// HiddenToTray tells the user once ever that the app keeps running in the
-// tray (docs/design.md §9 「首次隐藏时显示一次说明」). A marker file in the
-// data directory remembers it across launches.
-func (s *Shell) HiddenToTray() {
-	if s.hiddenOnce {
-		return
+// takeNotices takes the notices of the service, for the window and for the
+// system, in their order however many call it at once: a withdrawal has to
+// come after what it withdraws.
+func (s *Shell) takeNotices() {
+	s.noticeMu.Lock()
+	defer s.noticeMu.Unlock()
+	ns := s.api.TakeNotices()
+	s.mu.Lock()
+	if len(ns) > 0 {
+		s.notices = app.StandingNotices(append(s.notices, ns...))
 	}
-	s.hiddenOnce = true
-	if s.hiddenFlag != "" {
-		if _, err := os.Stat(s.hiddenFlag); err == nil {
-			return // shown in an earlier run
+	for _, n := range ns {
+		if n.Resolved {
+			s.overNotices = append(s.overNotices, n)
 		}
-		if err := os.WriteFile(s.hiddenFlag, []byte("1\n"), 0o600); err != nil {
-			log.Printf("lanflow: tray notice marker: %v", err)
+	}
+	s.mu.Unlock()
+	if s.opts.Remote {
+		if slices.ContainsFunc(ns, func(n app.Notice) bool { return n.Event == app.EvAgentAsks }) {
+			s.listAsks()
 		}
+		return // the service process tells the system itself
 	}
-	where := i18n.T("通知区域")
-	if s.opts.Mac {
-		where = i18n.T("菜单栏")
+	for _, n := range ns {
+		s.sys.tell(n) // which does not wait for the system
 	}
-	if s.notify != nil {
-		s.notify(i18n.Tf("Lanflow 仍在%s运行", where), i18n.T("点击图标可打开窗口或退出"), nil)
-	}
-}
-
-// systemNotify shows a system notification through mygo; a click brings
-// the window up. Notifications need the running, packaged app, so failures
-// are only logged.
-func systemNotify(title, body string, onClick func()) {
-	if nativeNotify(title, body, onClick) {
-		return
-	}
-	n := mygo.NewNotification(mygo.NotificationOptions{Title: title, Body: body})
-	n.OnClick(func() {
-		if onClick != nil {
-			onClick()
-		}
-		n.Close()
-	})
-	go func() {
-		if err := n.Show(); err != nil {
-			log.Printf("lanflow: notification %q: %v", title, err)
-		}
-	}()
-}
-
-// systemNotice turns a service notice into a system notification.
-func (s *Shell) systemNotice(n app.Notice) {
-	if s.notify == nil {
-		return // before Attach (tests have no app)
-	}
-	title := firstNonEmpty(n.Title, n.Detail)
-	body := n.Detail
-	if title == body {
-		body = ""
-	}
-	s.notify(title, body, func() {
-		s.ShowWindow()
-		if n.Kind == "core-crash" {
-			s.post(func() { s.navigate(env.Logs, "") })
-		}
-	})
 }
 
 // followLook gives the app the appearance stored, unless the user chose
@@ -987,6 +1255,7 @@ func (s *Shell) setForm(form env.Form, nav env.Nav) {
 	s.phoneForm.Store(s.env.Phone)
 	// A phone's 活动 › 地图 shows 概览's map over the page behind it.
 	s.shown.Store(s.page)
+	s.moveMessages()
 }
 
 // View draws the whole window, laid out for its size now: a tablet turned,
@@ -1035,6 +1304,8 @@ func (s *Shell) View(c *ui.Context) {
 	s.shortcuts(c)
 	s.dialogs(c, st)
 	s.paletteDialog(c)
+	s.leaveDialog(c)
+	s.consentDialog(c)
 	// Android's back, as on a phone (phoneView): on 概览 it is left to the
 	// system, which leaves the app.
 	if env.BackShortcut(c, s.opts.Mobile && s.tabletCanBack()) {
@@ -1075,17 +1346,39 @@ func (s *Shell) tabletBack() {
 
 // drain runs what other goroutines queued: pending functions, toasts and
 // notices.
+//
+// While the window is not in front its notices wait: what needs the user is told
+// by the system (delivery), and as the user comes back it is one card, not all
+// that came meanwhile.
 func (s *Shell) drain(c *ui.Context) {
 	s.runPending()
+	front := s.inFront()
+	if s.win == nil && !s.opts.Mobile { // tests, without the window's events
+		front = c.WindowActive() && !s.hidden.Load() && !s.unsure.Load()
+	}
+	var notices []app.Notice
 	s.mu.Lock()
-	toasts, notices := s.toasts, s.notices
-	s.toasts, s.notices = nil, nil
+	toasts, over := s.toasts, s.overNotices
+	s.toasts, s.overNotices = nil, nil
+	if front {
+		notices, s.notices = s.notices, nil
+	}
 	s.mu.Unlock()
+	for _, n := range over {
+		s.notes.withdraw(n)
+	}
+	if front && (s.back.Swap(false) || !s.wasFront) {
+		s.openWith(c, notices, !s.began)
+		s.began, notices = true, nil
+	}
+	s.wasFront = front
 	for _, n := range notices {
 		s.handleNotice(c, n)
 	}
+	s.askCards(c)
+	s.serviceAway(c)
 	for _, tr := range toasts {
-		s.showToast(c, tr)
+		s.showNote(c, tr.Note, tr.kept)
 	}
 	if !s.recoveryHit {
 		s.recoveryHit = true
@@ -1093,6 +1386,21 @@ func (s *Shell) drain(c *ui.Context) {
 		if !s.opts.Mobile && s.api.Status().PendingRecovery {
 			s.recovery = true
 		}
+	}
+}
+
+// openWith shows what the user finds as the window comes to the front, of the
+// notices that came while it was not: one card at most (missedNotice), what is
+// in no list to be found later, what still goes on, and the question about the
+// system proxy.
+func (s *Shell) openWith(c *ui.Context, missed []app.Notice, first bool) {
+	for _, n := range missed {
+		if n.Record == app.RecordNone || n.Event == app.EvRecovery && s.api.Status().PendingRecovery {
+			s.handleNotice(c, n)
+		}
+	}
+	if n, ok := s.missedNotice(missed, first); ok {
+		s.handleNotice(c, n)
 	}
 }
 
@@ -1107,89 +1415,52 @@ func (s *Shell) runPending() {
 	}
 }
 
-// showToast shows n as a toast. A note whose merge key is showing replaces
-// that toast, which then counts the times it came (×2) and starts its time
-// anew, so a repeated message never piles up.
-func (s *Shell) showToast(c *ui.Context, n env.Note) {
-	key := n.MergeKey()
-	if s.noteCount == nil {
-		s.noteCount = map[string]int{}
+// showNote shows n, which tells notice unless that is nil.
+func (s *Shell) showNote(c *ui.Context, n env.Note, notice *app.Notice) {
+	if env.PhoneUI && s.env.Phone && n.Unasked && n.Level == env.News && c.FocusTakesText() {
+		return // not over what is being typed; the messages keep it
 	}
-	s.noteCount[key]++
-	if n.Over != nil {
-		s.noteCount[key] = 1 // 撤销 and deleted again
-		if s.undoToasts == nil {
-			s.undoToasts = map[string]func() bool{}
-		}
-		s.undoToasts[key] = n.Over
-	}
-	tt := ui.Toast{
-		ID: key, Title: n.Title, Timeout: n.Level.Timeout(),
-		Action: n.Action, OnAction: n.OnAction,
-		Data: noteLook{count: s.noteCount[key]},
-		OnClose: func() {
-			delete(s.noteCount, key)
-			delete(s.undoToasts, key)
-			if n.OnClose != nil {
-				n.OnClose()
-			}
-		},
-	}
-	if n.Level != env.Attention || n.Action != "" {
-		tt.Description = n.Detail
-	}
-	switch n.Level {
-	case env.Attention:
-		tt.Type = "error"
-	case env.News:
-		tt.Type = toastInfo
-	default:
-		tt.Type = toastSuccess
-	}
-	c.AddToast(tt)
+	s.notes.add(n, notice)
 }
 
+// handleNotice shows a notice of the service while the window is in front: not
+// where the page shown says it, nor one that is only kept. While 消息 is open,
+// what is kept there shows there alone.
 func (s *Shell) handleNotice(c *ui.Context, n app.Notice) {
-	switch n.Kind {
-	case "core-crash":
-		s.showToast(c, env.Note{Level: env.Attention, Title: firstNonEmpty(n.Title, i18n.T("Mihomo 内核意外退出")), Detail: n.Detail,
-			Action: i18n.T("查看日志"), OnAction: func() { s.navigate(env.Logs, "") }})
-	case "invalid-config":
-		nn := n
-		s.invalid, s.invalidOpen = &nn, true
-	case "recovery":
+	switch {
+	case n.Resolved:
+	case n.Event == app.EvAgentAsks: // askCards
+	case n.Event == app.EvRecovery:
 		s.recovery = !s.opts.Mobile
-	case "crash-report":
-		s.crashNotice()
-	case app.NoticeHelperReinstall:
-		s.helperNotice(c, n)
-	case "error":
-		s.errorToast(firstNonEmpty(n.Title, n.Detail), detailIf(n))
+	case n.Form == app.FormNone || n.Form == app.FormBadge:
+	case n.Form == app.FormCard && s.saidHere(n):
+	case s.messagesShown() && cardListed(n):
+	case n.Form == app.FormDialog: // content that did not work, which the user just asked for
+		s.invalid, s.invalidOpen = &n, true
 	default:
-		s.showToast(c, env.Note{Level: env.News, Title: firstNonEmpty(n.Title, n.Detail), Detail: detailIf(n)})
+		s.showNote(c, s.noticeNote(n), &n)
 	}
 }
 
-// helperNotice offers the reinstall the helper needs: with TUN on in a dialog,
-// as traffic goes unhandled until then, else in a toast.
-func (s *Shell) helperNotice(c *ui.Context, n app.Notice) {
-	if !s.api.Status().HelperReinstall {
-		return // done meanwhile
+// saidHere reports whether the page shown says the same as n. The connection
+// card of the overview has the reason why the VPN went down only when it is
+// left in an error: not when Lanflow finds it down as it opens, say.
+func (s *Shell) saidHere(n app.Notice) bool {
+	if !n.SaidOn(s.noticePlace()) {
+		return false
 	}
-	tun := s.api.Settings().TUN
-	reinstall := func() { env.ReinstallHelper(s.env, tun, nil) }
-	if tun {
-		reinstall()
-		return
-	}
-	s.showToast(c, env.Note{Level: env.Attention, Title: n.Title, Detail: n.Detail, Action: i18n.T("重新安装"), OnAction: reinstall})
+	return n.Event != app.EvVPNDown || env.ConnStateOf(s.env.API.Status(), s.env.Mobile) == env.ConnError
 }
 
-func detailIf(n app.Notice) string {
-	if n.Title == "" {
-		return ""
+// noticeText is all there is to read about n behind 「查看详情」.
+func noticeText(n app.Notice) string {
+	switch {
+	case n.Raw == "" || n.Raw == n.Detail:
+		return n.Detail
+	case n.Detail == "":
+		return n.Raw
 	}
-	return n.Detail
+	return n.Detail + "\n" + n.Raw
 }
 
 func firstNonEmpty(a ...string) string {

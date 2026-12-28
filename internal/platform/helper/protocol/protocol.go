@@ -22,8 +22,8 @@ import (
 // the user to reinstall the helper.
 //
 // It changes only when a request an older peer would accept means
-// something else. Additions (OpStage, Response.ConfigPath in helper 0.1.4)
-// keep it: the app already refuses a helper of another release
+// something else. Additions (OpStage, Response.ConfigPath in helper 0.1.4,
+// Response.Cores in 0.1.14) keep it: the app already refuses a helper of another release
 // (helper.Check compares the helper's version) and asks to reinstall it,
 // while status and stop, which the app needs to end a core an older helper
 // still runs, go on working across releases. An older helper answers an op
@@ -91,6 +91,14 @@ type Response struct {
 	Version  string `json:"version,omitempty"`
 	Protocol int    `json:"protocol,omitempty"`
 	CorePath string `json:"corePath,omitempty"`
+	// Cores are the helper's copies of the cores it may run, CorePath first.
+	// A helper that names them registers more without a restart
+	// (`lanflow-helper register`); one before 0.1.14 names none.
+	Cores []string `json:"cores,omitempty"`
+	// RunningCore is the one of Cores that runs, "" for none.
+	RunningCore string `json:"runningCore,omitempty"`
+	// DataDir is the data directory it serves (symlinks resolved).
+	DataDir string `json:"dataDir,omitempty"`
 	// Status fields.
 	Running   bool   `json:"running"`
 	ExitError string `json:"exitError,omitempty"`

@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"fmt"
 	"sync"
 	"testing"
 	"time"
@@ -37,7 +38,7 @@ func TestRecoveryPromptCannotBeDismissed(t *testing.T) {
 	if !tt.HasText("恢复为关闭") || !s.recovery {
 		t.Fatalf("a click outside closed the recovery prompt: %q", tt.Texts())
 	}
-	click(t, tt, "恢复为关闭")
+	answer(t, tt, "恢复为关闭")
 	tt.Frame()
 	tt.Frame()
 	if api.Status().PendingRecovery || tt.HasText("恢复为关闭") || s.recovery {
@@ -59,13 +60,14 @@ func TestRecoveryPromptReturnsWhenResolvingFails(t *testing.T) {
 	tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 	f.SetPendingRecovery(true)
 	tt.Frame()
-	click(t, tt, "恢复为关闭")
+	answer(t, tt, "恢复为关闭")
 	tt.Frame()
 	tt.Frame()
 	if !s.recovery || !tt.HasText("保持开启并启动内核") {
 		t.Fatalf("the prompt did not return after the failure: %q", tt.Texts())
 	}
-	if !tt.HasText("无法修改系统代理") {
+	// a card says so, the error's own text behind 查看详情
+	if !tt.HasText("系统代理没有恢复") || !tt.HasText("查看详情") {
 		t.Fatalf("the failure was not reported: %q", tt.Texts())
 	}
 }
@@ -83,7 +85,7 @@ func TestConfirmationsQueue(t *testing.T) {
 	if !tt.HasText("放弃修改？") || tt.HasText(i18n.T("退出后将关闭系统代理")) {
 		t.Fatalf("the first confirmation should still show: %q", tt.Texts())
 	}
-	click(t, tt, "放弃")
+	answer(t, tt, "放弃")
 	tt.Frame()
 	if len(got) != 1 || got[0] != "discard" {
 		t.Fatalf("answers %q, want the first confirmation's", got)
@@ -122,7 +124,7 @@ func TestAskFromAnotherGoroutine(t *testing.T) {
 	if !tt.HasText(i18n.T("退出后将关闭系统代理")) {
 		t.Fatalf("quit confirmation not shown: %q", tt.Texts())
 	}
-	click(t, tt, "退出")
+	answer(t, tt, "退出")
 	tt.Frame()
 	if !quit {
 		t.Fatal("quit did not run")
@@ -183,7 +185,7 @@ func TestAskQuitBeforeFirstFrame(t *testing.T) {
 	if !tt.HasText(i18n.T("退出后将关闭系统代理")) {
 		t.Fatalf("quit confirmation missing on first frame: %q", tt.Texts())
 	}
-	click(t, tt, "退出")
+	answer(t, tt, "退出")
 	tt.Frame()
 	if !quit {
 		t.Fatal("quit did not run")
@@ -227,5 +229,109 @@ func TestAskQuitCommitsFirst(t *testing.T) {
 	}
 	if !quit {
 		t.Fatal("does not quit")
+	}
+}
+
+// TestConfirmationAfterAnother: the next question starts anew, with the focus on
+// 取消, so that neither Enter nor the second click of a double one answers it.
+func TestConfirmationAfterAnother(t *testing.T) {
+	for _, queued := range []bool{true, false} { // else the first one's answer asks it
+		for _, first := range []bool{true, false} {
+			for _, second := range []bool{true, false} {
+				for _, how := range []string{"click", "keys", "double click"} {
+					t.Run(fmt.Sprintf("queued %v/danger %v, %v/%s", queued, first, second, how), func(t *testing.T) {
+						_, s, tt := newSketch(t)
+						page := ""
+						for _, a := range tt.AccessAll() {
+							if a.Role == ui.RoleMenuButton {
+								page = a.Name
+								break
+							}
+						}
+						has := func(name string) bool {
+							for _, a := range tt.AccessAll() {
+								if a.Focused {
+									return a.Name == name
+								}
+							}
+							return false
+						}
+						for range 30 {
+							if has(page) {
+								break
+							}
+							tt.Key(0, ui.KeyTab)
+							tt.Frame()
+						}
+						if page == "" || !has(page) {
+							t.Fatalf("nothing of the page has the focus, not %q", page)
+						}
+						var got []string
+						two := func() { s.ask("二？", "第二个", "移除", second, func() { got = append(got, "two") }) }
+						s.ask("一？", "第一个", "继续", first, func() {
+							got = append(got, "one")
+							if !queued {
+								two()
+							}
+						})
+						settle := func() {
+							for range 12 {
+								pass(tt, 50*time.Millisecond)
+							}
+							tt.Frame()
+						}
+						tt.Frame()
+						settle()
+						if queued {
+							two()
+							tt.Frame()
+						}
+						b, ok := tt.AccessByRole(ui.RoleButton, "继续")
+						if !ok {
+							t.Fatalf("no question: %q", tt.Texts())
+						}
+						x, y := b.Bounds.X+9, b.Bounds.Y+9
+						if how == "keys" {
+							tt.Key(0, ui.KeyTab)
+							tt.Key(0, ui.KeyEnter)
+						} else {
+							tt.ClickAt(x, y)
+						}
+						if how == "double click" {
+							pass(tt, 150*time.Millisecond)
+							tt.ClickAt(x, y)
+						}
+						settle()
+						if len(got) != 1 || !tt.HasText("第二个") {
+							t.Fatalf("answered %q: %q", got, tt.Texts())
+						}
+						if no, _ := tt.AccessByRole(ui.RoleButton, "取消"); !no.Focused {
+							t.Error("取消 does not have the focus")
+						}
+						tt.Key(0, ui.KeyEnter)
+						settle()
+						if len(got) != 1 || tt.HasText("第二个") {
+							t.Errorf("Enter answered %q: %q", got, tt.Texts())
+						}
+						if !has(page) {
+							t.Errorf("the focus is not back at %q", page)
+						}
+						// And 移除 does what it says once it was there to be read.
+						two()
+						tt.Frame()
+						settle()
+						click(t, tt, "移除")
+						tt.Frame()
+						if len(got) != 2 {
+							t.Errorf("移除 answered %q", got)
+						}
+						settle()
+						if !has(page) {
+							t.Errorf("after 移除 the focus is not back at %q", page)
+						}
+					})
+				}
+			}
+		}
 	}
 }

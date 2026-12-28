@@ -32,7 +32,13 @@ func TestImportCancelAndLateResult(t *testing.T) {
 	e, _ := testEnv(api)
 	p := New(e)
 	var held []func()
-	p.SetAsync(func(fn func()) { held = append(held, fn) }, nil)
+	e.RunThen = func(job func() error, done func(error)) {
+		if job == nil {
+			done(nil)
+			return
+		}
+		held = append(held, func() { done(job()) })
+	}
 	tt := ui.NewTester(p.View, 800, 600)
 	p.imp = importDialog{open: true, use: true, url: "https://example.com/sub", name: "迟到的"}
 	tt.Frame()

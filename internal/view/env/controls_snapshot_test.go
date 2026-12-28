@@ -140,7 +140,7 @@ func TestControlsSnapshot(t *testing.T) {
 		pref ui.Preferences
 	}{
 		{"desktop", env.FormDesktop, 760, 1720, ui.Preferences{}},
-		{"phone", env.FormPhone, 390, 2000, ui.Preferences{}},
+		{"phone", env.FormPhone, 390, 2200, ui.Preferences{}},
 		{"contrast", env.FormDesktop, 760, 1720, ui.Preferences{HighContrast: true}},
 	} {
 		for _, mode := range []string{"light", "dark"} {

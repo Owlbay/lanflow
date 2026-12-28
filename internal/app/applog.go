@@ -1,9 +1,10 @@
 package app
 
 import (
+	"errors"
+	"fmt"
 	"io"
 	"strconv"
-	"strings"
 
 	"lanflow/internal/applog"
 	"lanflow/internal/model"
@@ -29,6 +30,18 @@ func (s *Service) AppLogWriter() io.Writer { return s.alog.Writer() }
 
 // logOp records the outcome of an action.
 func (s *Service) logOp(what string, err error) {
+	if errors.Is(err, ErrAuthCanceled) {
+		s.alog.Infof("%s: canceled by the user", what)
+		return
+	}
+	if errors.Is(err, ErrAuthNeeded) || errors.Is(err, ErrNewKey) {
+		s.alog.Infof("%s: waits for the user: %v", what, err)
+		return
+	}
+	if raw := originalText(err); raw != "" {
+		s.alog.Errorf("%s: failed: %v (%s)", what, err, raw)
+		return
+	}
 	if err != nil {
 		s.alog.Errorf("%s: failed: %v", what, err)
 		return
@@ -36,24 +49,35 @@ func (s *Service) logOp(what string, err error) {
 	s.alog.Infof("%s: ok", what)
 }
 
-// logNotice records a notice as the user sees it.
-func (s *Service) logNotice(n Notice) {
-	msg := strings.TrimSpace(n.Title)
+// logNotice records a notice: what the user reads, then the original text.
+// Errors go to errors.jsonl too (docs/feedback-api.md); repeat says that
+// what n tells was reported there before, which is not done again.
+func (s *Service) logNotice(n Notice, repeat bool) {
+	msg := n.Title
 	if n.Detail != "" {
-		if msg != "" {
-			msg += " — "
-		}
-		msg += n.Detail
+		msg += " — " + n.Detail
 	}
-	switch n.Kind {
-	case "core-crash": // recorded in errors.jsonl by handleCrash, with the exit code
-		s.alog.Unrecorded(applog.Error, "notice [%s] %s", n.Kind, msg)
-	case "error", "invalid-config":
-		s.alog.Errorf("notice [%s] %s", n.Kind, msg)
-	case "recovery":
-		s.alog.Warnf("notice [%s] %s", n.Kind, msg)
+	if n.Raw != "" && n.Raw != n.Detail {
+		msg += " (" + n.Raw + ")"
+	}
+	if n.Count > 1 {
+		msg += fmt.Sprintf(" ×%d", n.Count)
+	}
+	failed := n.Level == NoticeFailed || n.Level == NoticeRecord && n.Raw != ""
+	switch n.Event {
+	case EvSubInvalid, EvDNSNotSet, EvApplyPartial: // of the others for attention, Raw is no error
+		failed = true
+	}
+	switch {
+	case n.Event == EvConnDown || n.Event == EvConnStuck || n.Event == EvVPNDown || n.Event == EvHelperSilent:
+		// recorded in errors.jsonl by handleCrash, with the exit code
+		s.alog.Unrecorded(applog.Error, "notice [%s] %s", n.Event, msg)
+	case failed && !repeat:
+		s.alog.Errorf("notice [%s] %s", n.Event, msg)
+	case failed, n.Level == NoticeAttention, n.Level == NoticeDecide:
+		s.alog.Warnf("notice [%s] %s", n.Event, msg)
 	default:
-		s.alog.Infof("notice [%s] %s", n.Kind, msg)
+		s.alog.Infof("notice [%s] %s", n.Event, msg)
 	}
 }
 

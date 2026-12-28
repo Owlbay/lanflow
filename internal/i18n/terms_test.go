@@ -12,6 +12,7 @@ import (
 var shownAs = map[string]string{
 	"允许局域网": "允许局域网连接",
 	"跳过":    "自定义跳过", // capture_check.go: the filter's field
+	"位置":    "定位",    // what Windows calls the permission
 }
 
 var (

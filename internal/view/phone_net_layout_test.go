@@ -2,6 +2,7 @@ package view
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -167,5 +168,79 @@ func TestPhoneDNSWithKeyboard(t *testing.T) {
 				inside("answer", a.Bounds, 12)
 			})
 		}
+	}
+}
+
+// exitAPI is the fake whose exits, the direct one and the proxy's, have
+// that address.
+type exitAPI struct {
+	*fake.Fake
+	ip string
+}
+
+func (a exitAPI) You() *model.EndpointInfo {
+	y := a.Fake.You()
+	y.IP = a.ip
+	return y
+}
+
+func (a exitAPI) ExitRoutes() []model.ExitRoute {
+	r := a.Fake.ExitRoutes()
+	for i := range r {
+		r[i].Exit.Exit.IP = a.ip
+	}
+	return r
+}
+
+// TestExitAddressWhole: an exit's address is whole on one line, at every text
+// scale; only a long IPv6 takes two, broken after a colon, which are copied
+// as one address.
+func TestExitAddressWhole(t *testing.T) {
+	const longIPv4 = "208.208.208.208"
+	for _, form := range []struct {
+		w, h   int
+		mobile bool
+	}{{360, 3000, true}, {390, 3000, true}, {820, 3000, true}, {MinWidth, 3000, false}} {
+		for _, scale := range []float32{1, 1.3, 2, 3} {
+			for _, ip := range []string{longIPv4, "2001:db8::1", longIPv6} {
+				s := New(exitAPI{fake.NewInstant(), ip}, Options{Mac: !form.mobile, Mobile: form.mobile, Sync: true})
+				t.Cleanup(s.Close)
+				tt := newSketchTester(t, s.View, form.w, form.h)
+				tt.SetPreferences(ui.Preferences{TextScale: scale})
+				s.navigate(env.Net, "")
+				settleFrames(tt)
+				where := fmt.Sprintf("%d wide, scale %v", form.w, scale)
+				halves := []string{"2408:8207:78a1:3c50:", "9d4e:b7a2:5f13:c8e6"}
+				found := 0
+				for _, e := range layoutOf(tt) {
+					if e.text != ip && !(ip == longIPv6 && slices.Contains(halves, e.text)) || e.size < 13 {
+						continue
+					}
+					found++
+					if lines := e.box.H / (e.size * 1.7); e.cut || lines > 1 || e.box.X+e.box.W > float32(form.w) {
+						t.Errorf("%s: %q cut (%v) or on %.1f lines: %+v, size %v", where, e.text, e.cut, lines, e.box, e.size)
+					}
+				}
+				if found < 2 {
+					t.Errorf("%s: %q is on %d cards: %q", where, ip, found, tt.Texts())
+				}
+			}
+		}
+	}
+
+	s := New(exitAPI{fake.NewInstant(), longIPv6}, Options{Mobile: true, Sync: true})
+	t.Cleanup(s.Close)
+	tt := ui.NewTester(s.View, 390, 3000)
+	s.navigate(env.Net, "")
+	settleFrames(tt)
+	r, ok := tt.Find("2408:8207:78a1:3c50:")
+	if !ok {
+		t.Fatalf("no first line: %q", tt.Texts())
+	}
+	tt.ClickAt(r.X+20, r.Y+r.H/2)
+	tt.Key(ui.Cmd, ui.KeyA)
+	tt.Key(ui.Cmd, ui.KeyC)
+	if got := tt.Clipboard(); got != longIPv6 {
+		t.Errorf("copied %q", got)
 	}
 }

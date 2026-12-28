@@ -149,3 +149,13 @@ func TestReadCacheLookupIPBounded(t *testing.T) {
 		t.Fatal("reset() should clear LookupIP LRU state")
 	}
 }
+
+// TestKeychainGivenDropsCaches: once the user has allowed the keychain the next
+// read has the links and passwords it opened.
+func TestKeychainGivenDropsCaches(t *testing.T) {
+	for _, topic := range []app.Topic{app.TopicPerms, app.TopicStatus, app.TopicSettings, app.TopicSubs, app.TopicProxies} {
+		if !slices.Contains(actionTopics["RequestPermissions"], topic) {
+			t.Errorf("RequestPermissions leaves %v cached", topic)
+		}
+	}
+}

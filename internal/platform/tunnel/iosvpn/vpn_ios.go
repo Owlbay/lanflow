@@ -12,14 +12,26 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"golang.org/x/sys/unix"
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/platform/plugin"
 )
+
+// pluginID is the plugin of the VPN (ios/mygo-plugin.json).
+const pluginID = "lanflowtunnel"
 
 // stopTimeout bounds how long Stop waits for the system to report the VPN
 // down.
 const stopTimeout = 5 * time.Second
+
+// The states of the configuration (VPN.State).
+const (
+	StateNone = "none"
+	StateOff  = "off" // another VPN has its place
+	StateOn   = "on"
+)
 
 // VPN is the packet tunnel as a core.Runner: Start hands the config over
 // and starts the VPN, whose extension runs the core. It is also a
@@ -27,8 +39,6 @@ const stopTimeout = 5 * time.Second
 // descriptor is only known there) and a core.Adopter (the VPN outlives the
 // app, which may find it running when it starts again).
 type VPN struct {
-	plugin *mygo.NativePlugin
-
 	wireOnce sync.Once
 	mu       sync.Mutex
 	status   string        // the last status the system reported
@@ -41,7 +51,6 @@ type VPN struct {
 // New returns the VPN.
 func New() *VPN {
 	return &VPN{
-		plugin:  mygo.Native("lanflowtunnel"),
 		changed: make(chan struct{}),
 		exited:  make(chan error, 1),
 	}
@@ -51,6 +60,8 @@ var (
 	_ core.Runner       = (*VPN)(nil)
 	_ core.ConfigStager = (*VPN)(nil)
 	_ core.Adopter      = (*VPN)(nil)
+	_ core.ConfigKeeper = (*VPN)(nil)
+	_ core.TUNKeeper    = (*VPN)(nil)
 )
 
 // Paths returns the core's paths in the App Group container.
@@ -74,8 +85,26 @@ func (v *VPN) ControllerAddress() string {
 
 func (v *VPN) wire() {
 	v.wireOnce.Do(func() {
-		v.plugin.On("status", v.onStatus)
+		plugin.On(pluginID, "status", v.onStatus)
+		// The extension only speaks while the app is not in front: it has the
+		// language that was chosen last by then.
+		mygo.Power.OnSuspend(func() {
+			if p, err := v.Paths(); err == nil {
+				_ = handNotices(p)
+			}
+		})
 	})
+}
+
+// SetEndNotices has the extension notify the user of how the VPN ends, or not,
+// at once: one that is up reads it only as it ends.
+func (v *VPN) SetEndNotices(on bool) {
+	if endNoticesOff.Swap(!on) == !on {
+		return // handed over with the config, and as the app is suspended
+	}
+	if p, err := v.Paths(); err == nil {
+		_ = handNotices(p)
+	}
 }
 
 type statusEvent struct {
@@ -105,21 +134,40 @@ func (v *VPN) onStatus(data []byte) {
 	}
 }
 
-// exitError explains a VPN that went down by itself; mu is held.
-func (v *VPN) exitError(reason string) error {
-	var log string
-	if p, err := v.Paths(); err == nil {
-		log = tail(filepath.Join(p.Home, logName), 20)
+// exitError explains a VPN that went down by itself, of which iOS says said.
+func (v *VPN) exitError(said string) error {
+	p, err := v.Paths()
+	if err != nil {
+		return wentDown(said, "")
 	}
-	switch {
-	case reason != "" && log != "":
-		return errors.New(i18n.Tf("系统 VPN 已断开（%s），最近日志：\n%s", reason, log))
-	case reason != "":
-		return errors.New(i18n.Tf("系统 VPN 已断开（%s）", reason))
-	case log != "":
-		return errors.New(i18n.Tf("系统 VPN 已断开，最近日志：\n%s", log))
+	e, ok := takeEnd(p)
+	return exitOf(e, ok, said, lastLog(p))
+}
+
+// lastLog is what the end of the core's log says of an exit.
+func lastLog(p Paths) string { return tail(filepath.Join(p.Home, logName), 20) }
+
+// LastEnd is how the VPN ended that this run of the app finds down, as
+// tunnel.LastEnd has it.
+func (v *VPN) LastEnd() error {
+	p, err := v.Paths()
+	if err != nil {
+		return nil
 	}
-	return i18n.Error("系统 VPN 已断开")
+	var boot time.Time
+	if tv, err := unix.SysctlTimeval("kern.boottime"); err == nil {
+		boot = time.Unix(tv.Unix())
+	}
+	return lastEnd(p, boot, func() string { return lastLog(p) })
+}
+
+// call calls method of the plugin.
+func call(ctx context.Context, method string, args, reply any) error {
+	err := plugin.Call(ctx, pluginID, method, args, reply)
+	if ne := (*mygo.NativeError)(nil); errors.As(err, &ne) {
+		return coded(ne.Code, err)
+	}
+	return err
 }
 
 // askStatus asks the system for the VPN's status.
@@ -127,7 +175,7 @@ func (v *VPN) askStatus(ctx context.Context) (string, error) {
 	var r struct {
 		Status string `json:"status"`
 	}
-	err := v.plugin.Call(ctx, "status", nil, &r)
+	err := call(ctx, "status", nil, &r)
 	return r.Status, err
 }
 
@@ -173,6 +221,38 @@ func (v *VPN) waitDown(ctx context.Context) error {
 	}
 }
 
+// State says how the configuration of the VPN stands in the system: StateNone,
+// StateOff or StateOn. It makes and changes none.
+func (v *VPN) State(ctx context.Context) (string, error) {
+	var r struct {
+		State string `json:"state"`
+	}
+	err := call(ctx, "state", nil, &r)
+	return r.State, err
+}
+
+// Ask makes the configuration where there is none, for which iOS asks the
+// user, and reports whether it is there now. iOS does not take the prompt
+// back: Ask waits for the answer whatever becomes of ctx.
+func (v *VPN) Ask(ctx context.Context) (bool, error) {
+	var r struct {
+		Allowed bool `json:"allowed"`
+	}
+	err := call(context.WithoutCancel(ctx), "allow", nil, &r)
+	return r.Allowed, err
+}
+
+// Enable enables the configuration where another VPN has its place.
+func (v *VPN) Enable(ctx context.Context) error {
+	return call(ctx, "enable", nil, nil)
+}
+
+// OpenSettings opens Lanflow's page in the system settings: iOS has no way to
+// the one of the VPNs.
+func (v *VPN) OpenSettings(ctx context.Context) error {
+	return call(ctx, "settings", nil, nil)
+}
+
 // Start hands the config over and starts the VPN. A VPN still up from an
 // earlier run of the app is stopped first, so the core runs this config.
 func (v *VPN) Start(ctx context.Context, spec core.Spec) error {
@@ -192,14 +272,18 @@ func (v *VPN) Start(ctx context.Context, spec core.Spec) error {
 			return err
 		}
 	}
+	takeEnd(p) // of a run before: this one may fail before it has one
 	v.mu.Lock()
 	v.active, v.stopping = true, false
 	v.exited = make(chan error, 1)
 	v.mu.Unlock()
-	if err := v.plugin.Call(ctx, "start", nil, nil); err != nil {
+	if err := call(ctx, "start", nil, nil); err != nil {
 		v.mu.Lock()
 		v.active = false
 		v.mu.Unlock()
+		if errors.Is(err, core.ErrVPNMissing) {
+			return err
+		}
 		return fmt.Errorf(i18n.T("无法启动系统 VPN：%w"), err)
 	}
 	return nil
@@ -216,13 +300,19 @@ func (v *VPN) Stop(ctx context.Context) error {
 		v.active = false
 		v.mu.Unlock()
 	}()
-	if err := v.plugin.Call(ctx, "stop", nil, nil); err != nil {
+	if err := call(ctx, "stop", nil, nil); err != nil {
 		return fmt.Errorf(i18n.T("无法停止系统 VPN：%w"), err)
 	}
 	if _, err := v.queryStatus(ctx); err != nil {
 		return nil // the system knows no VPN of ours: nothing runs
 	}
-	return v.waitDown(ctx)
+	if err := v.waitDown(ctx); err != nil {
+		return err
+	}
+	if p, err := v.Paths(); err == nil {
+		takeEnd(p) // however it went: nothing to tell when the app opens again
+	}
+	return nil
 }
 
 func (v *VPN) Running() bool {
@@ -256,7 +346,7 @@ func (v *VPN) StageConfig(ctx context.Context, spec core.Spec) (string, error) {
 	var reply struct {
 		Data string `json:"data"`
 	}
-	if err := v.plugin.Call(ctx, "message", map[string]string{"data": `{"op":"stage"}`}, &reply); err != nil {
+	if err := call(ctx, "message", map[string]string{"data": `{"op":"stage"}`}, &reply); err != nil {
 		return "", fmt.Errorf(i18n.T("系统 VPN 未能接收配置：%w"), err)
 	}
 	var r struct {
@@ -289,6 +379,18 @@ func (v *VPN) Adopt(ctx context.Context, _ core.Spec) error {
 	v.mu.Unlock()
 	return nil
 }
+
+// KeptConfig returns the config that the extension runs.
+func (v *VPN) KeptConfig(spec core.Spec) ([]byte, error) {
+	p, err := v.Paths()
+	if err != nil {
+		return nil, err
+	}
+	return kept(p, spec.WorkDir)
+}
+
+// KeepsTUN implements core.TUNKeeper.
+func (v *VPN) KeepsTUN(runs, next []byte) bool { return KeepsTUN(runs, next) }
 
 // Release forgets the VPN without stopping it.
 func (v *VPN) Release() {

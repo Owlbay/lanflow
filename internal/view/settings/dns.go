@@ -105,16 +105,16 @@ func (p *Page) applyDNS() {
 		return
 	}
 	d := p.dns.toSettings()
-	p.applying = true
-	e.Then(func() error { return e.API.ApplyDNS(d) }, func(err error) {
-		p.applying = false
+	e.WithKey(env.KeyWork{Name: "dns", Do: func() error { return e.API.ApplyDNS(d) }, Busy: p.setApplying, Done: func(err error) {
 		if err != nil {
-			e.Toast(err.Error(), true)
+			e.Failed(i18n.T("DNS 设置没有生效"), err)
 			return
 		}
 		p.dnsLoaded = d
-	})
+	}})
 }
+
+func (p *Page) setApplying(on bool) { p.applying = on }
 
 // dnsFollowMsg is the banner of 跟随订阅: whose dns section the
 // read-only fields show.
@@ -154,11 +154,10 @@ func (p *Page) dnsTab(c *ui.Context, t *ui.Theme) {
 	ui.Column(c.Key(p.dnsSession)).Gap(env.Sizes(c).CardGap).Children(func() {
 		e.Kit.Section(c, "", "", func() {
 			p.sourceRow(c, i18n.T("DNS 设置来源"), &f.takeOver, false)
-			if !take {
-				// docs/design.md:536: the banner names the subscription whose
-				// dns section the read-only fields show.
-				p.sectionBanner(c, "info", dnsFollowMsg(eff, subName), nil)
-			} else {
+			// docs/design.md:536: the banner names the subscription whose
+			// dns section the read-only fields show.
+			p.sectionBanner(c.Key("follow"), !take, "info", dnsFollowMsg(eff, subName), nil)
+			if take {
 				e.Kit.Row(c, i18n.T("以下设置整体替换订阅中的 DNS 设置"), "", func() {
 					button(i18n.T("使用推荐设置"), func() {
 						*f = dnsFormFrom(recommendedDNS)
@@ -248,9 +247,7 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 				p.dnsSession++
 			}
 		})
-		if ro {
-			e.Kit.Banner(c, "info", dnsFollowMsg(eff, currentSubName(e)), nil)
-		}
+		env.BannerSlot(c.Key("follow"), ro, env.BannerPlace{Gap: env.Sizes(c).CardGap}, "info", dnsFollowMsg(eff, currentSubName(e)), nil)
 		e.Kit.Section(c, i18n.T("解析"), "", func() {
 			p.phoneChoiceRow(c, i18n.T("模式"), i18n.T("Fake-IP 响应更快；真实 IP 兼容性更好"), modeOpts[view.mode], modeOpts, ro, func(v string) {
 				f.mode = 0
@@ -279,7 +276,7 @@ func (p *Page) dnsPhone(c *ui.Context, t *ui.Theme) {
 				value = i18n.Tn(n, "%d 条", n)
 			}
 			if p.navRow(c, i18n.T("自定义 hosts"), "", value) {
-				opts := []func(*phoneSub){multiline, placeholderOpt("router.lan 192.168.1.1")}
+				opts := []func(*phoneSub){multiline, placeholderOpt("router.lan 192.168.1.1"), doneOpt(i18n.T("更新"))}
 				if ro {
 					opts = append(opts, readOnly)
 				}
@@ -338,7 +335,7 @@ func (p *Page) kvRows(c *ui.Context, key string, kvs *[]model.KV, keyHint, value
 }
 
 func (p *Page) hostsDialog(c *ui.Context) {
-	linesDialog(c, &p.hosts, i18n.T("自定义 hosts"), i18n.T("自定义 hosts"), i18n.T("每行一条：域名，空格，IP 或另一个域名。例如 router.lan 192.168.1.1"), i18n.T("完成"), func() {
+	linesDialog(c, &p.hosts, i18n.T("自定义 hosts"), i18n.T("自定义 hosts"), i18n.T("每行一条：域名，空格，IP 或另一个域名。例如 router.lan 192.168.1.1"), i18n.T("更新"), func() {
 		p.dns.hosts = parseHosts(p.hosts.text)
 	}, nil)
 }

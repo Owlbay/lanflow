@@ -172,24 +172,14 @@ func (p *Page) removeSite(url, name string) {
 func (p *Page) addDialog(c *ui.Context) {
 	env.Dialog(c, &p.addOpen, env.DialogOptions{
 		Title:   i18n.T("添加网站"),
-		Width:   380,
 		Unsaved: p.addName != "" || p.addURL != "https://",
 		OK:      &env.Btn{Label: i18n.T("添加"), OnClick: p.addSite},
+		Enter:   true,
 	}, func() {
-		ui.Column(c.Key(p.addSession)).Gap(12).Children(func() {
-			field := func(label, err string, v *string) ui.Element {
-				var in ui.Element
-				ui.Column(c.Key(label)).Gap(6).Children(func() {
-					env.Text(c, env.TextCaption, label).TextColor(env.Tokens(c).Muted)
-					in = env.Input(c, v, err).Label(label)
-					if in.Submitted() {
-						p.addSite()
-					}
-				})
-				return in
-			}
-			field(i18n.T("名称"), "", &p.addName).Placeholder(i18n.T("留空则用域名")).AutoFocus()
-			env.AddressKeys(field(i18n.T("地址"), p.addErr, &p.addURL)).Placeholder("https://www.netflix.com").Font("monospace")
+		env.RowGroup(c.Key(p.addSession), func() {
+			env.RowInput(c, &p.addName, env.RowInputOptions{Label: i18n.T("名称"), Placeholder: i18n.T("留空则用域名")})
+			in := env.RowInput(c, &p.addURL, env.RowInputOptions{Label: i18n.T("地址"), Placeholder: "https://www.netflix.com", Err: p.addErr})
+			env.AddressKeys(in).Font("monospace")
 		})
 	}, nil)
 }
@@ -197,6 +187,7 @@ func (p *Page) addDialog(c *ui.Context) {
 func (p *Page) addSite() {
 	e := p.e
 	name, url := strings.TrimSpace(p.addName), strings.TrimSpace(p.addURL)
+	p.addErr = ""
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") || hostOf(url) == "" {
 		p.addErr = i18n.T("请输入以 http:// 或 https:// 开头的网址")
 		return
@@ -213,7 +204,7 @@ func (p *Page) addSite() {
 	p.addOpen = false
 	// A site being deleted goes first, so that it can be added again.
 	e.FlushUndo()
-	e.Run(func() error {
+	e.Try(i18n.T("网站没有添加"), func() error {
 		return app.EditSettings(e.API, func(s *model.Settings) {
 			for _, x := range s.Sites {
 				if x.URL == url {
@@ -222,5 +213,5 @@ func (p *Page) addSite() {
 			}
 			s.Sites = append(s.Sites, model.Site{Name: name, URL: url})
 		})
-	}, "")
+	}, nil)
 }

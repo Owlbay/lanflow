@@ -1,7 +1,6 @@
 package settings
 
 import (
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -22,6 +21,7 @@ import (
 type tsBuiltinDialog struct {
 	open    bool
 	session int
+	keyBusy bool // the auth key is being saved
 	form    tsBuiltinForm
 	key     string // the auth key being typed; never filled from the keychain
 	keyN    int    // bumps the key field's own key, so that it clears
@@ -116,7 +116,7 @@ func (p *Page) tailscaleBuiltinRow(c *ui.Context, s model.Settings, st model.Sta
 		}
 		configButton(c, label, func() {
 			p.tsBuiltin.form = tsBuiltinFormFrom(s.TailscaleBuiltin)
-			p.tsBuiltin.key = ""
+			p.tsBuiltin.key, p.tsBuiltin.keyBusy = "", false
 			p.tsBuiltin.session++
 			p.tsBuiltin.open = true
 		})
@@ -126,18 +126,13 @@ func (p *Page) tailscaleBuiltinRow(c *ui.Context, s model.Settings, st model.Sta
 	})
 }
 
-// tsAuthKeyHint says of the Auth key where it is kept: a phone's store has
-// another name on each system, so there it goes without one.
+// tsAuthKeyHint says of the Auth key where it is kept.
 func tsAuthKeyHint(e *env.Env, set bool) string {
 	switch {
-	case e.Mobile && set:
+	case !e.Windows && set:
 		return i18n.T("已设置；保存在本机的安全存储中。已登录时不生效")
-	case e.Mobile:
+	case !e.Windows:
 		return i18n.T("可选，代替浏览器登录；在 Tailscale 管理后台生成，保存在本机的安全存储中。已登录时不生效")
-	case e.Mac && set:
-		return i18n.T("已设置；保存在系统钥匙串中。已登录时不生效")
-	case e.Mac:
-		return i18n.T("可选，代替浏览器登录；在 Tailscale 管理后台生成，保存在系统钥匙串中。已登录时不生效")
 	case set:
 		return i18n.T("已设置；保存在系统凭据管理器中。已登录时不生效")
 	}
@@ -149,84 +144,89 @@ func (p *Page) tailscaleBuiltinDialog(c *ui.Context, s model.Settings, st model.
 	if !d.open {
 		return
 	}
-	e, k := p.e, env.Tokens(c)
-	next, errs := d.form.apply(s.TailscaleBuiltin)
+	e := p.e
+	_, errs := d.form.apply(s.TailscaleBuiltin)
 	b := st.Tailscale.Builtin
 	keySet := e.API.TailscaleAuthKeySet()
 	typed := strings.TrimSpace(d.key)
-	saveKey := func() {
+	// saved is done once the key is; it stays in its row until then.
+	saveKey := func(saved func()) {
 		if typed == "" {
+			saved()
 			return
 		}
-		d.key = ""
-		d.keyN++
-		e.Run(func() error { return e.API.SetTailscaleAuthKey(typed) }, i18n.T("Auth key 已保存"))
+		session := d.session
+		e.WithKey(env.KeyWork{Name: "ts-key", Do: func() error { return e.API.SetTailscaleAuthKey(typed) }, Busy: func(on bool) { d.keyBusy = on },
+			Done: func(err error) {
+				if err != nil {
+					e.Failed(i18n.T("Auth key 没有保存"), err)
+					return
+				}
+				if d.session == session { // the dialog as it was
+					d.key = ""
+					d.keyN++
+					saved()
+				}
+			}})
 	}
 	save := func() {
-		saveKey() // typed, and its own 保存 not pressed
-		d.open = false
-		if d.form != tsBuiltinFormFrom(s.TailscaleBuiltin) {
-			s.TailscaleBuiltin = next
-			p.save(s, i18n.T("内置 Tailscale 配置已保存"), nil)
+		if len(errs) > 0 { // each on its row
+			return
 		}
+		saveKey(func() { // typed, and its own 保存 not pressed
+			d.open = false
+			s := p.current()
+			if d.form != tsBuiltinFormFrom(s.TailscaleBuiltin) {
+				s.TailscaleBuiltin, _ = d.form.apply(s.TailscaleBuiltin)
+				p.save(s, i18n.T("内置 Tailscale 配置已保存"), nil)
+			}
+		})
 	}
-	field := func(key string, text *string, label, hint, ph, errMsg string) (in ui.Element) {
-		labeled(c, label, hint, func() { in = env.Input(c.Key(key), text, errMsg).Placeholder(ph).Label(label) })
+	field := func(text *string, label, placeholder, note, err string) (in ui.Element) {
+		env.RowGroup(c, func() {
+			in = env.RowInput(c, text, env.RowInputOptions{Label: label, Placeholder: placeholder, Err: err}).Autocorrect(false).Capitalize(ui.CapitalizeNone)
+		}, env.RowGroupOptions{Note: note})
 		return in
 	}
-	env.Dialog(c.Key("tailscale-builtin"), &d.open, env.DialogOptions{Title: i18n.T("内置 Tailscale"), Width: 640,
+	env.Dialog(c.Key("tailscale-builtin"), &d.open, env.DialogOptions{Title: i18n.T("内置 Tailscale"),
 		Unsaved: typed != "" || d.form != tsBuiltinFormFrom(s.TailscaleBuiltin),
-		OK:      &env.Btn{Label: i18n.T("保存"), Disabled: len(errs) > 0 || p.saving, OnClick: save}}, func() {
-		ui.Column(c.Key(d.session)).Gap(16).Children(func() {
-			dialogNote(c, i18n.T("只有经过 Lanflow 的流量能访问 tailnet；别的设备无法经 tailnet 访问本机，Taildrop 和 Tailscale SSH 不可用。退出 Lanflow 即断开；Tailscale App 运行时内置节点会暂停。"))
-			if s.TailscaleBuiltin.Enabled {
-				if txt := tsBuiltinStateText(b); txt != "" {
-					env.Text(c, env.TextBody, txt)
-				}
+		OK:      &env.Btn{Label: i18n.T("保存"), Busy: d.keyBusy, Disabled: p.saving, OnClick: save}}, func() {
+		dialogNote(c, i18n.T("只有经过 Lanflow 的流量能访问 tailnet；别的设备无法经 tailnet 访问本机，Taildrop 和 Tailscale SSH 不可用。退出 Lanflow 即断开；Tailscale App 运行时内置节点会暂停。"))
+		if state := tsBuiltinStateText(b); s.TailscaleBuiltin.Enabled && state != "" {
+			env.RowGroup(c.Key("state"), func() {
+				env.RowOf(c, "state").Children(func() { env.Text(c, env.TextBody, state).Shrink(1).MinWidth(0) })
 				if u := b.LoginURL; b.State == model.TSStateNeedsLogin && u != "" {
-					ui.Row(c).Gap(8).AlignItems(ui.Center).Children(func() {
-						env.Text(c, env.TextCaption, u).Font("monospace").TextColor(k.Muted).Shrink(1).MinWidth(0)
-						env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("在浏览器中登录"), OnClick: func() { _ = mygo.Shell.OpenExternal(u) }})
-					})
+					env.RowAction(c, env.Btn{Label: i18n.T("在浏览器中登录"), OnClick: func() { _ = mygo.Shell.OpenExternal(u) }}, env.RowResult{Text: u})
 				}
-				if b.Error != "" {
-					errorText(c, b.Error)
-				}
-			}
-			fieldColumns(c, func() {
-				field("tsb-host", &d.form.hostname, i18n.T("设备名"), i18n.T("在 tailnet 中显示的名字；留空为「本机名-lanflow」"), b.Hostname, errs["host"])
-				field("tsb-exit", &d.form.exitNode, i18n.T("出口节点"), i18n.T("可选：tailnet IP、设备名或 auto:any；只用于自定义规则中指向 LANFLOW-TAILSCALE 的流量"), "", errs["exit"])
-			}, func() {
-				env.AddressKeys(field("tsb-control", &d.form.controlURL, i18n.T("控制服务器"), i18n.T("可选：Headscale 等自建控制服务器的地址；留空使用 Tailscale 官方"), "https://controlplane.tailscale.com", errs["control"]))
-				dialogSwitch(c, "tsb-routes", i18n.T("接受子网路由"), i18n.T("网段和拆分 DNS 域名在「Tailscale 兼容 › 配置…」中填写"), &d.form.acceptRoutes)
 			})
-			labeled(c, i18n.T("Auth key"), tsAuthKeyHint(e, keySet), func() {
-				ui.Row(c.Key("tsb-key-" + strconv.Itoa(d.keyN))).Gap(8).AlignItems(ui.Center).Children(func() {
-					ph := "tskey-auth-…"
-					if keySet {
-						ph = "••••••••"
-					}
-					ui.Box(c).Grow(1).Basis(0).MinWidth(0).Children(func() {
-						if env.Input(c.Key("tsb-key"), &d.key, "").Password().Placeholder(ph).Label(i18n.T("Auth key")).Submitted() {
-							saveKey()
-						}
-					})
-					env.Button(c.Key("tsb-key-save"), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("保存"), Disabled: typed == "", OnClick: saveKey}).Description(i18n.T("Auth key"))
-					if keySet {
-						env.Button(c.Key("tsb-key-clear"), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("清除"), OnClick: func() {
-							e.Run(func() error { return e.API.SetTailscaleAuthKey("") }, i18n.T("Auth key 已清除"))
-						}})
-					}
-				})
-			})
-		})
-	}, func() {
-		if s.TailscaleBuiltin.Enabled || b.LoginName != "" {
-			env.Button(c.Key("tsb-logout"), env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("退出登录…"), OnClick: func() {
-				e.Confirm(i18n.T("退出内置 Tailscale 的登录？"), i18n.T("再次使用需要重新登录。原来的设备仍留在 tailnet 管理后台，可在那里删除。"), i18n.T("退出登录"), true, func() {
-					e.Run(e.API.LogoutTailscale, i18n.T("已退出内置 Tailscale 的登录"))
-				})
-			}})
 		}
-	})
+		if s.TailscaleBuiltin.Enabled && b.Error != "" {
+			errorText(c.Key("error"), b.Error)
+		}
+		ui.Column(c.Key(d.session)).Gap(12).Children(func() {
+			field(&d.form.hostname, i18n.T("设备名"), b.Hostname, i18n.T("在 tailnet 中显示的名字；留空为「本机名-lanflow」"), errs["host"])
+			env.AddressKeys(field(&d.form.controlURL, i18n.T("控制服务器"), "https://controlplane.tailscale.com", i18n.T("可选：Headscale 等自建控制服务器的地址；留空使用 Tailscale 官方"), errs["control"]))
+			field(&d.form.exitNode, i18n.T("出口节点"), "", i18n.T("可选：tailnet IP、设备名或 auto:any；只用于自定义规则中指向 LANFLOW-TAILSCALE 的流量"), errs["exit"])
+			env.RowGroup(c, func() {
+				env.RowSwitch(c, i18n.T("接受子网路由"), i18n.T("网段和拆分 DNS 域名在「Tailscale 兼容 › 配置…」中填写"), &d.form.acceptRoutes)
+			})
+			env.RowGroup(c, func() {
+				secretRow(c, i18n.T("Auth key"), "tskey-auth-…", d.keyN, &d.key, keySet, func() { saveKey(func() {}) })
+				if keySet || p.lost(model.UnreadableTailscale) {
+					env.RowAction(c, env.Btn{Label: i18n.T("清除 Auth key"), OnClick: func() {
+						e.WithKey(env.KeyWork{Name: "ts-key", Do: func() error { return e.API.SetTailscaleAuthKey("") }, Failed: i18n.T("Auth key 没有清除")})
+					}})
+				}
+			}, env.RowGroupOptions{Note: tsAuthKeyHint(e, keySet)})
+		})
+		if s.TailscaleBuiltin.Enabled || b.LoginName != "" {
+			env.RowGroup(c.Key("logout"), func() {
+				env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("退出登录…"), OnClick: func() {
+					e.Confirm(i18n.T("退出内置 Tailscale 的登录？"), i18n.T("再次使用需要重新登录。原来的设备仍留在 tailnet 管理后台，可在那里删除。"), i18n.T("退出登录"), true, func() {
+						e.WithKey(env.KeyWork{Do: e.API.LogoutTailscale, Done: e.Ended(i18n.T("没能退出内置 Tailscale 的登录"), p.sayAway(i18n.T("已退出内置 Tailscale 的登录")))})
+					})
+				}})
+			})
+		}
+	}, nil)
 }

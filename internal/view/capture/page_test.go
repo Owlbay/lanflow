@@ -249,6 +249,31 @@ func TestAppNoteByPlatform(t *testing.T) {
 	}
 }
 
+// The first-run explanation speaks of the system proxy where there is one.
+func TestIntroByPlatform(t *testing.T) {
+	const quic = "系统代理模式下 HTTP/3（QUIC）不经过代理，看不到。"
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		arg := ""
+		api := fake.NewInstant()
+		set := api.CaptureStatus().Settings
+		set.Acknowledged = false
+		if err := api.SaveCaptureSettings(set); err != nil {
+			t.Fatal(err)
+		}
+		e, _ := testEnv(api, &arg)
+		e.SetForm(form)
+		p := New(e)
+		p.edit(set)
+		texts := strings.Join(newTester(p.View, 390, 2000).Texts(), "\n")
+		if !strings.Contains(texts, "证书固定的应用") {
+			t.Fatalf("%v: no explanation: %q", form, texts)
+		}
+		if got := strings.Contains(texts, "• "+quic); got != (form == env.FormDesktop) || !got && strings.Contains(texts, "系统代理") {
+			t.Errorf("%v: %q", form, texts)
+		}
+	}
+}
+
 func TestStatusText(t *testing.T) {
 	st := model.CaptureStatus{Enabled: true, Domains: 2, Apps: 1, Until: time.Now().Add(90 * time.Second)}
 	if got := StatusText(st); !strings.HasPrefix(got, "解密中 · 2 个主机 · 1 个程序 · 剩余 01:") {
@@ -396,7 +421,7 @@ func TestBodySearchUIAndLeftoverBanner(t *testing.T) {
 	if err := tt.Click("清理旧证书"); err != nil {
 		t.Fatal(err)
 	}
-	tt.Frame()
+	tt.Advance(time.Second) // the banner closes
 	if len(api.CaptureLeftoverRoots()) != 0 || tt.HasText("清理旧证书") {
 		t.Fatalf("leftover roots not cleared: %v", api.CaptureLeftoverRoots())
 	}
@@ -414,6 +439,7 @@ func TestBodySearchUIAndLeftoverBanner(t *testing.T) {
 	if !tt.HasText("正文搜索“octocat”：命中 2 条记录（同时保留地址匹配项）。") || !tt.HasText("api.github.com") {
 		t.Fatalf("body search results not shown: %q", tt.Texts())
 	}
+	tt.Advance(time.Second) // the banner opens
 	if err := tt.Click("清除正文搜索"); err != nil {
 		t.Fatal(err)
 	}
@@ -489,5 +515,19 @@ func TestRowButtonName(t *testing.T) {
 	}
 	if page != 1 || rows < 2 {
 		t.Errorf("%d named 更多, %d 更多操作", page, rows)
+	}
+}
+
+// TestALPNOfNone: a client that offers no protocol leaves no empty brackets.
+func TestALPNOfNone(t *testing.T) {
+	arg := ""
+	e, _ := testEnv(fake.NewInstant(), &arg)
+	p := New(e)
+	for offered, want := range map[string]string{"": "h2", "h2 http/1.1": "h2（客户端提供 h2, http/1.1）"} {
+		d := model.CaptureFlowDetail{TLS: model.CaptureTLS{Version: "TLS 1.3", ALPN: "h2", ClientALPN: strings.Fields(offered)}}
+		tt := ui.NewTester(func(c *ui.Context) { p.summary(c, d) }, 800, 600)
+		if !slices.Contains(tt.Texts(), want) {
+			t.Errorf("offered %q: no %q in %q", offered, want, tt.Texts())
+		}
 	}
 }

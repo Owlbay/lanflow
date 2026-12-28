@@ -427,7 +427,11 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, k *env.TokenSet, colors map[
 		lw, lh := pt.MeasureText(0, label)
 		sub := ""
 		if b.H >= lh*2+2 {
-			sub = topoSub(n, tp.byTotal == 1)
+			var short string
+			sub, short = topoSub(n, tp.byTotal == 1)
+			if tp.elided(pt, sub, maxW, sizes.sub, 400, false) != sub {
+				sub = short
+			}
 		}
 		y := b.Y + (b.H-lh)/2
 		var sw, sh float32
@@ -463,12 +467,14 @@ func (tp *topology) draw(pt *ui.Painter, r ui.Rect, k *env.TokenSet, colors map[
 	}
 }
 
-// topoSub is the second line of a node: its connections and traffic.
-func topoSub(n Node, byTotal bool) string {
+// topoSub is the second line of a node: its connections and traffic, and the
+// traffic alone for where there is no room for both.
+func topoSub(n Node, byTotal bool) (full, short string) {
+	short = env.FmtSpeed(n.UpSpeed + n.DownSpeed)
 	if byTotal {
-		return i18n.Tn(n.Count, "%d 个连接 · %s", n.Count, env.FmtBytes(n.Upload+n.Download))
+		short = env.FmtBytes(n.Upload + n.Download)
 	}
-	return i18n.Tn(n.Count, "%d 个连接 · %s", n.Count, env.FmtSpeed(n.UpSpeed+n.DownSpeed))
+	return i18n.Tn(n.Count, "%d 个连接 · %s", n.Count, short), short
 }
 
 // topoStats is the tooltip's figures.
@@ -482,7 +488,8 @@ func topoDescription(g *Graph) string {
 	b.WriteString(i18n.Tn(len(g.Paths), "%d 个连接的流向，从来源经进程、规则、代理组、节点到目标。", len(g.Paths)))
 	var nodes []string
 	for _, ni := range g.Columns[ColNode] {
-		nodes = append(nodes, g.Nodes[ni].Label)
+		n := g.Nodes[ni]
+		nodes = append(nodes, i18n.Tn(n.Count, "%s · %d 个连接", n.Label, n.Count))
 	}
 	if len(nodes) > 0 {
 		b.WriteString(i18n.Tf("节点：%s", strings.Join(nodes, i18n.T("、"))))

@@ -52,6 +52,35 @@ func readRootStopped(dataDir string, now time.Time) time.Time {
 	return when
 }
 
+// helperCoreEnds is how long a core that ends with its helper may hold the
+// port after: the helper stops answering first and then gives the core up to
+// 2*service.StopGrace. Plus a margin.
+const helperCoreEnds = 12 * time.Second
+
+// helperWent notes that the helper is gone, and a core it ran about to be.
+func (s *Service) helperWent() {
+	d := s.helperCoreEnds
+	if d <= 0 {
+		d = helperCoreEnds
+	}
+	s.portOursUntil.Store(time.Now().Add(d).UnixNano())
+}
+
+// staysHeld reports whether the port has a listener that is no core of ours:
+// one that ends with the helper (helperWent) is waited for.
+func (s *Service) staysHeld(ctx context.Context, listening func() bool) bool {
+	for listening() {
+		if ctx.Err() != nil || time.Now().UnixNano() >= s.portOursUntil.Load() {
+			return true
+		}
+		select {
+		case <-ctx.Done():
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	return false
+}
+
 var errPortListening = errors.New("proxy port has a listener")
 
 const (
@@ -138,13 +167,18 @@ func (s *Service) waitStartPortCtx(ctx context.Context, set model.Settings, help
 	if prev != model.CoreRunning && s.d.portInUse(set.MixedPort, set.AllowLAN) {
 		// A core of ours the previous run left may hold it (takeover.go).
 		s.stopStray()
+		if s.foundVPN() { // as one whose core did not answer when the app opened
+			if err := s.stopFoundVPNLocked(set); err != nil {
+				return err
+			}
+		}
 		busy := s.d.portInUse(set.MixedPort, set.AllowLAN)
 		if busy && set.TUN && helperOK && runtime.GOOS == "darwin" {
 			// The probe runs as this user; a root core binds over the
 			// TIME_WAIT sockets that make it fail, so only a real listener
 			// is a conflict. (Should launchLocked fall back to a plain
 			// proxy because another TUN runs, the core logs the bind error.)
-			if s.d.portListening != nil && s.d.portListening(set.MixedPort) {
+			if s.d.portListening != nil && s.staysHeld(ctx, func() bool { return s.d.portListening(set.MixedPort) }) {
 				return s.portTaken(set.MixedPort)
 			}
 		} else if busy {
@@ -156,10 +190,16 @@ func (s *Service) waitStartPortCtx(ctx context.Context, set model.Settings, help
 			s.mu.Unlock()
 			s.alog.Infof("waiting up to %v for proxy port %d to become reusable", timeout.Round(time.Second), set.MixedPort)
 			if timeout > portWaitShort {
-				s.notify(Notice{Kind: "toast", Title: i18n.T("正在等待系统释放代理端口"),
-					Detail: i18n.Tf("TUN 模式下的连接刚关闭，系统要再占用端口 %d 最多约 %d 秒。", set.MixedPort, int(timeout.Round(time.Second)/time.Second))})
+				s.Raise(NewNotice(EvPortWait, i18n.T("正在等待端口释放"), ""))
 			}
-			err := s.d.waitPortFree(ctx, set.MixedPort, set.AllowLAN, timeout)
+			var err error
+			s.staysHeld(ctx, func() bool {
+				if err = nil; s.d.portInUse(set.MixedPort, set.AllowLAN) {
+					err = s.d.waitPortFree(ctx, set.MixedPort, set.AllowLAN, timeout)
+				}
+				return errors.Is(err, errPortListening)
+			})
+			s.Settle(UntilPortFree)
 			if errors.Is(err, errPortListening) {
 				return s.portTaken(set.MixedPort)
 			}

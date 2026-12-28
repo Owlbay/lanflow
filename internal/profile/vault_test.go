@@ -5,8 +5,10 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -40,15 +42,15 @@ func TestVaultSealOpenBasics(t *testing.T) {
 	const secret = "https://sub.example.com/api/v1/client/subscribe?token=super-secret-token"
 
 	// Empty stays empty.
-	if got, err := v.SealString(aad, ""); err != nil || got != "" {
-		t.Fatalf("SealString empty = (%q, %v)", got, err)
+	if got, err := v.SealString(aad, ""); err != nil || got != (Stored{}) {
+		t.Fatalf("SealString empty = (%q, %v)", got.text, err)
 	}
-	if got, err := v.OpenString(aad, ""); err != nil || got != "" {
+	if got, err := v.OpenString(aad, Stored{}); err != nil || got != "" {
 		t.Fatalf("OpenString empty = (%q, %v)", got, err)
 	}
 
 	// Plaintext passes through OpenString for legacy migration.
-	if got, err := v.OpenString(aad, secret); err != nil || got != secret {
+	if got, err := v.OpenString(aad, Stored{secret}); err != nil || got != secret {
 		t.Fatalf("OpenString legacy plaintext = (%q, %v)", got, err)
 	}
 
@@ -57,17 +59,17 @@ func TestVaultSealOpenBasics(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !IsSealed(sealed) {
-		t.Fatalf("sealed lacks prefix: %q", sealed)
+	if !sealed.Sealed() {
+		t.Fatalf("sealed lacks prefix: %q", sealed.text)
 	}
-	if strings.Contains(sealed, secret) {
-		t.Fatalf("sealed contains plaintext: %q", sealed)
+	if strings.Contains(sealed.text, secret) {
+		t.Fatalf("sealed contains plaintext: %q", sealed.text)
 	}
 
 	// Idempotent if already sealed.
-	again, err := v.SealString(aad, sealed)
+	again, err := v.SealString(aad, sealed.text)
 	if err != nil || again != sealed {
-		t.Fatalf("idempotent SealString = (%q, %v), want %q", again, err, sealed)
+		t.Fatalf("idempotent SealString = (%q, %v), want %q", again.text, err, sealed.text)
 	}
 
 	opened, err := v.OpenString(aad, sealed)
@@ -86,22 +88,99 @@ func TestVaultSealOpenBasics(t *testing.T) {
 	}
 
 	// Tampered ciphertext fails authentication.
-	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(sealed, SealedPrefix))
+	raw, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(sealed.text, SealedPrefix))
 	if err != nil {
 		t.Fatal(err)
 	}
 	raw[len(raw)-1] ^= 0x01
-	tampered := SealedPrefix + base64.StdEncoding.EncodeToString(raw)
+	tampered := Stored{SealedPrefix + base64.StdEncoding.EncodeToString(raw)}
 	if _, err := v.OpenString(aad, tampered); !errors.Is(err, ErrVaultDecrypt) {
 		t.Fatalf("tampered ciphertext err = %v, want ErrVaultDecrypt", err)
 	}
 
 	// Truncated / bad base64 fails cleanly.
-	if _, err := v.OpenString(aad, SealedPrefix+"!!!not-base64!!!"); !errors.Is(err, ErrVaultDecrypt) {
+	if _, err := v.OpenString(aad, Stored{SealedPrefix + "!!!not-base64!!!"}); !errors.Is(err, ErrVaultDecrypt) {
 		t.Fatalf("bad base64 err = %v, want ErrVaultDecrypt", err)
 	}
-	if _, err := v.OpenString(aad, SealedPrefix+base64.StdEncoding.EncodeToString([]byte("short"))); !errors.Is(err, ErrVaultDecrypt) {
+	if _, err := v.OpenString(aad, Stored{SealedPrefix + base64.StdEncoding.EncodeToString([]byte("short"))}); !errors.Is(err, ErrVaultDecrypt) {
 		t.Fatalf("short payload err = %v, want ErrVaultDecrypt", err)
+	}
+}
+
+// A Stored is not a string, however it is written, and does not print what
+// it holds: nothing can take the ciphertext for the value itself.
+func TestStoredIsNoString(t *testing.T) {
+	typ, str := reflect.TypeFor[Stored](), reflect.TypeFor[string]()
+	if typ.AssignableTo(str) || typ.ConvertibleTo(str) || typ.ConvertibleTo(reflect.TypeFor[[]byte]()) {
+		t.Fatal("Stored converts to a string")
+	}
+	sealed, err := testVault(t).SealString("aad", "secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, f := range []string{"%s", "%v", "%+v", "%#v", "%q"} {
+		if got := fmt.Sprintf(f, sealed); strings.Contains(got, SealedPrefix) {
+			t.Errorf("%s prints the ciphertext: %s", f, got)
+		}
+	}
+	// In the file it is the plain JSON string it always was.
+	data, err := json.Marshal(sealed)
+	if err != nil || string(data) != `"`+sealed.text+`"` {
+		t.Fatalf("JSON = %s, %v", data, err)
+	}
+	var back Stored
+	if err := json.Unmarshal(data, &back); err != nil || back != sealed {
+		t.Fatalf("read back = %q, %v", back.text, err)
+	}
+}
+
+// The files keep the names and values of the model's JSON: what an older
+// version wrote is read, and what this one writes an older one reads.
+func TestDiskFormatUnchanged(t *testing.T) {
+	node := model.ManualNode{
+		ID: "n1", Name: "n", Type: model.ProxyTypeSS, Server: "s", Port: 1, Password: "1", UUID: "2", Token: "3",
+		AuthStr: "4", SSOptsPassword: "5", ObfsPassword: "6", RealityShortID: "7",
+	}
+	spec := model.AggregateSpec{Version: model.AggregateSpecVersion, Sources: []model.AggregateSource{
+		{ID: "a", Kind: model.AggSourceURL, URL: "u"}, {ID: "b", Kind: model.AggSourceLinks, Links: "l"},
+		{ID: "c", Kind: model.AggSourceYAML, YAML: "y"}}}
+	entry := indexEntry{ID: "x", Name: "x", Source: "url", URL: "u"}
+	s := &store{locked: lockedFields{}, sealed: map[string]Stored{}, sealedBefore: map[string]Stored{}}
+	nodes, err := s.sealManualNodes([]model.ManualNode{node, {ID: "n2"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	entries, err := s.sealIndexEntries([]indexEntry{entry, {ID: "y"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	disk, err := sealAggregateSpec(nil, "x", spec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct{ got, want any }{
+		{nodes, []model.ManualNode{node, {ID: "n2"}}}, {entries, []indexEntry{entry, {ID: "y"}}}, {disk, spec},
+	} {
+		var maps [2]any
+		for i, v := range []any{c.got, c.want} {
+			data, err := json.Marshal(v)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := json.Unmarshal(data, &maps[i]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if !reflect.DeepEqual(maps[0], maps[1]) {
+			t.Errorf("%T on the disk:\n%v\nwant\n%v", c.got, maps[0], maps[1])
+		}
+	}
+	back, err := s.openManualNodes(nodes)
+	if err != nil || !reflect.DeepEqual(back[0], node) {
+		t.Errorf("read back = %+v, %v", back, err)
+	}
+	if got, err := openAggregateSpec(nil, "x", disk); err != nil || !reflect.DeepEqual(got, spec) {
+		t.Errorf("read back = %+v, %v", got, err)
 	}
 }
 
@@ -364,17 +443,17 @@ func TestStoreVaultWrongKeyAndTamperedCiphertextFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var diskSpec model.AggregateSpec
-	if err := json.Unmarshal(rawAgg, &diskSpec); err != nil {
+	var disk diskSpec
+	if err := json.Unmarshal(rawAgg, &disk); err != nil {
 		t.Fatal(err)
 	}
-	ctBytes, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(diskSpec.Sources[0].URL, SealedPrefix))
+	ctBytes, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(disk.Sources[0].URL.text, SealedPrefix))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ctBytes[len(ctBytes)-1] ^= 0xFF
-	diskSpec.Sources[0].URL = SealedPrefix + base64.StdEncoding.EncodeToString(ctBytes)
-	tamperedAgg, _ := json.MarshalIndent(diskSpec, "", "  ")
+	disk.Sources[0].URL = Stored{SealedPrefix + base64.StdEncoding.EncodeToString(ctBytes)}
+	tamperedAgg, _ := json.MarshalIndent(disk, "", "  ")
 	if err := os.WriteFile(aggPath, tamperedAgg, 0o600); err != nil {
 		t.Fatal(err)
 	}
@@ -388,21 +467,121 @@ func TestStoreVaultWrongKeyAndTamperedCiphertextFail(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var diskIdx fileIndex
+	var diskIdx diskIndex
 	if err := json.Unmarshal(rawIdx, &diskIdx); err != nil {
 		t.Fatal(err)
 	}
-	idxCT, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(diskIdx.Subscriptions[0].URL, SealedPrefix))
+	idxCT, err := base64.StdEncoding.DecodeString(strings.TrimPrefix(diskIdx.Subscriptions[0].URL.text, SealedPrefix))
 	if err != nil {
 		t.Fatal(err)
 	}
 	idxCT[len(idxCT)-1] ^= 0xFF
-	diskIdx.Subscriptions[0].URL = SealedPrefix + base64.StdEncoding.EncodeToString(idxCT)
+	diskIdx.Subscriptions[0].URL = Stored{SealedPrefix + base64.StdEncoding.EncodeToString(idxCT)}
 	tamperedIdx, _ := json.MarshalIndent(diskIdx, "", "  ")
 	if err := os.WriteFile(idxPath, tamperedIdx, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := OpenWithVault(dir, v1); !errors.Is(err, ErrVaultDecrypt) {
 		t.Fatalf("tampered profiles.json err = %v, want ErrVaultDecrypt", err)
+	}
+}
+
+// TestReseal goes by what each file has on the disk: one in the clear is
+// sealed, and one that is not in the clear, or damaged, is not touched.
+func TestReseal(t *testing.T) {
+	v := testVault(t)
+	files := func(agg string) map[string]string {
+		return map[string]string{
+			indexFile: "https://sub.example.com/PLAIN", manualNodesFile: "node-PLAIN",
+			filepath.Join(profilesDir, agg+".aggregate.json"): "https://agg.example.com/PLAIN",
+		}
+	}
+	fill := func(t *testing.T, s *Store) (agg string) {
+		t.Helper()
+		if _, err := s.Put(model.Subscription{Name: "s", Source: "url", URL: "https://sub.example.com/PLAIN"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := s.SetManualNodes([]model.ManualNode{{Name: "n", Type: model.ProxyTypeTrojan, Server: "s", Port: 1, Password: "node-PLAIN"}}); err != nil {
+			t.Fatal(err)
+		}
+		sub, err := s.Put(model.Subscription{Name: "a", Source: model.SourceAggregate})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SetAggregateSpec(sub.ID, model.AggregateSpec{Version: model.AggregateSpecVersion,
+			Sources: []model.AggregateSource{{ID: "1", Kind: model.AggSourceURL, URL: "https://agg.example.com/PLAIN"}}}); err != nil {
+			t.Fatal(err)
+		}
+		return sub.ID
+	}
+	read := func(t *testing.T, path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	for i := range 3 { // each file alone in the clear
+		dir := t.TempDir()
+		s, err := Open(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		agg := fill(t, s)
+		plain := map[string]string{}
+		for f := range files(agg) {
+			plain[f] = read(t, filepath.Join(dir, f))
+		}
+		if err := s.SetVault(v); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Reseal(); err != nil {
+			t.Fatal(err)
+		}
+		for f, secret := range files(agg) {
+			if got := read(t, filepath.Join(dir, f)); strings.Contains(got, secret) || !strings.Contains(got, SealedPrefix) {
+				t.Fatalf("%s: %s", f, got)
+			}
+		}
+		only := []string{indexFile, manualNodesFile, filepath.Join(profilesDir, agg+".aggregate.json")}[i]
+		if err := os.WriteFile(filepath.Join(dir, only), []byte(plain[only]), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		before := map[string]string{}
+		for f := range files(agg) {
+			before[f] = read(t, filepath.Join(dir, f))
+		}
+		if s, err = OpenWithVault(dir, v); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.Reseal(); err != nil {
+			t.Fatal(err)
+		}
+		for f, secret := range files(agg) {
+			got := read(t, filepath.Join(dir, f))
+			if strings.Contains(got, secret) {
+				t.Errorf("%s stays in the clear", f)
+			}
+			if (got != before[f]) != (f == only) { // a new nonce shows a write
+				t.Errorf("only %s was in the clear; %s written: %v", only, f, got != before[f])
+			}
+		}
+		if spec, ok := s.AggregateSpec(agg); !ok || spec.Sources[0].URL != "https://agg.example.com/PLAIN" {
+			t.Errorf("aggregate = %+v", spec)
+		}
+	}
+
+	dir := t.TempDir()
+	s, err := OpenWithVault(dir, v)
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, profilesDir, fill(t, s)+".aggregate.json")
+	if err := os.WriteFile(path, []byte(`{"sources":[{"url":"PLAIN"`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Reseal(); err != nil || !strings.HasSuffix(read(t, path), `"PLAIN"`) {
+		t.Errorf("a damaged file: %v, %q", err, read(t, path))
 	}
 }

@@ -350,7 +350,6 @@ func init() {
 			"数据：%s":                   "Data: %s",
 			"暂无记录":                    "No records",
 			"更多服务":                    "More Services",
-			"名单":                      "Lists",
 			"更新失败（%s）":                "Update failed (%s)",
 			"有效观测":                    "Valid",
 			"未下载":                     "Not downloaded",

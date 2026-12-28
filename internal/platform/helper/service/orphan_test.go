@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -53,11 +54,18 @@ func TestReapOrphan(t *testing.T) {
 		pidFile string // content; "" = no file
 		proc    fakeProcs
 		want    []syscall.Signal
+		stays   bool
 	}{
 		{name: "no pid file", proc: fakeProcs{pid: 700, exe: core, alive: true}},
 		{name: "garbage in the pid file", pidFile: "not a pid\n", proc: fakeProcs{pid: 700, exe: core, alive: true}},
 		{name: "pid 1 is never touched", pidFile: "1\n", proc: fakeProcs{pid: 1, exe: core, alive: true}},
 		{name: "the core is gone", pidFile: "700\n", proc: fakeProcs{pid: 700, exe: core}},
+		// One registered beside the first, whether the config still names it
+		// or not.
+		{name: "a registered core stops too", pidFile: "700\n",
+			proc: fakeProcs{pid: 700, exe: core + "-" + strings.Repeat("a1", 32), alive: true, endsOn: syscall.SIGINT},
+			want: []syscall.Signal{syscall.SIGINT}},
+		{name: "a name that only begins like a core", pidFile: "700\n", proc: fakeProcs{pid: 700, exe: core + "-other", alive: true}},
 		// After a reboot the number belongs to something else.
 		{name: "the pid is another program now", pidFile: "700\n", proc: fakeProcs{pid: 700, exe: "/usr/sbin/sshd", alive: true}},
 		// Review item 4: the previous helper died and left its core.
@@ -70,6 +78,10 @@ func TestReapOrphan(t *testing.T) {
 		{name: "the pid changes hands during the grace period", pidFile: "700\n",
 			proc: fakeProcs{pid: 700, exe: core, alive: true, reuseOn: syscall.SIGINT},
 			want: []syscall.Signal{syscall.SIGINT}},
+		// The next one has to know of it.
+		{name: "nothing ends it", pidFile: "700\n",
+			proc: fakeProcs{pid: 700, exe: core, alive: true},
+			want: []syscall.Signal{syscall.SIGINT, syscall.SIGKILL}, stays: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "core.pid")
@@ -79,12 +91,14 @@ func TestReapOrphan(t *testing.T) {
 				}
 			}
 			f := tc.proc
-			reapOrphan(path, core, f.procs(), t.Logf)
+			if err := reapOrphan(path, registry{coreBin: core}.managed, f.procs(), t.Logf); (err != nil) != tc.stays {
+				t.Errorf("err = %v", err)
+			}
 			if !slices.Equal(f.signals, tc.want) {
 				t.Fatalf("signals = %v, want %v", f.signals, tc.want)
 			}
-			if _, err := os.Lstat(path); !errors.Is(err, os.ErrNotExist) {
-				t.Fatalf("pid file left behind: %v", err)
+			if _, err := os.Lstat(path); (err == nil) != tc.stays {
+				t.Fatalf("pid file: %v", err)
 			}
 		})
 	}

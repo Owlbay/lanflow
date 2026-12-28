@@ -12,6 +12,8 @@ func init() {
 			// internal/locate/direct.go
 			"找不到物理网卡，无法实测本机出口：%v":    "No physical network interface found; your own exit was not measured: %v",
 			"无法绑定物理网卡 %s，未实测本机出口：%v": "Could not bind to the physical interface %s; your own exit was not measured: %v",
+			"找不到物理网卡，无法实测本机出口":       "No physical network interface found; your own exit was not measured",
+			"获取本机出口信息失败：%v":          "Fetching your own exit failed: %v",
 			"经物理网卡 %s 获取本机出口信息失败：%v": "Fetching your own exit over the physical interface %s failed: %v",
 		}
 	})

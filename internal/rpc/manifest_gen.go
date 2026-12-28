@@ -37,23 +37,24 @@ var apiMethods = []Method{
 	{Name: "ConfigDir", Results: []string{"string"}, Level: LevelRead},
 	{Name: "LogDir", Results: []string{"string"}, Level: LevelRead},
 	{Name: "OnChange", Params: []Param{{Name: "fn", Type: "func(Topic)"}}, Results: []string{"func()"}, Level: LevelRead, Doc: "OnChange registers fn, called from any goroutine after state changes. Calls are coalesced; fn must be quick (e.g. schedule Window.Update)."},
-	{Name: "StartCore", Error: true, Level: LevelWrite},
+	{Name: "RetryNotice", Params: []Param{{Name: "ev", Type: "EventID"}, {Name: "subject", Type: "string"}}, Error: true, Level: LevelUI, Doc: "RetryNotice does again what the standing notice of ev about subject says failed (重试), for those no other action retries: the system DNS, the coexistence layers, the data bundle. nil when it is over; an error a notice told again is Told."},
+	{Name: "StartCore", Error: true, Level: LevelWrite, Doc: "StartCore starts the core, for a user who asks to connect: on a phone it returns an AuthError, with nothing done, while the VPN has yet to be allowed. So it does while the core needs a password that the keychain does not give before the user allows it (Status.NeedsKeychain)."},
 	{Name: "StopCore", Error: true, Level: LevelWrite, Doc: "also turns the system proxy off if Lanflow set it"},
 	{Name: "RestartCore", Error: true, Level: LevelWrite},
 	{Name: "CancelStart", Error: true, Level: LevelWrite, Doc: "CancelStart gives up the start or restart of the core in progress and returns at once; without one it does nothing. The StartCore or RestartCore given up returns nil once everything it did is undone: Status() says CoreStopped with no error, and the system proxy Lanflow set is off. A StartCore called after CancelStart is not affected."},
 	{Name: "SetSystemProxy", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "on starts the core first if needed"},
-	{Name: "SetTUN", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "SetTUN requires the helper and returns ErrHelperRequired without it. Until it returns, Status().TUNChanging says where it takes TUN, and another call returns ErrTUNChanging at once."},
+	{Name: "SetTUN", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "SetTUN requires the helper, installed and of this version, and returns an AuthError without it. Until it returns, Status().TUNChanging says where it takes TUN, and another call returns ErrTUNChanging at once. So does one that turns it on while the helper is being installed or removed, the user's answer included (PermissionStatus.Waiting)."},
 	{Name: "TUNHelperInstalled", Results: []string{"bool"}, Level: LevelRead},
-	{Name: "InstallTUNHelper", Error: true, Level: LevelDanger, Doc: "prompts for administrator rights"},
-	{Name: "UninstallTUNHelper", Error: true, Level: LevelDanger, Doc: "prompts for administrator rights"},
+	{Name: "InstallTUNHelper", Error: true, Level: LevelDanger, Doc: "InstallTUNHelper and UninstallTUNHelper change nothing: while there is something to do they return the AuthError that says so. The window does it with RequestPermissions and RunPermissionOp."},
+	{Name: "UninstallTUNHelper", Error: true, Level: LevelDanger},
 	{Name: "SetMode", Params: []Param{{Name: "m", Type: "model.Mode"}}, Error: true, Level: LevelWrite},
 	{Name: "ResolveRecovery", Params: []Param{{Name: "restore", Type: "bool"}}, Error: true, Level: LevelUI, Doc: "answer to a \"recovery\" notice: true = turn system proxy off"},
 	{Name: "SelectProxy", Params: []Param{{Name: "group", Type: "string"}, {Name: "name", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "UnfixProxy", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelWrite},
-	{Name: "TestGroupDelay", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelRead, Doc: "returns when done; Proxies() shows Testing meanwhile"},
+	{Name: "TestGroupDelay", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelRead, Doc: "TestGroupDelay returns when every node is done, or ErrDelayTestsCancelled when the test ended before that, as the two below. Proxies() shows Testing meanwhile."},
 	{Name: "TestProxyDelay", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelRead},
-	{Name: "TestAllDelays", Error: true, Level: LevelRead, Doc: "TestAllDelays returns when every node is done, or ErrDelayTestsCancelled when CancelDelayTests ended it before that."},
-	{Name: "CancelDelayTests", Error: true, Level: LevelRead, Doc: "CancelDelayTests ends every delay test in progress (the three above; the calls of the first two return nil). Results that arrived stay; the other nodes keep the delay they had, not a timeout."},
+	{Name: "TestAllDelays", Error: true, Level: LevelRead, Doc: "TestAllDelays returns when every node is done, or ErrDelayTestsCancelled when the test ended before that."},
+	{Name: "CancelDelayTests", Error: true, Level: LevelRead, Doc: "CancelDelayTests ends every delay test in progress. Results that arrived stay; the other nodes keep the delay they had, not a timeout."},
 	{Name: "SuggestPort", Results: []string{"int"}, Error: true, Level: LevelRead, Doc: "SuggestPort returns a mixed port that is free now and is none of the other ports set, searching upwards from the current one plus one. It changes nothing (Status().CoreErrorKind == model.CoreErrorPort)."},
 	{Name: "SetMainGroup", Params: []Param{{Name: "group", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "ProxyProviders", Results: []string{"[]model.ProxyProvider"}, Level: LevelRead, Doc: "proxy-providers (代理集合), by name; changes emit TopicProxies"},
@@ -100,6 +101,7 @@ var apiMethods = []Method{
 	{Name: "UpdateAllRuleProviders", Error: true, Level: LevelWrite},
 	{Name: "ProbeExits", Error: true, Level: LevelRead, Doc: "measure all current exits via Cloudflare trace"},
 	{Name: "RefreshNetwork", Error: true, Level: LevelRead},
+	{Name: "CurrentWiFi", Results: []string{"string"}, Error: true, Level: LevelUI, Doc: "CurrentWiFi reads the name of the Wi-Fi network, \"\" off Wi-Fi, for the user who is about to add a rule for it: systems count it as the location, so it lacks perm.Location until that is given. Window only. With rules it is in NetInfo as well."},
 	{Name: "TestSites", Error: true, Level: LevelRead},
 	{Name: "DNSQuery", Params: []Param{{Name: "name", Type: "string"}, {Name: "qtype", Type: "string"}}, Results: []string{"model.DNSResult"}, Error: true, Level: LevelRead},
 	{Name: "FlushDNSCache", Error: true, Level: LevelWrite},
@@ -139,7 +141,8 @@ var apiMethods = []Method{
 	{Name: "CoreReleases", Params: []Param{{Name: "channel", Type: "string"}, {Name: "refresh", Type: "bool"}}, Results: []string{"[]model.CoreRelease"}, Error: true, Level: LevelRead, Doc: "CoreReleases lists the newest releases of channel (model.CoreChannelStable / CoreChannelAlpha) for this OS/arch, newest first, from GitHub; the list is cached for about an hour unless refresh. Blocks on the network."},
 	{Name: "InstalledCores", Results: []string{"[]model.InstalledCore"}, Level: LevelRead, Doc: "InstalledCores is a cheap read: the bundled core first, then every installed version, newest first (TopicCores)."},
 	{Name: "InstallCore", Params: []Param{{Name: "channel", Type: "string"}, {Name: "version", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "InstallCore downloads version of channel (\"\" = the newest) into the data directory and verifies it (mihomo -v, and -t against the current runtime config) without switching to it; progress is published through CoreDownload / TopicCoreDownload."},
-	{Name: "UseCore", Params: []Param{{Name: "version", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "UseCore switches the running core to the installed version (\"\" = bundled) with a fast stop/start on the same config, controller and ports; the system proxy is left alone. On failure the previous core is restored and started again."},
+	{Name: "UseCore", Params: []Param{{Name: "version", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "UseCore switches the running core to the installed version (\"\" = bundled) with a fast stop/start on the same config, controller and ports; the system proxy is left alone. On failure the previous core is restored and started again. With TUN on, a core the helper has not accepted yet needs the user: nothing is changed then, and the AuthError (perm.RegisterCore) says so. The window goes on with SwitchCore."},
+	{Name: "SwitchCore", Params: []Param{{Name: "version", Type: "string"}}, Error: true, Level: LevelUI, Doc: "SwitchCore is UseCore for what the user clicked just now: the system prompts for the helper to accept the core, while the one in use runs on, and the switch follows. It ends like RunPermissionOp. Window only."},
 	{Name: "RemoveCore", Params: []Param{{Name: "version", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "RemoveCore deletes an installed version; the active and the bundled core are refused."},
 	{Name: "CheckCoreUpdate", Results: []string{"model.CoreUpdateInfo"}, Error: true, Level: LevelRead, Doc: "CheckCoreUpdate looks for a newer version in Settings.CoreChannel."},
 	{Name: "CoreDownload", Results: []string{"model.CoreDownload"}, Level: LevelRead, Doc: "CoreDownload is a cheap read of the download progress (TopicCoreDownload)."},
@@ -147,6 +150,7 @@ var apiMethods = []Method{
 	{Name: "ExportSettings", Params: []Param{{Name: "path", Type: "string"}, {Name: "includeSubs", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "ExportSettings writes settings, overrides and custom rules to path as JSON; subscription URLs (which carry tokens) only when includeSubs."},
 	{Name: "ImportSettings", Params: []Param{{Name: "path", Type: "string"}}, Results: []string{"string"}, Error: true, Level: LevelDanger, Doc: "ImportSettings validates the file and applies it; the returned summary says what was imported (shown as a toast)."},
 	{Name: "ConfigSyncStatus", Results: []string{"model.ConfigSyncStatus"}, Level: LevelRead, Doc: "ConfigSyncStatus is a cheap read of the sync state: the folder, the last load or refusal (with the line), conflict copies and links this machine's keychain lacks (TopicSettings)."},
+	{Name: "LookForICloud", Level: LevelUI, Doc: "LookForICloud looks for iCloud Drive, for the page that offers it: while sync does not use it, ConfigSyncStatus reads none of it."},
 	{Name: "SetConfigSync", Params: []Param{{Name: "mode", Type: "string"}, {Name: "dir", Type: "string"}, {Name: "choice", Type: "string"}}, Error: true, Level: LevelDanger, Doc: "SetConfigSync turns sync on (model.SyncICloud, or model.SyncFolder with dir) or off (model.SyncOff). When the folder already has a different lanflow.yaml, choice picks model.SyncUseFile or model.SyncUseLocal; \"\" returns ErrConfigSyncChoice and changes nothing."},
 	{Name: "SetConfigSyncAuto", Params: []Param{{Name: "auto", Type: "bool"}}, Error: true, Level: LevelDanger, Doc: "SetConfigSyncAuto turns automatic background sync on (true) or off (false, manual mode: changes are pushed or pulled only by SyncConfigNow)."},
 	{Name: "SyncConfigNow", Params: []Param{{Name: "direction", Type: "string"}}, Results: []string{"model.ConfigSyncResult"}, Error: true, Level: LevelDanger, Doc: "SyncConfigNow runs one manual sync immediately: model.SyncDirPush writes this machine's configuration to the sync file, model.SyncDirPull loads the sync file onto this machine, and model.SyncDirBoth (\"\") syncs in the direction that changed (returning ErrConfigSyncChoice if both changed)."},
@@ -203,21 +207,42 @@ var apiMethods = []Method{
 	{Name: "SetCaptureRecording", Params: []Param{{Name: "on", Type: "bool"}}, Error: true, Level: LevelWrite, Doc: "SetCaptureRecording pauses (false) or resumes the request list; paused, decryption relays without decrypting or storing anything."},
 	{Name: "ReplayRequest", Params: []Param{{Name: "req", Type: "model.ReplayRequest"}}, Results: []string{"model.ReplayResult"}, Error: true, Level: LevelDanger, Doc: "ReplayRequest sends a recorded request again, edited or not, through the core's mixed port (or directly) and returns the response."},
 	{Name: "CheckCaptureTarget", Params: []Param{{Name: "target", Type: "string"}}, Results: []string{"model.CaptureCheck"}, Level: LevelSensitive, Doc: "CheckCaptureTarget explains stage by stage whether a host, host:port or URL would be captured, with a stable reason code (model.Capture*)."},
-	{Name: "InstallCACert", Error: true, Level: LevelDanger, Doc: "InstallCACert creates the root if needed and asks the system to trust it (the system shows its own prompt)."},
-	{Name: "RegenerateCA", Error: true, Level: LevelDanger, Doc: "RegenerateCA replaces the root: new root trusted, old one removed."},
-	{Name: "RemoveCACert", Error: true, Level: LevelDanger, Doc: "RemoveCACert turns decryption off and removes the root's trust, key and certificate."},
+	{Name: "InstallCACert", Error: true, Level: LevelDanger, Doc: "InstallCACert is an AuthError while the system does not trust the root: RequestPermissions of perm.Certificate makes it if needed and has the user trust it. An error where the system takes no root from a program, and the user installs the exported certificate."},
+	{Name: "RegenerateCA", Error: true, Level: LevelDanger, Doc: "RegenerateCA replaces the root: new root trusted, old one removed. Where the user is asked for that it is an AuthError, and RunPermissionOp does it."},
+	{Name: "RemoveCACert", Error: true, Level: LevelDanger, Doc: "RemoveCACert turns decryption off and removes the root's trust, key and certificate. Where the user is asked for that it is an AuthError, and RunPermissionOp does it."},
 	{Name: "CaptureLeftoverRoots", Results: []string{"[]string"}, Level: LevelRead, Doc: "CaptureLeftoverRoots lists SHA-1 hashes of old Lanflow CA roots left in the user's trust store other than the active root."},
-	{Name: "RemoveCaptureLeftoverRoots", Error: true, Level: LevelDanger, Doc: "RemoveCaptureLeftoverRoots deletes leftover Lanflow CA roots from the user's trust store."},
-	{Name: "ExportCACert", Params: []Param{{Name: "path", Type: "string"}}, Error: true, Level: LevelUI, Doc: "ExportCACert writes the root certificate (never the key) as PEM."},
+	{Name: "RemoveCaptureLeftoverRoots", Error: true, Level: LevelDanger, Doc: "RemoveCaptureLeftoverRoots deletes leftover Lanflow CA roots from the user's trust store: an AuthError while there are any, as RemoveCACert."},
+	{Name: "ExportCACert", Params: []Param{{Name: "path", Type: "string"}}, Error: true, Level: LevelUI, Doc: "ExportCACert writes the root certificate (never the key) as PEM. Where the user has to install it, it makes the root when there is none."},
 	{Name: "ExportHAR", Params: []Param{{Name: "path", Type: "string"}, {Name: "withBodies", Type: "bool"}}, Error: true, Level: LevelUI, Doc: "ExportHAR writes the records as HAR 1.2; bodies only with withBodies, credentials masked either way (docs/capture.md §7.4)."},
 	{Name: "InstalledApps", Results: []string{"[]model.InstalledApp"}, Error: true, Level: LevelSensitive, Doc: "InstalledApps lists applications installed on the device for per-app proxy selection; returns nil on non-Android platforms."},
 	{Name: "AppIcon", Params: []Param{{Name: "pkg", Type: "string"}}, Results: []string{"[]byte"}, Level: LevelRead, Doc: "AppIcon returns the launcher icon PNG bytes for an Android package name, or nil when unavailable."},
 	{Name: "AndroidBatteryStatus", Results: []string{"model.AndroidBatteryStatus"}, Level: LevelRead, Doc: "AndroidBatteryStatus returns the current Android battery optimization, power-save mode and WakeLock status (cheap read, TopicStatus)."},
 	{Name: "RequestBatteryUnrestricted", Error: true, Level: LevelUI, Doc: "RequestBatteryUnrestricted asks Android to exempt Lanflow from battery optimizations (system dialog or settings page)."},
+	{Name: "Messages", Results: []string{"Messages"}, Level: LevelUI, Doc: "Messages is a cheap read of what was told and kept: 待处理 and 最近. It and the actions on it are for the window only. TopicMessages follows a change alone, so ReadMessages may be called on every one."},
+	{Name: "ReadMessages", Params: []Param{{Name: "through", Type: "uint64"}}, Error: true, Level: LevelUI, Doc: "ReadMessages marks those up to through (Messages().Through) as seen."},
+	{Name: "IgnoreMessage", Params: []Param{{Name: "id", Type: "uint64"}}, Error: true, Level: LevelUI, Doc: "IgnoreMessage stops showing the pending message id (Message.ID) until it says something else, or what it is about ends and begins anew."},
+	{Name: "ClearMessages", Params: []Param{{Name: "through", Type: "uint64"}}, Error: true, Level: LevelUI, Doc: "ClearMessages empties 最近 up to through; 待处理 stays."},
+	{Name: "RestoreMessages", Error: true, Level: LevelUI, Doc: "RestoreMessages takes the last ClearMessages back."},
+	{Name: "KeepMessage", Params: []Param{{Name: "n", Type: "Notice"}}, Error: true, Level: LevelUI, Doc: "KeepMessage adds to 最近 what the window tells by itself: a new version, or an action that failed when the window was no longer in front. It is not shown anywhere else."},
+	{Name: "Permissions", Results: []string{"[]PermissionStatus"}, Level: LevelRead, Doc: "Permissions is a cheap read of the permissions in use: given, refused, waited for, or missed by something in the background (TopicPerms), and that of a phone's VPN also before it was asked for. They stand as when RecheckPermissions last looked."},
+	{Name: "NotificationPermission", Results: []string{"PermissionState"}, Level: LevelRead, Doc: "NotificationPermission is how that of system notifications stood when last looked at, in use or not: no notification is sent unless it is Given, and it is perm.Unknown before the first look (TopicPerms)."},
+	{Name: "AndroidChannelsOff", Results: []string{"model.AndroidChannels"}, Level: LevelRead, Doc: "AndroidChannelsOff is which kinds of notifications the user had turned off in Android's settings when RecheckPermissions last looked (TopicPerms); none on the other systems."},
+	{Name: "RecheckPermissions", Level: LevelUI, Doc: "RecheckPermissions has the system asked, in the background and without a prompt, how they stand: when the window comes to the front, and when a page shows them. What waited for one given since is done then."},
+	{Name: "RequestPermissions", Params: []Param{{Name: "ids", Type: "[]Permission"}}, Error: true, Level: LevelUI, Doc: "RequestPermissions has the system prompt for ids, one after the other, for what the user clicked just now, and returns once they are given, however long that takes. The first that is not ends it: AuthError when refused, ErrAuthCanceled when the prompt was closed or called off. Window only."},
+	{Name: "RunPermissionOp", Params: []Param{{Name: "op", Type: "PermissionOp"}}, Error: true, Level: LevelUI, Doc: "RunPermissionOp does op, for what the user clicked just now. The system prompts for it though the permission is given, so it waits its turn as RequestPermissions does and ends like it. There is nothing to say of what op is about: the service knows. nil also when there is nothing to do. Window only."},
+	{Name: "CancelPermission", Params: []Param{{Name: "id", Type: "Permission"}}, Error: true, Level: LevelUI, Doc: "CancelPermission stops waiting for the user's answer about id and its operations. Where the system cannot take its prompt back, a later answer is only noted. What the user has agreed to already goes on, and who waits for it with it (PermissionStatus.Agreed)."},
+	{Name: "OpenPermissionSettings", Params: []Param{{Name: "id", Type: "Permission"}}, Error: true, Level: LevelUI, Doc: "OpenPermissionSettings opens the page of id in the system settings."},
+	{Name: "Unreadable", Results: []string{"model.Unreadable"}, Level: LevelRead, Doc: "Unreadable is what is stored here and cannot be decrypted, and why (TopicSettings, TopicSubs, TopicProxies, TopicPerms)."},
+	{Name: "NewLocalKey", Error: true, Level: LevelUI, Doc: "NewLocalKey makes a new key in place of the one that is lost, after the user has agreed to what a NewKeyError said, and nothing when there is one. Window only."},
 	{Name: "Shutdown", Level: LevelDanger, Doc: "Shutdown restores the system proxy if Lanflow set it and stops the core. Called once when the app quits."},
 }
 
 var apiParamType = map[string]reflect.Type{
+	"EventID":                 reflect.TypeFor[app.EventID](),
+	"Notice":                  reflect.TypeFor[app.Notice](),
+	"Permission":              reflect.TypeFor[app.Permission](),
+	"PermissionOp":            reflect.TypeFor[app.PermissionOp](),
+	"[]Permission":            reflect.TypeFor[[]app.Permission](),
 	"[]model.ProxyChain":      reflect.TypeFor[[]model.ProxyChain](),
 	"[]string":                reflect.TypeFor[[]string](),
 	"bool":                    reflect.TypeFor[bool](),
@@ -336,6 +361,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "LogDir":
 		r0 := api.LogDir()
 		return []any{r0}, nil
+	case "RetryNotice":
+		return []any{}, api.RetryNotice(args[0].Interface().(app.EventID), args[1].Interface().(string))
 	case "StartCore":
 		return []any{}, api.StartCore()
 	case "StopCore":
@@ -484,6 +511,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.ProbeExits()
 	case "RefreshNetwork":
 		return []any{}, api.RefreshNetwork()
+	case "CurrentWiFi":
+		r0, err := api.CurrentWiFi()
+		return []any{r0}, err
 	case "TestSites":
 		return []any{}, api.TestSites()
 	case "DNSQuery":
@@ -579,6 +609,8 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.InstallCore(args[0].Interface().(string), args[1].Interface().(string))
 	case "UseCore":
 		return []any{}, api.UseCore(args[0].Interface().(string))
+	case "SwitchCore":
+		return []any{}, api.SwitchCore(args[0].Interface().(string))
 	case "RemoveCore":
 		return []any{}, api.RemoveCore(args[0].Interface().(string))
 	case "CheckCoreUpdate":
@@ -597,6 +629,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "ConfigSyncStatus":
 		r0 := api.ConfigSyncStatus()
 		return []any{r0}, nil
+	case "LookForICloud":
+		api.LookForICloud()
+		return []any{}, nil
 	case "SetConfigSync":
 		return []any{}, api.SetConfigSync(args[0].Interface().(string), args[1].Interface().(string), args[2].Interface().(string))
 	case "SetConfigSyncAuto":
@@ -766,6 +801,44 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{r0}, nil
 	case "RequestBatteryUnrestricted":
 		return []any{}, api.RequestBatteryUnrestricted()
+	case "Messages":
+		r0 := api.Messages()
+		return []any{r0}, nil
+	case "ReadMessages":
+		return []any{}, api.ReadMessages(args[0].Interface().(uint64))
+	case "IgnoreMessage":
+		return []any{}, api.IgnoreMessage(args[0].Interface().(uint64))
+	case "ClearMessages":
+		return []any{}, api.ClearMessages(args[0].Interface().(uint64))
+	case "RestoreMessages":
+		return []any{}, api.RestoreMessages()
+	case "KeepMessage":
+		return []any{}, api.KeepMessage(args[0].Interface().(app.Notice))
+	case "Permissions":
+		r0 := api.Permissions()
+		return []any{r0}, nil
+	case "NotificationPermission":
+		r0 := api.NotificationPermission()
+		return []any{r0}, nil
+	case "AndroidChannelsOff":
+		r0 := api.AndroidChannelsOff()
+		return []any{r0}, nil
+	case "RecheckPermissions":
+		api.RecheckPermissions()
+		return []any{}, nil
+	case "RequestPermissions":
+		return []any{}, api.RequestPermissions(args[0].Interface().([]app.Permission))
+	case "RunPermissionOp":
+		return []any{}, api.RunPermissionOp(args[0].Interface().(app.PermissionOp))
+	case "CancelPermission":
+		return []any{}, api.CancelPermission(args[0].Interface().(app.Permission))
+	case "OpenPermissionSettings":
+		return []any{}, api.OpenPermissionSettings(args[0].Interface().(app.Permission))
+	case "Unreadable":
+		r0 := api.Unreadable()
+		return []any{r0}, nil
+	case "NewLocalKey":
+		return []any{}, api.NewLocalKey()
 	case "Shutdown":
 		api.Shutdown()
 		return []any{}, nil

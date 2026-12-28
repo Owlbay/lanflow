@@ -8,11 +8,12 @@ func init() {
 			// internal/app/android.go
 			"核心进程已退出": "Core process exited",
 
+			// internal/view/notify_channel.go
+			"订阅与同步需要处理": "Subscriptions or sync need your attention",
+
 			// internal/platform/tunnel/tunnel_android.go
-			"VPN 运行中":                "VPN Running",
+			"VPN 已连接":                "VPN connected",
 			"代理 ↑%s ↓%s\n直连 ↑%s ↓%s": "Proxy ↑%s ↓%s\nDirect ↑%s ↓%s",
-			"%d 个连接":                 "%d connections",
-			"%d 个连接|one":             "%d connection",
 			"停止":                     "Stop",
 			"模式：%s":                  "Mode: %s",
 			"未选择节点":                  "No node selected",
@@ -65,7 +66,6 @@ func init() {
 			"已安装应用（已选 %d）": "Installed Apps (%d selected)",
 
 			// Android in-app APK update
-			"尚未授予「安装未知应用」权限，请在系统设置中允许后再次点击安装":    "Permission to install unknown apps is not granted; enable it in system settings and tap install again",
 			"安装包签名与当前版本不一致，无法直接覆盖更新；请先备份设置后卸载重装": "Installer signature does not match the installed app; back up your settings, uninstall, and reinstall",
 			"安装包与当前版本包名不一致（如调试版与正式版），无法直接覆盖更新":   "Installer package ID does not match the current build (e.g. debug vs. release); cannot update in place",
 			"安装包版本号低于当前版本，无法降级安装":                "Installer version is older than the current version; downgrade is not allowed",

@@ -379,7 +379,9 @@ type fakeMgr struct {
 	readyFn  func(ctx context.Context) error // when set, each Start waits for it without mu
 	adopts   int
 	adoptErr error
-	onStop   func() // when set, called on each Stop of a running core (cores tests)
+	adoptFn  func() error              // when set, instead of adoptErr
+	adoptCtx func(ctx context.Context) // when set, called with that of each Adopt
+	onStop   func()                    // when set, called on each Stop of a running core (cores tests)
 	runner   core.Runner
 	specs    []core.Spec
 	crashCh  chan error
@@ -424,13 +426,20 @@ func (m *fakeMgr) Stop(context.Context) error {
 	}
 	return nil
 }
-func (m *fakeMgr) Adopt(_ context.Context, spec core.Spec, r core.Runner) error {
+func (m *fakeMgr) Adopt(ctx context.Context, spec core.Spec, r core.Runner) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.adopts++
 	m.runner = r
-	if m.adoptErr != nil {
-		return m.adoptErr
+	if m.adoptCtx != nil {
+		m.adoptCtx(ctx)
+	}
+	err := m.adoptErr
+	if m.adoptFn != nil {
+		err = m.adoptFn()
+	}
+	if err != nil {
+		return err
 	}
 	m.specs = append(m.specs, spec)
 	m.running = true
@@ -625,19 +634,28 @@ type fakeHelper struct {
 	installed  bool
 	installs   []helper.InstallOptions // every Install call (coredl tests)
 	installErr error
-	checkErr   error  // when set, Check returns it (version mismatch tests)
-	slow       int    // Check times out this many more times
-	bundled    string // last SetBundled path
-	core       string // when set, the core it was installed with: CheckCore refuses others
+	removeErr  error
+	checkErr   error                   // when set, Check returns it (version mismatch tests)
+	slow       int                     // Check times out this many more times
+	bundled    string                  // last SetBundled path
+	core       string                  // when set, the core it was installed with: CheckCore refuses others
+	also       string                  // the core before core, which it still accepts
+	registers  []helper.InstallOptions // every Register call that prompted; installErr ends them too
 }
 
 func (h *fakeHelper) CheckCore(_ context.Context, bin string) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.core != "" && h.core != bin {
+	if h.core != "" && h.core != bin && h.also != bin {
 		return helper.ErrCoreMismatch
 	}
 	return nil
+}
+
+func (h *fakeHelper) refuses() bool {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return !h.installed && h.slow == 0 && h.checkErr == nil
 }
 
 func (h *fakeHelper) Check(context.Context) error {
@@ -661,6 +679,22 @@ func (h *fakeHelper) SetBundled(_ context.Context, path string) error {
 	h.mu.Unlock()
 	return nil
 }
+func (h *fakeHelper) Register(_ context.Context, o helper.InstallOptions) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if !h.installed || h.checkErr != nil {
+		return helper.ErrCannotRegister
+	}
+	if h.core == "" || o.CoreBin == h.core || o.CoreBin == h.also {
+		return nil
+	}
+	h.registers = append(h.registers, o)
+	if h.installErr != nil {
+		return h.installErr
+	}
+	h.core, h.also = o.CoreBin, h.core
+	return nil
+}
 func (h *fakeHelper) Install(_ context.Context, o helper.InstallOptions) error {
 	h.mu.Lock()
 	h.installs = append(h.installs, o)
@@ -671,15 +705,18 @@ func (h *fakeHelper) Install(_ context.Context, o helper.InstallOptions) error {
 	h.installed = true
 	h.checkErr = nil
 	if h.core != "" {
-		h.core = o.CoreBin
+		h.core, h.also = o.CoreBin, ""
 	}
 	h.mu.Unlock()
 	return nil
 }
 func (h *fakeHelper) Uninstall(context.Context) error {
 	h.mu.Lock()
-	h.installed = false
-	h.mu.Unlock()
+	defer h.mu.Unlock()
+	if h.removeErr != nil {
+		return h.removeErr
+	}
+	h.installed, h.checkErr = false, nil
 	return nil
 }
 
@@ -1160,6 +1197,7 @@ type fakeStray struct {
 	stops   int
 	fail    int // this many Stops fail first: the helper is silent
 	stopTUN bool
+	helper  *fakeHelper // one that refuses to be connected to stops nothing, and Stop says nothing of it
 }
 
 func (f *fakeStray) Find(context.Context, string) (bool, bool) {
@@ -1177,8 +1215,21 @@ func (f *fakeStray) Stop(_ context.Context, _ string, tun bool) error {
 		f.fail--
 		return errors.New("无法连接权限组件（context deadline exceeded）")
 	}
+	if tun && f.helper != nil && f.helper.refuses() {
+		return nil // as realStray does
+	}
 	f.found = false
 	return nil
+}
+
+// nextDeps is what the Service that comes after s has of the system: the same,
+// without what s, which may still be at work, keeps there of its own.
+func nextDeps(s *Service) deps {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.d
+	d.coreDL = nil
+	return d
 }
 
 // newHarness builds a service on fakes with one stored subscription.
@@ -1193,6 +1244,7 @@ func newHarness(t testingT, prepare func(h *harness)) *harness {
 	_ = h.store.SetContent(sub.ID, []byte("proxies: []\n"))
 	_ = h.store.SetCurrent(sub.ID)
 	h.ctrl.proxies = sampleProxies()
+	h.stray.helper = h.helper
 	if prepare != nil {
 		prepare(h)
 	}
@@ -1201,6 +1253,8 @@ func newHarness(t testingT, prepare func(h *harness)) *harness {
 		netinfo:    func(context.Context) (model.NetInfo, error) { return model.NetInfo{LANIP: "192.168.1.23"}, nil },
 		httpDirect: func(time.Duration) *http.Client { return &http.Client{} },
 		httpVia:    func(int, time.Duration) *http.Client { return &http.Client{} },
+		// No test dials out; one that is about dialing sets its own.
+		dial: func(context.Context, string, string) (net.Conn, error) { return nil, errors.New("no dialing in tests") },
 		// The direct exit is checked with whatever httpDirect the test set.
 		directProbe: func(_ context.Context, timeout time.Duration) (*http.Client, error) {
 			return h.s.d.httpDirect(timeout), nil

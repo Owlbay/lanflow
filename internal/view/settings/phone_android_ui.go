@@ -42,7 +42,8 @@ type androidAppsUI struct {
 	query        string
 	showSystem   bool
 	pendingMode  string
-	dialog       bool // 分应用代理 open on a tablet, in a phone's page's place
+	pendingAway  func() bool // Page.away, since that was asked for
+	dialog       bool        // 分应用代理 open on a tablet, in a phone's page's place
 	icons        map[string]ui.ImageSource
 	iconLoading  map[string]bool
 	iconFail     map[string]bool
@@ -135,22 +136,38 @@ func (p *Page) appProxyDialog(c *ui.Context) {
 	if !a.dialog {
 		return
 	}
-	closed := func() {
-		a.dialog = false
-		p.applyAppDraft()
-	}
-	env.Dialog(c.Key("app-proxy"), &a.dialog, env.DialogOptions{Title: i18n.T("分应用代理"), Width: 560},
-		func() {
-			ui.Scroll(c.Key("app-proxy-list")).Height(env.DialogMaxHeight(c, 120)).MinHeight(0).Shrink(1).Children(func() {
-				ui.Column(c).FillWidth().Gap(env.Sizes(c).CardGap).Shrink(0).Children(func() { p.phoneAppProxyPage(c) })
-			})
-		},
-		func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("关闭"), OnClick: closed})
-		})
+	env.Dialog(c.Key("app-proxy"), &a.dialog, env.DialogOptions{Title: i18n.T("分应用代理"), Width: env.DialogWideWidth, Menu: p.appProxyMenu()}, func() {
+		env.DialogFields(c, 12, func() { p.phoneAppProxyPage(c) })
+	}, nil)
 	if !a.dialog {
 		p.applyAppDraft()
 	}
+}
+
+// appProxyMenu is the ⋯ of the dialog, for the modes that go by a list of
+// apps: 自动选取 and 清空, buttons on the phone's page.
+func (p *Page) appProxyMenu() func(c *ui.Context, m *ui.Menu) {
+	s := p.current()
+	mode := s.Android.AppProxyMode
+	if mode == "" || mode == model.AndroidAppProxyAll {
+		return nil
+	}
+	return func(_ *ui.Context, m *ui.Menu) {
+		if env.Item(m, i18n.T("自动选取")).Disabled(p.saving).Chosen() {
+			p.applyAutoSelectApps(mode)
+		}
+		if env.Item(m, i18n.T("清空")).Disabled(len(p.appPackages(s)) == 0).Chosen() {
+			p.clearAppPackages()
+		}
+	}
+}
+
+// clearAppPackages unticks every app, saved.
+func (p *Page) clearAppPackages() {
+	p.dropAppDraft()
+	next := p.current()
+	next.Android.AppProxyPackages = nil
+	p.save(next, "", nil)
 }
 
 // appPackages is the package list shown: the draft, or the saved one.
@@ -220,12 +237,14 @@ func (p *Page) loadAndroidApps() {
 
 func (p *Page) applyAutoSelectApps(targetMode string) {
 	if !p.androidApps.loaded {
-		p.androidApps.pendingMode = targetMode
+		p.androidApps.pendingMode, p.androidApps.pendingAway = targetMode, p.away()
 		if !p.androidApps.loading {
 			p.loadAndroidApps()
 		}
 		return
 	}
+	away := p.androidApps.pendingAway
+	p.androidApps.pendingAway = nil
 	pkgs := model.AutoSelectAndroidApps(p.androidApps.apps, targetMode)
 	p.dropAppDraft()
 	next := p.current()
@@ -237,6 +256,9 @@ func (p *Page) applyAutoSelectApps(targetMode string) {
 	p.save(next, "", nil)
 	if len(pkgs) == 0 {
 		p.e.Toast(i18n.T("未匹配到常见预设应用，请手动勾选"), false)
+		return
+	}
+	if away == nil || !away() { // asked for just now, or still looked at
 		return
 	}
 	if targetMode == model.AndroidAppProxyBlocklist {
@@ -314,7 +336,7 @@ func (p *Page) appIconView(c *ui.Context, app model.InstalledApp) {
 	}
 	p.requestAppIcon(app.Package)
 	k := env.Tokens(c)
-	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(appIconRadius).Background(k.Track).Center().Shrink(0).Children(func() {
+	ui.Box(c).Size(appIconDisplaySize, appIconDisplaySize).Radius(appIconRadius).Background(env.Groove(c)).Center().Shrink(0).Children(func() {
 		env.Text(c, env.TextDialog, appInitial(app.Label, app.Package)).TextColor(k.Nav)
 	})
 }
@@ -327,14 +349,8 @@ func (p *Page) phoneAndroidAppProxy(c *ui.Context, s model.Settings) {
 	})
 }
 
-func (p *Page) phoneAndroidNotifyBattery(c *ui.Context, s model.Settings) {
+func (p *Page) phoneAndroidBattery(c *ui.Context, s model.Settings) {
 	e := p.e
-	e.Kit.Section(c, "", "", func() {
-		p.switchRow(c, i18n.T("通知栏实时速度"), i18n.T("分别显示代理和直连的速度"), s.Android.NotifySpeed, func(on bool) {
-			s.Android.NotifySpeed = on
-			p.save(s, "", nil)
-		})
-	})
 	opts := []string{i18n.T("均衡"), i18n.T("性能优先"), i18n.T("省电")}
 	e.Kit.Section(c, i18n.T("电池管理"), "", func() {
 		p.selectRow(c, i18n.T("电池策略"), batteryModeDesc(s.Android.BatteryMode), BatteryModeSummary(s.Android.BatteryMode), opts, func(v string) {
@@ -354,8 +370,8 @@ func (p *Page) phoneAndroidNotifyBattery(c *ui.Context, s model.Settings) {
 			}
 			e.Kit.Row(c, i18n.T("系统电池优化"), "", func() { e.Kit.Tag(c, state, kind) })
 			if !bat.IgnoringOptimizations {
-				if actionRow(c, i18n.T("请求忽略电池优化…"), false, p.saving).Clicked() {
-					e.Run(e.API.RequestBatteryUnrestricted, "")
+				if env.ActionRowNoted(c, i18n.T("请求忽略电池优化…"), i18n.T("锁屏后不容易断线"), false, p.saving).Clicked() {
+					e.Try(i18n.T("没能请求忽略电池优化"), e.API.RequestBatteryUnrestricted, nil)
 				}
 			}
 		}
@@ -442,18 +458,14 @@ func (p *Page) phoneAppProxyPage(c *ui.Context) {
 	ui.Column(c).FillWidth().Gap(8).Children(func() {
 		search := env.SearchBox(c.Key("app-proxy-search"), &p.androidApps.query, i18n.T("搜索应用名称或包名")).Label(i18n.T("搜索应用")).FillWidth()
 		if p.androidApps.dialog {
-			search.Background(k.Track).NoShadow() // as the dialogs' inputs
+			search.Background(env.Groove(c)).NoShadow() // as the dialogs' inputs
+			return                                      // the rest is in the dialog's ⋯
 		}
 		ui.Row(c).FillWidth().Gap(8).AlignItems(ui.Center).Children(func() {
-			env.Button(c.Key("app-proxy-auto"), env.Btn{Kind: env.Secondary, OnCard: p.androidApps.dialog, Label: i18n.T("自动选取"), Disabled: p.saving,
+			env.Button(c.Key("app-proxy-auto"), env.Btn{Kind: env.Secondary, Label: i18n.T("自动选取"), Disabled: p.saving,
 				OnClick: func() { p.applyAutoSelectApps(mode) }}).Grow(1).Justify(ui.Center)
 			if len(pkgs) > 0 {
-				env.Button(c.Key("app-proxy-clear"), env.Btn{Kind: env.Secondary, OnCard: p.androidApps.dialog, Label: i18n.T("清空"), OnClick: func() {
-					p.dropAppDraft()
-					next := p.current()
-					next.Android.AppProxyPackages = nil
-					p.save(next, "", nil)
-				}}).Label(i18n.T("清空已选"))
+				env.Button(c.Key("app-proxy-clear"), env.Btn{Kind: env.Secondary, Label: i18n.T("清空"), OnClick: p.clearAppPackages}).Label(i18n.T("清空已选"))
 			}
 		})
 	})

@@ -77,7 +77,7 @@ func TestUIIdentityNeedsOwnExecutable(t *testing.T) {
 	// The window of another copy of Lanflow is told which service to
 	// replace, as after an update (split.Connect).
 	var re *rpc.Error
-	if !errors.As(err, &re) || re.Data == nil || re.Data.Kind != "protocol" || re.Data.PID != os.Getpid() {
+	if !errors.As(err, &re) || re.Data == nil || re.Data.Kind != "protocol" || re.Data.PID != os.Getpid() || re.Data.Version != "test" {
 		t.Fatalf("refusal data = %+v", re)
 	}
 	// As ctl it may connect, but claiming a terminal does not help.

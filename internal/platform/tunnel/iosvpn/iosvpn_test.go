@@ -1,12 +1,16 @@
 package iosvpn
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
+
+	"lanflow/internal/core"
 )
 
 // The extension's Mihomo, the desktop's pinned core and this constant
@@ -97,6 +101,46 @@ func TestHandOver(t *testing.T) {
 	}
 }
 
+// What the extension runs comes back as the app had it, and only once the
+// extension has taken it.
+func TestKept(t *testing.T) {
+	root := t.TempDir()
+	work, p := filepath.Join(root, "work"), PathsIn(filepath.Join(root, "group"))
+	config := filepath.Join(root, "runtime.yaml")
+	want := "mode: rule\npath: " + filepath.Join(work, "providers", "a.yaml") + "\n"
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config, []byte(want), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kept(p, work); err == nil {
+		t.Error("a config that was never handed over")
+	}
+	if err := handOver(p, work, config); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := kept(p, work); err == nil {
+		t.Error("a config that was never loaded")
+	}
+	staged, now := filepath.Join(p.Home, stagedName), time.Now()
+	if err := os.WriteFile(staged, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	at := func(source, loaded time.Duration) {
+		_ = os.Chtimes(filepath.Join(p.Home, sourceName), now.Add(source), now.Add(source))
+		_ = os.Chtimes(staged, now.Add(loaded), now.Add(loaded))
+	}
+	at(0, time.Second)
+	if got, err := kept(p, work); err != nil || string(got) != want {
+		t.Errorf("kept = %q, %v", got, err)
+	}
+	at(2*time.Second, time.Second)
+	if _, err := kept(p, work); err == nil {
+		t.Error("a config handed over since the extension last loaded one")
+	}
+}
+
 func TestRebaseLeavesOtherPaths(t *testing.T) {
 	f := filepath.FromSlash // the separator is the platform's, as in handOver
 	in := "a: " + f("/data/core/x") + "\nb: " + f("/data/core2/y") + "\nc: " + f("/data/core") + "\n"
@@ -159,5 +203,98 @@ func TestConfirmedDown(t *testing.T) {
 		if got := confirmedDown(status); got != want {
 			t.Errorf("confirmedDown(%q) = %v", status, got)
 		}
+	}
+}
+
+// iOS asks for the VPN as a configuration is saved: only "allow", for the
+// user who connects, and "enable" do that. A start with none says so
+// (specs/permission-on-use §3.2).
+func TestPluginAsksOnlyWhenTold(t *testing.T) {
+	data, err := os.ReadFile("ios/LanflowTunnelPlugin.swift")
+	if err != nil {
+		t.Fatal(err)
+	}
+	src := string(data)
+	if n := strings.Count(src, "saveToPreferences"); n != 1 {
+		t.Errorf("saveToPreferences %d times: only save has it", n)
+	}
+	parts := regexp.MustCompile(`\n        case "`).Split(src, -1)
+	saves := map[string]bool{}
+	for _, p := range parts[1:] {
+		name, body, _ := strings.Cut(p, `":`)
+		body, _, _ = strings.Cut(body, "\n    }\n")
+		saves[name] = strings.Contains(body, "save(")
+		if name == "start" && !strings.Contains(body, `"`+"NoVPN"+`"`) {
+			t.Error("start does not tell that the VPN is missing")
+		}
+	}
+	for _, name := range []string{"state", "allow", "enable", "start", "stop", "status"} {
+		got, ok := saves[name]
+		if want := name == "allow" || name == "enable"; !ok || got != want {
+			t.Errorf("%s: there %v, saves %v", name, ok, got)
+		}
+	}
+}
+
+// stagedTUN is what tunnelcore's stage.Apply writes and drops, no more: a key
+// left out would start the VPN again for nothing, one too many would leave it
+// up with a TUN that Mihomo has closed.
+func TestStagedTUNKeys(t *testing.T) {
+	src, err := os.ReadFile(filepath.Join("..", "..", "..", "..", "mobile", "ios", "tunnelcore", "stage", "stage.go"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var keys []string
+	for _, m := range regexp.MustCompile(`(?m)^\s*(?:tun\["([a-z0-9-]+)"\] = |delete\(tun, "([a-z0-9-]+)"\))`).FindAllStringSubmatch(string(src), -1) {
+		keys = append(keys, m[1]+m[2])
+	}
+	want := slices.Sorted(slices.Values(stagedTUN))
+	if slices.Sort(keys); !slices.Equal(keys, want) {
+		t.Errorf("stage.Apply sets %q, stagedTUN has %q", keys, want)
+	}
+}
+
+func TestKeepsTUN(t *testing.T) {
+	const runs = "ipv6: true\ntun: {enable: false, mtu: 9000, inet6-address: ['fdfe:dcba:9876::1/126']}\n"
+	for name, c := range map[string]struct {
+		runs, next string
+		want       bool
+	}{
+		"nothing of the TUN": {runs, "mode: global\n" + runs, true},
+		"what stage writes":  {runs, "ipv6: true\ntun: {enable: true, device: x, stack: gvisor, inet6-address: ['fdfe:dcba:9876::1/126']}\n", true},
+		"address":            {runs, runs + "dns: {fake-ip-range: 10.7.0.1/16}\n", false},
+		"IPv6 address":       {runs, "ipv6: true\ntun: {inet6-address: ['fdfe::1/126']}\n", false},
+		"another key":        {runs, "ipv6: true\ntun: {endpoint-independent-nat: true, inet6-address: ['fdfe:dcba:9876::1/126']}\n", false},
+		"not known":          {"", runs, false},
+		// The extension refuses it, and the VPN stays up.
+		"no tunnel for it": {runs, "dns: {fake-ip-range: x}\n", true},
+	} {
+		if got := KeepsTUN([]byte(c.runs), []byte(c.next)); got != c.want {
+			t.Errorf("%s: %v", name, got)
+		}
+	}
+}
+
+// TestCoded: what the plugin fails with is known by its code, which the plugin
+// gives for that, and iOS's own text of it is kept.
+func TestCoded(t *testing.T) {
+	src, err := os.ReadFile("ios/LanflowTunnelPlugin.swift")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{codeNoVPN, codeConfig} {
+		if !strings.Contains(string(src), `PluginFailure("`+code+`"`) {
+			t.Errorf("the plugin gives no error the code %q", code)
+		}
+	}
+	said := errors.New("Config: IPC failed")
+	if got := coded(codeConfig, said); !errors.As(got, new(*core.VPNConfigError)) || got.Error() != said.Error() || !errors.Is(got, said) {
+		t.Errorf("%s: %#v", codeConfig, got)
+	}
+	if got := coded(codeNoVPN, said); got != core.ErrVPNMissing {
+		t.Errorf("%s: %v", codeNoVPN, got)
+	}
+	if got := coded("Start", said); got != said {
+		t.Errorf("Start: %#v", got)
 	}
 }

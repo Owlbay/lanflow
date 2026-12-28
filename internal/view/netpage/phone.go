@@ -147,7 +147,7 @@ func (p *Page) phoneDNS(c *ui.Context, running bool) {
 	env.Card(c).Shrink(0).Clip().Dividers(1, k.Hair).Children(func() {
 		for _, f := range p.flushes() {
 			if env.ActionRow(c, f.label, false, !running).Clicked() {
-				p.e.Run(f.job, f.done)
+				p.e.Try(f.failed, f.job, func() { p.e.Toast(f.done, false) })
 			}
 		}
 	})

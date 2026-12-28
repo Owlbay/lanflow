@@ -23,10 +23,10 @@ import (
 var errBadFile = errors.New("不是 Clash/Mihomo 格式的配置")
 
 // firstImport is the fake without a subscription. Its import starts the core
-// with the first one, as the service's does, unless android.
+// with the first one, as the service's does, unless phone.
 type firstImport struct {
 	*fake.Fake
-	android bool
+	phone   bool
 	missing bool          // there is no core
 	broken  bool          // the core failed, and fails again when started
 	gate    chan struct{} // an import waits for it, listed and not in use yet; nil to go on
@@ -75,7 +75,7 @@ func (f *firstImport) add(do func() (model.Subscription, error)) (model.Subscrip
 	f.mu.Lock()
 	f.listed = false
 	f.mu.Unlock()
-	if err == nil && !f.android {
+	if err == nil && !f.phone {
 		_ = f.StartCore() // Status has the error
 	}
 	return sub, err
@@ -127,6 +127,9 @@ func firstRunPage(api app.API, form env.Form) (*Page, *env.Env, *rec, *ui.Tester
 	e, r := testEnv(fake.NewInstant())
 	e.API = api
 	e.SetForm(form)
+	if f, ok := api.(*firstImport); ok {
+		f.phone = e.Mobile
+	}
 	p := New(e)
 	size := map[env.Form][2]int{env.FormDesktop: {960, 700}, env.FormTablet: {960, 780}, env.FormPhone: {390, 700}}[form]
 	return p, e, r, ui.NewTester(envtest.Themed(form, p.View), size[0], size[1])
@@ -137,12 +140,16 @@ func welcomes(tt *ui.Tester) bool { return tt.HasText("先复制机场提供的�
 
 // TestWelcome: on every form, 从剪贴板导入 imports the link on the clipboard,
 // or opens the dialog where there is none; an import that failed says why on
-// the same screen; one that came through starts the core once and leaves the
-// screen to 概览.
+// the same screen; one that came through starts the core once, but on a phone
+// or a tablet, where it is the VPN, not at all, and leaves the screen to 概览.
 func TestWelcome(t *testing.T) {
 	forms := map[string]env.Form{"desktop": env.FormDesktop, "tablet": env.FormTablet, "phone": env.FormPhone}
 	for name, form := range forms {
 		t.Run(name, func(t *testing.T) {
+			once := 1
+			if form != env.FormDesktop {
+				once = 0
+			}
 			press := func(t *testing.T, tt *ui.Tester, label string) {
 				t.Helper()
 				if err := tt.Click(label); err != nil {
@@ -163,31 +170,28 @@ func TestWelcome(t *testing.T) {
 					}
 				}
 			})
-			for _, android := range []bool{false, true} {
-				t.Run(map[bool]string{false: "link", true: "link android"}[android], func(t *testing.T) {
-					api := newFirstImport()
-					api.android = android
-					_, _, r, tt := firstRunPage(api, form)
-					tt.SetClipboard(" https://example.com/sub\n")
-					if !welcomes(tt) || tt.HasText("出口") {
-						t.Fatalf("no first-run screen: %q", tt.Texts())
-					}
-					press(t, tt, "从剪贴板导入")
-					if imports, starts := api.counts(); imports != 1 || starts != 1 {
-						t.Errorf("%d imports, %d starts", imports, starts)
-					}
-					all := api.Subscriptions()
-					if len(all) != 1 || all[0].URL != "https://example.com/sub" || !all[0].Current {
-						t.Errorf("subscriptions %+v", all)
-					}
-					if welcomes(tt) || !tt.HasText("已连接") && !tt.HasText("没有应用走代理") {
-						t.Errorf("no 概览: %q", tt.Texts())
-					}
-					if len(r.toasts) != 0 || len(r.nav) != 0 {
-						t.Errorf("toasts %q, went to %q", r.toasts, r.nav)
-					}
-				})
-			}
+			t.Run("link", func(t *testing.T) {
+				api := newFirstImport()
+				_, _, r, tt := firstRunPage(api, form)
+				tt.SetClipboard(" https://example.com/sub\n")
+				if !welcomes(tt) || tt.HasText("出口") {
+					t.Fatalf("no first-run screen: %q", tt.Texts())
+				}
+				press(t, tt, "从剪贴板导入")
+				if imports, starts := api.counts(); imports != 1 || starts != once {
+					t.Errorf("%d imports, %d starts", imports, starts)
+				}
+				all := api.Subscriptions()
+				if len(all) != 1 || all[0].URL != "https://example.com/sub" || !all[0].Current {
+					t.Errorf("subscriptions %+v", all)
+				}
+				if welcomes(tt) || !tt.HasText(map[bool]string{true: "已连接", false: "未连接"}[once == 1]) {
+					t.Errorf("no 概览: %q", tt.Texts())
+				}
+				if len(r.toasts) != 0 || len(r.nav) != 0 {
+					t.Errorf("toasts %q, went to %q", r.toasts, r.nav)
+				}
+			})
 			t.Run("no link", func(t *testing.T) {
 				for _, clip := range []string{"", "hello", "ss://YWVz@1.2.3.4:1"} {
 					api := newFirstImport()
@@ -215,7 +219,7 @@ func TestWelcome(t *testing.T) {
 				_, _, r, tt := firstRunPage(api, form)
 				tt.SetClipboard("https://example.com/fail")
 				press(t, tt, "从剪贴板导入")
-				why := "下载订阅失败：HTTP 403"
+				why := "下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接"
 				if !tt.HasText(why) || !tt.HasText("从剪贴板导入") || len(r.toasts) != 0 {
 					t.Fatalf("toasts %q, texts %q", r.toasts, tt.Texts())
 				}
@@ -239,7 +243,7 @@ func TestWelcome(t *testing.T) {
 				}
 				picked = true
 				press(t, tt, "选择文件…")
-				if imports, starts := api.counts(); imports != 1 || starts != 1 || welcomes(tt) || len(r.toasts) != 0 {
+				if imports, starts := api.counts(); imports != 1 || starts != once || welcomes(tt) || len(r.toasts) != 0 {
 					t.Errorf("%d imports, %d starts, toasts %q: %q", imports, starts, r.toasts, tt.Texts())
 				}
 			})
@@ -307,7 +311,7 @@ func TestWelcomeWhileImporting(t *testing.T) {
 		{name: "works", url: "https://example.com/sub"},
 		{name: "works away", url: "https://example.com/sub", away: true, toast: "已导入并启动"},
 		{name: "fails", url: "https://example.com/fail"},
-		{name: "fails away", url: "https://example.com/fail", away: true, toast: "下载订阅失败：HTTP 403"},
+		{name: "fails away", url: "https://example.com/fail", away: true, toast: "订阅没有导入"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api := newFirstImport()
@@ -358,7 +362,7 @@ func TestWelcomeWhileImporting(t *testing.T) {
 			away = false
 			tt.Frame()
 			failed := strings.HasSuffix(tc.url, "fail")
-			if tt.HasText("从剪贴板导入") != failed || tt.HasText("下载订阅失败：HTTP 403") != failed {
+			if tt.HasText("从剪贴板导入") != failed || tt.HasText("下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接") != failed {
 				t.Errorf("after it: %q", tt.Texts())
 			}
 		})
@@ -378,8 +382,8 @@ func checkButtons(t *testing.T, tt *ui.Tester, disabled bool) {
 
 // TestWelcomeWhilePicking: while the system's file dialog is open no other
 // import starts here. When one started elsewhere is quicker, the file chosen
-// is imported all the same, and as 概览 shows by then, a notification says what
-// became of it.
+// is imported all the same. As 概览 shows by then, a notification says that one
+// failed; one that is in shows on 订阅.
 func TestWelcomeWhilePicking(t *testing.T) {
 	for _, tc := range []struct {
 		name, path string
@@ -387,8 +391,8 @@ func TestWelcomeWhilePicking(t *testing.T) {
 		toast      string
 		subs       int
 	}{
-		{name: "works", path: "/tmp/a.yaml", before: true, toast: "订阅已导入", subs: 2},
-		{name: "fails", path: "/tmp/fail.yaml", before: true, toast: errBadFile.Error(), subs: 1},
+		{name: "works", path: "/tmp/a.yaml", before: true, subs: 2},
+		{name: "fails", path: "/tmp/fail.yaml", before: true, toast: "订阅没有导入", subs: 1},
 		{name: "works meanwhile", path: "/tmp/a.yaml", subs: 1},
 		{name: "fails meanwhile", path: "/tmp/fail.yaml"},
 		{name: "none chosen"},
@@ -413,7 +417,7 @@ func TestWelcomeWhilePicking(t *testing.T) {
 			}
 			switch {
 			case tc.before:
-				if _, err := subs.ImportLink(api, subs.Link{URL: "https://example.com/other", Use: true}); err != nil {
+				if _, err := subs.ImportLink(e, subs.Link{URL: "https://example.com/other", Use: true}); err != nil {
 					t.Fatal(err)
 				}
 				tt.Frame()
@@ -468,24 +472,31 @@ func TestWelcomeImportFromElsewhere(t *testing.T) {
 
 // TestFirstImportStartsOnce: the service starts the core with the first
 // subscription, so the window does not start it again, which restarted it,
-// whichever way the subscription came; on Android the window does it. After a
-// start that failed there is no second, also when the core had failed before
-// the import.
+// whichever way the subscription came. After a start that failed there is no
+// second, also when the core had failed before the import. On a phone neither
+// starts it: that is the VPN, which only connecting starts.
 func TestFirstImportStartsOnce(t *testing.T) {
 	for _, broken := range []bool{false, true} {
-		for _, android := range []bool{false, true} {
+		for _, phone := range []bool{false, true} {
 			for _, file := range []bool{false, true} {
 				api := newFirstImport()
-				api.android, api.broken = android, broken
+				api.phone, api.broken = phone, broken
+				e, _ := testEnv(fake.NewInstant())
+				e.API, e.Mobile = api, phone
 				var r subs.Imported
 				var err error
 				if file {
-					r, err = subs.ImportFile(api, "/tmp/a.yaml", true)
+					r, err = subs.ImportFile(e, "/tmp/a.yaml", true)
 				} else {
-					r, err = subs.ImportLink(api, subs.Link{URL: "https://example.com/sub"})
+					r, err = subs.ImportLink(e, subs.Link{URL: "https://example.com/sub"})
 				}
-				if _, starts := api.counts(); err != nil || r.Started == broken || (r.StartErr != nil) != broken || starts != 1 {
-					t.Errorf("broken %v, android %v, file %v: %d starts, %+v, %v", broken, android, file, starts, r, err)
+				_, starts := api.counts()
+				ok := r.Started != broken && (r.StartErr != nil) == broken && starts == 1
+				if phone {
+					ok = !r.Started && r.StartErr == nil && starts == 0
+				}
+				if err != nil || !ok {
+					t.Errorf("broken %v, phone %v, file %v: %d starts, %+v, %v", broken, phone, file, starts, r, err)
 				}
 			}
 		}

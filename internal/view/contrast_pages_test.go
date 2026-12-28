@@ -1,12 +1,13 @@
 package view
 
 import (
+	"fmt"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/app/fake"
 	"lanflow/internal/view/env"
 )
 
@@ -79,45 +80,110 @@ func TestPhoneListOutline(t *testing.T) {
 	}
 }
 
-// Under increased contrast the tray panel's switches that are on can be told
-// from those that are off, and so can a chosen node's circle from the others.
+// The tray panel, in light and dark: its texts can be read, and the row the keys
+// are at has a ring. Under increased contrast its card and its switches have an
+// outline, and those that are on can be told from those that are off.
 func TestTrayPanelContrast(t *testing.T) {
-	api := fake.NewInstant()
-	if err := api.StartCore(); err != nil {
-		t.Fatal(err)
-	}
-	_, _, tt := newTrayPanelTester(t, api, true)
-	tt.SetPreferences(ui.Preferences{HighContrast: true})
-	tt.Frame()
-	k := env.TokensFor(false, true)
-	edge := func(label string, col ui.Color) bool {
-		a, ok := tt.Access(label)
-		if !ok {
-			t.Fatalf("no %q: %q", label, tt.Texts())
+	for _, dark := range []bool{false, true} {
+		for _, more := range []bool{false, true} {
+			t.Run(fmt.Sprintf("dark=%v,more=%v", dark, more), func(t *testing.T) { trayContrast(t, dark, more) })
 		}
-		b := a.Bounds
-		return isColor(tt, int(b.X), int(b.Y+b.H/2), col) && isColor(tt, int(b.X)+1, int(b.Y+b.H/2), col)
 	}
-	if !edge("内核", k.AccentText) {
-		t.Error("the switch that is on has no heavy edge")
+}
+
+func trayContrast(t *testing.T, dark, more bool) {
+	k := env.TokensFor(dark, more)
+	near := func(tt *ui.Tester, x, y int, col ui.Color) bool {
+		px := tt.Image().RGBAAt(x, y)
+		return max(abs(int(px.R)-int(col.R)), abs(int(px.G)-int(col.G)), abs(int(px.B)-int(col.B))) < 16
 	}
-	if edge("TUN 模式", k.AccentText) {
-		t.Error("the switch that is off looks on")
-	}
-	a, ok := tt.Access("香港 01")
-	if !ok {
-		t.Fatalf("no node: %q", tt.Texts())
-	}
-	b, ring := a.Bounds, 0
-	for x := int(b.X); x < int(b.X)+10; x++ {
-		for y := int(b.Y + b.H/2 - 5); y < int(b.Y+b.H/2+5); y++ {
-			if isColor(tt, x, y, k.Off) {
-				ring++
+	for _, tc := range []struct {
+		state string
+		scale float32
+	}{
+		{"running", 1}, {"direct", 1}, {"groups", 1}, {"auto-fixed-down", 1}, {"search-none", 1}, {"keys", 1},
+		{"keys", 1.03}, // the list ends between two pixels, as with the fonts of Windows
+	} {
+		state := tc.state
+		sh := trayState(state)
+		sh.os = "windows" // without the material what is under a text is known
+		sh.pref = ui.Preferences{HighContrast: more, TextScale: tc.scale}
+		tt := sh.open(t, dark)
+		all := tt.AccessAll()
+		at := func(role ui.Role, name string) ui.Rect {
+			t.Helper()
+			a, ok := tt.AccessByRole(role, name)
+			if !ok {
+				t.Fatalf("%s: no %q: %q", state, name, tt.Texts())
+			}
+			return a.Bounds
+		}
+		top := at(ui.RoleRadio, "规则")
+		seen := 0
+		for _, e := range layoutOf(tt) { // what is on the card of the nodes
+			if e.text == "" || e.box.Y < top.Y+top.H+20 || e.box.Y > float32(tt.Image().Bounds().Dy())-50 || e.box.W < 1 {
+				continue
+			}
+			ground := k.Card
+			if e.ink == k.MarkText || e.text == "不可用" {
+				ground = k.WarnSoft
+			}
+			if state == "keys" && e.text == "Tokyo 072" {
+				ground = k.Track
+			}
+			seen++
+			if got := contrastOf(e.ink, ground); got < 4.5 {
+				t.Errorf("%s: %q has a contrast of %.1f", state, e.text, got)
 			}
 		}
-	}
-	if ring < 4 {
-		t.Errorf("%d pixels of the circle of a node not chosen are in Off", ring)
+		if seen < 1 {
+			t.Errorf("%s: no text on the card", state)
+		}
+		switch state {
+		case "running":
+			// The card's edge, beside the first row.
+			b := at(ui.RoleButton, "香港 01")
+			if got := near(tt, trayPanelPad, int(b.Y+b.H/2), k.Outline); got != more {
+				t.Errorf("the card has an outline: %v", got)
+			}
+			for _, sw := range []struct {
+				label string
+				on    bool
+			}{{"内核开关", true}, {"系统代理", true}, {"TUN 模式", false}} {
+				b := at(ui.RoleSwitch, sw.label)
+				mid := int(b.Y + b.H/2)
+				if more && (!near(tt, int(b.X), mid, k.SwitchOutline) || !near(tt, int(b.X+b.W)-1, mid, k.SwitchOutline)) {
+					t.Errorf("%s has no outline", sw.label)
+				}
+				// The end its knob is not at.
+				x := int(b.X+b.W) - 6
+				if sw.on {
+					x = int(b.X) + 6
+				}
+				if isColor(tt, x, mid, k.Accent) != sw.on {
+					t.Errorf("%s: its groove does not say that on is %v", sw.label, sw.on)
+				}
+			}
+		case "keys":
+			b := at(ui.RoleButton, "Tokyo 072")
+			x, y := int(b.X)+20, int(b.Y+0.5)
+			if !near(tt, x, y, k.Focus) && !near(tt, x, y+1, k.Focus) {
+				t.Errorf("no ring around the row of the keys: %v", tt.Image().RGBAAt(x, y))
+			}
+			if !isColor(tt, x, y+5, k.Track) {
+				t.Errorf("no ground under the row of the keys: %v", tt.Image().RGBAAt(x, y+5))
+			}
+			b = at(ui.RoleButton, "Tokyo 070")
+			if isColor(tt, int(b.X)+20, int(b.Y)+5, k.Track) {
+				t.Error("the node in use has the ground of the keys")
+			}
+			// More lies below: the last row fades, or a line says so.
+			i := slices.IndexFunc(all, func(a ui.AccessInfo) bool { return a.Role == ui.RoleList })
+			list := all[i].Bounds
+			if got := near(tt, int(list.X)+100, int(list.Y+list.H+0.5)-1, k.Outline); got != more {
+				t.Errorf("a line under the list: %v", got)
+			}
+		}
 	}
 }
 

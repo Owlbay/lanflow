@@ -46,25 +46,39 @@ func ValidateManualNodeAllowMissingSecret(n model.ManualNode) (model.ManualNode,
 // ManualNodeMissingSecret reports whether n lacks a credential required by
 // its protocol (e.g. synced from another device without the keychain entry or
 // while sync is locked).
-func ManualNodeMissingSecret(n model.ManualNode) bool {
+func ManualNodeMissingSecret(n model.ManualNode) bool { return len(ManualNodeMissing(n)) > 0 }
+
+// ManualNodeMissing names the credentials that ManualNodeMissingSecret finds
+// missing, as the sync file names them.
+func ManualNodeMissing(n model.ManualNode) (fields []string) {
+	need := func(field, value string) {
+		if strings.TrimSpace(value) == "" {
+			fields = append(fields, field)
+		}
+	}
 	switch strings.ToLower(strings.TrimSpace(n.Type)) {
 	case model.ProxyTypeSS, model.ProxyTypeTrojan, model.ProxyTypeHysteria2, model.ProxyTypeAnyTLS:
-		return strings.TrimSpace(n.Password) == ""
+		need("password", n.Password)
 	case model.ProxyTypeTrojanGo:
-		return strings.TrimSpace(n.Password) == "" || (n.SSOptsEnabled && strings.TrimSpace(n.SSOptsPassword) == "")
+		need("password", n.Password)
+		if n.SSOptsEnabled {
+			need("ssOptsPassword", n.SSOptsPassword)
+		}
 	case model.ProxyTypeVMess, model.ProxyTypeVLESS:
-		return strings.TrimSpace(n.UUID) == ""
+		need("uuid", n.UUID)
 	case model.ProxyTypeTUIC:
-		return strings.TrimSpace(n.Token) == "" && (strings.TrimSpace(n.UUID) == "" || strings.TrimSpace(n.Password) == "")
-	default:
-		return false
+		if strings.TrimSpace(n.Token) == "" {
+			need("uuid", n.UUID)
+			need("password", n.Password)
+		}
 	}
+	return fields
 }
 
-// manualNodeUses reports whether the protocol of n, as it is set up now,
+// ManualNodeUses reports whether the protocol of n, as it is set up now,
 // uses the credential field (a name of manualNodeSecretFields); what is
 // left of another protocol does not count.
-func manualNodeUses(n model.ManualNode, field string) bool {
+func ManualNodeUses(n model.ManualNode, field string) bool {
 	switch strings.ToLower(strings.TrimSpace(n.Type)) {
 	case model.ProxyTypeTrojan, model.ProxyTypeTrojanGo:
 		return field == "password" || field == "ssOptsPassword" && n.SSOptsEnabled

@@ -10,30 +10,27 @@ import (
 	"lanflow/internal/rpc"
 )
 
-// TestAllDelaysCancelled: the window that tests all nodes is told that the
+// TestAllDelaysCancelled: the window that tests nodes is told that the
 // test was stopped from elsewhere, with the very error of package app.
 func TestAllDelaysCancelled(t *testing.T) {
 	h := start(t, nil)
 	h.fake.Delay = 30 * time.Second
 	c, other := h.dial(t, "ui", false), h.dial(t, rpc.KindCtl, false)
-	for name, call := range map[string]struct {
-		test func() error
-		want error
-	}{
-		"TestAllDelays":  {c.TestAllDelays, app.ErrDelayTestsCancelled},
-		"TestGroupDelay": {func() error { return c.TestGroupDelay("节点选择") }, nil},
-		"TestProxyDelay": {func() error { return c.TestProxyDelay("香港 01") }, nil},
+	for name, test := range map[string]func() error{
+		"TestAllDelays":  c.TestAllDelays,
+		"TestGroupDelay": func() error { return c.TestGroupDelay("节点选择") },
+		"TestProxyDelay": func() error { return c.TestProxyDelay("香港 01") },
 	} {
 		done := make(chan error, 1)
-		go func() { done <- call.test() }()
+		go func() { done <- test() }()
 		eventually(t, name+" is not under way", func() bool { return h.fake.Proxies().TestTotal > 0 })
 		if err := other.CancelDelayTests(); err != nil {
 			t.Fatal(err)
 		}
 		select {
 		case err := <-done:
-			if err != call.want {
-				t.Errorf("%s returned %v (%T), want %v", name, err, err, call.want)
+			if err != app.ErrDelayTestsCancelled {
+				t.Errorf("%s returned %v (%T)", name, err, err)
 			}
 		case <-time.After(5 * time.Second):
 			t.Fatalf("%s goes on", name)

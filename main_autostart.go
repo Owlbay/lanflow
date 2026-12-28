@@ -18,22 +18,17 @@ var migrateLogin sync.Once
 // the launch agent can take a while when macOS shows its 「后台活动」 or
 // login item notices, and must never hold up the main thread or the
 // service's change listeners.
-type autostartWant struct {
-	open, admin bool
-}
-
 var autostart struct {
 	sync.Mutex
-	want      *autostartWant
-	busy      bool
-	applied   bool
-	lastOpen  bool
-	lastAdmin bool
+	want    *bool
+	busy    bool
+	applied bool
+	last    bool
 }
 
-func queueAutostart(exe string, open, admin bool) {
+func queueAutostart(exe string, open bool) {
 	autostart.Lock()
-	autostart.want = &autostartWant{open: open, admin: admin}
+	autostart.want = &open
 	if autostart.busy {
 		autostart.Unlock()
 		return
@@ -50,16 +45,15 @@ func queueAutostart(exe string, open, admin bool) {
 				autostart.Unlock()
 				return
 			}
-			skip := autostart.applied && want.open == autostart.lastOpen && want.admin == autostart.lastAdmin
+			skip := autostart.applied && *want == autostart.last
 			autostart.Unlock()
 			if skip {
 				continue
 			}
-			if applyAutostart(exe, want.open, want.admin) {
+			if applyAutostart(exe, *want) {
 				autostart.Lock()
 				autostart.applied = true
-				autostart.lastOpen = want.open
-				autostart.lastAdmin = want.admin
+				autostart.last = *want
 				autostart.Unlock()
 			}
 		}
@@ -67,7 +61,7 @@ func queueAutostart(exe string, open, admin bool) {
 }
 
 // applyAutostart (through queueAutostart) makes the login start the service process
-// (internal/autostart: a launch agent on macOS, a Run entry or Scheduled Task on Windows,
+// (internal/autostart: a launch agent on macOS, a Run entry on Windows,
 // an XDG autostart entry on Linux) when Settings.OpenAtLogin is on. The login item of the
 // versions before the split (MyGo's, which opens the app, i.e. the window) is removed the
 // first time: the service started at login opens the window itself
@@ -75,7 +69,7 @@ func queueAutostart(exe string, open, admin bool) {
 //
 // Development builds leave the login alone: the entries are the installed
 // app's too. IsPackaged does not tell them all, mygo dev makes a bundle.
-func applyAutostart(exe string, open, admin bool) bool {
+func applyAutostart(exe string, open bool) bool {
 	if devBuild {
 		return true
 	}
@@ -95,13 +89,13 @@ func applyAutostart(exe string, open, admin bool) bool {
 	if real, err := filepath.EvalSymlinks(exe); err == nil {
 		exe = real
 	}
-	changed, err := autostartpkg.ApplyElevated(exe, open, admin)
+	changed, err := autostartpkg.Apply(exe, open)
 	switch {
 	case err != nil:
 		log.Printf("lanflow: open at login: %v", err)
 		return false
 	case changed:
-		log.Printf("lanflow: open at login: %v admin=%v (%s)", open, admin, exe)
+		log.Printf("lanflow: open at login: %v (%s)", open, exe)
 	}
 	return true
 }

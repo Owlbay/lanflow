@@ -4,11 +4,7 @@ package i18n
 func init() {
 	register(JA, func() map[string]string {
 		return map[string]string{
-			"检测到 Tailscale，已启用兼容模式":                                          "Tailscale を検出し、互換モードを有効にしました",
-			"tailnet 地址和 MagicDNS 域名将直接经 Tailscale 访问，不经过 Lanflow 的节点和 TUN。": "tailnet アドレスと MagicDNS 名は Lanflow のノードと TUN を通さず、Tailscale 経由で直接接続します。",
-			"Tailscale 正在使用出口节点":                                             "Tailscale が出口ノードを使用中です",
-			"出口节点和 Lanflow 的 TUN 都会接管全部流量，同时开启会互相冲突。请在 Tailscale 中关闭出口节点，或关闭 Lanflow 的 TUN 只用系统代理。": "出口ノードと Lanflow の TUN はどちらも全通信を取り込むため、同時に使うと競合します。Tailscale で出口ノードをオフにするか、Lanflow の TUN をオフにしてシステムプロキシだけを使ってください。",
-			"Tailscale 兼容设置未能生效": "Tailscale 互換の設定を適用できませんでした",
+			"检测到 Tailscale，已启用兼容模式": "Tailscale を検出し、互換モードを有効にしました",
 			"Tailscale 正在使用出口节点，接管了全部流量。请在 Tailscale 中关闭出口节点后再开启 Lanflow 的 TUN；不关闭时可只用系统代理，tailnet 仍可直接访问":                                                          "Tailscale が出口ノードを使い、全通信を取り込んでいます。Tailscale で出口ノードをオフにしてから Lanflow の TUN をオンにしてください。オフにしない場合はシステムプロキシだけを使えば、tailnet には直接接続できます",
 			"Tailscale 兼容已关闭：tailnet 地址和 MagicDNS 域名按订阅规则处理，开启 TUN 时通常无法访问。":                                                                                        "Tailscale 互換はオフです。tailnet アドレスと MagicDNS 名はサブスクリプションのルールに従うため、TUN のオン中は通常接続できません。",
 			"未检测到 Tailscale。Tailscale 连上后，Lanflow 会在 10 秒内自动应用兼容配置。":                                                                                                "Tailscale を検出できません。Tailscale が接続すると、Lanflow は 10 秒以内に互換構成を自動で適用します。",

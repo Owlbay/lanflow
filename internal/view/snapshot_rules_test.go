@@ -13,10 +13,10 @@ import (
 // rulesSnapshots are those of 规则.
 var rulesSnapshots = []snapshot{
 	{name: "rules", page: env.Rules},
-	{name: "rules-add", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+	{name: "dialog-rules-add", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("添加规则"))
 	}},
-	{name: "rules-test", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+	{name: "dialog-rules-test", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("测试地址"))
 	}},
 	{name: "rules-sets", page: env.Rules, prep: clickSegment("规则集")},
@@ -35,7 +35,7 @@ var rulesSnapshots = []snapshot{
 	{name: "rules-deleted", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		deleteRule(t, tt, "openai.com")
 	}},
-	{name: "rules-tested", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
+	{name: "dialog-rules-tested", page: env.Rules, prep: func(t *testing.T, _ *fake.Fake, _ *Shell, tt *ui.Tester) {
 		click(t, tt, i18n.T("测试地址"))
 		tt.Type("www.google.com")
 		click(t, tt, i18n.T("测试"))

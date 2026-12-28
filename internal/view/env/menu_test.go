@@ -1,8 +1,10 @@
 package env_test
 
 import (
+	"fmt"
 	"image"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 	_ "unsafe" // for go:linkname
@@ -276,6 +278,35 @@ func TestMenuColors(t *testing.T) {
 	}
 }
 
+// TestMenuFloats: in the dark a menu is not the color of the card under it,
+// nor is a dialog.
+func TestMenuFloats(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
+		var k env.TokenSet
+		value := "一"
+		var button ui.Handle
+		tt := frame(form, true, ui.Preferences{ReduceMotion: true}, func(c *ui.Context) {
+			k = *env.Tokens(c)
+			env.Card(c).Fill().Padding(20).AlignItems(ui.Start).Children(func() {
+				env.Select(c, "排序", &value, []string{"一", "二", "三"}).Bind(&button)
+			})
+		})
+		if err := tt.Click("排序"); err != nil {
+			t.Fatal(err)
+		}
+		tt.Advance(time.Second)
+		a, ok := tt.AccessByRole(ui.RoleMenuItemCheckBox, "三")
+		if !ok {
+			t.Fatalf("no menu: %+v", tt.AccessAll())
+		}
+		px := tt.Image().RGBAAt(int(a.Bounds.X+a.Bounds.W)-6, int(a.Bounds.Y+a.Bounds.H/2))
+		got := ui.Color{R: px.R, G: px.G, B: px.B, A: px.A}
+		if got != k.Float || got == k.Card {
+			t.Errorf("form %d: the menu is %v, want %v, not the card's %v", form, got, k.Float, k.Card)
+		}
+	}
+}
+
 func abs(v int) int { return max(v, -v) }
 
 func TestSelect(t *testing.T) {
@@ -321,6 +352,139 @@ func TestContextMenu(t *testing.T) {
 	}
 	if err := tt.RightClick("机场"); err != nil || len(tt.Menu()) != 1 {
 		t.Errorf("a secondary click: %v, menu %q", err, tt.Menu())
+	}
+}
+
+// menuPage is a page with a menu button over rows, each a button with a context
+// menu of its own.
+type menuPage struct {
+	tt      *ui.Tester
+	form    env.Form
+	clicked []string
+}
+
+func newMenuPage(form env.Form) *menuPage {
+	p := &menuPage{form: form}
+	p.tt = ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+		ui.Column(c).Fill().Padding(20).Gap(12).Children(func() {
+			env.Menu(c, env.Button(c, env.Btn{Kind: env.Secondary, Label: "更多"}).AlignSelf(ui.Start), func(m *ui.Menu) {
+				env.Item(m, "刷新")
+			})
+			ui.Scroll(c).Grow(1).Children(func() { // where a finger waits before it presses
+				ui.Column(c).Padding(200, 0, 0, 0).Children(func() {
+					for _, name := range []string{"东京", "香港"} {
+						row := ui.ButtonBase(c.Key(name)).Label(name).Height(60).FillWidth().OnClick(func() { p.clicked = append(p.clicked, name) })
+						row.Children(func() { ui.Text(c, name) })
+						env.ContextMenu(c, row, func(m *ui.Menu) { env.Item(m, "测速 "+name) })
+					}
+				})
+			})
+		})
+	}), 400, 600, ui.TesterOptions{})
+	return p
+}
+
+func (p *menuPage) settle() {
+	p.tt.Frame()
+	p.tt.Advance(time.Second)
+	p.tt.Frame()
+}
+
+// press presses the middle of what is called name, with a finger or the mouse.
+func (p *menuPage) press(t *testing.T, r ui.Role, name string) {
+	t.Helper()
+	a, ok := p.tt.AccessByRole(r, name)
+	if !ok {
+		t.Fatalf("form %v: no %v %q: %+v", p.form, r, name, p.tt.AccessAll())
+	}
+	x, y := a.Bounds.X+a.Bounds.W-10, a.Bounds.Y+a.Bounds.H/2
+	if p.form == env.FormDesktop {
+		p.tt.ClickAt(x, y)
+	} else {
+		p.tt.FingerDown(x, y)
+		p.tt.Advance(60 * time.Millisecond)
+		p.tt.FingerUp(x, y)
+	}
+	p.settle()
+}
+
+// TestMenuOutside: a press beside a menu closes it and does nothing to what is
+// there; one on its button closes it, too, and the next one there counts. A
+// screen reader hears of nothing but the menu.
+func TestMenuOutside(t *testing.T) {
+	for _, form := range dialogForms {
+		p := newMenuPage(form)
+		tt := p.tt
+		reads := func() (all []string) {
+			for _, a := range tt.AccessAll() {
+				if a.Role != ui.RoleMenu && a.Role != ui.RoleMenuItem {
+					all = append(all, fmt.Sprintln(a.Role, a.Name))
+				}
+			}
+			return all
+		}
+		p.settle()
+		before := reads()
+		for _, how := range []string{"button", "row"} {
+			open := func() {
+				t.Helper()
+				if how == "button" {
+					p.press(t, ui.RoleMenuButton, "更多")
+				} else if err := tt.RightClick("东京"); err != nil {
+					t.Fatal(err)
+				}
+				p.settle()
+				if tt.Menu() == nil {
+					t.Fatalf("form %v, %s: no menu", form, how)
+				}
+			}
+			open()
+			if now := reads(); !slices.Equal(now, before) {
+				t.Errorf("form %v, %s: beside the menu a screen reader finds %q, without it %q", form, how, now, before)
+			}
+			p.press(t, ui.RoleButton, "香港")
+			if tt.Menu() != nil || len(p.clicked) != 0 {
+				t.Errorf("form %v, %s: a press beside the menu: menu %q, clicked %q", form, how, tt.Menu(), p.clicked)
+			}
+			if a, _ := tt.AccessByRole(ui.RoleMenuButton, "更多"); how == "button" && !a.Focused {
+				t.Errorf("form %v: the focus does not go back to the button", form)
+			}
+			open()
+			p.press(t, ui.RoleMenuButton, "更多")
+			if tt.Menu() != nil {
+				t.Errorf("form %v, %s: a press on the button leaves %q", form, how, tt.Menu())
+			}
+			p.press(t, ui.RoleButton, "香港")
+			if !slices.Equal(p.clicked, []string{"香港"}) {
+				t.Errorf("form %v, %s: with the menu closed a press clicks %q", form, how, p.clicked)
+			}
+			p.clicked = nil
+		}
+	}
+}
+
+// TestMenuSecondary: the secondary button on another row, or on the same one,
+// has the menu of that take the place of the one that is open, whose way of
+// closing it then has.
+func TestMenuSecondary(t *testing.T) {
+	for _, form := range dialogForms {
+		p := newMenuPage(form)
+		p.press(t, ui.RoleMenuButton, "更多")
+		for _, name := range []string{"东京", "香港", "香港"} {
+			row, ok := p.tt.AccessByRole(ui.RoleButton, name)
+			if !ok {
+				t.Fatalf("form %v: no row %q", form, name)
+			}
+			p.tt.RightClickAt(row.Bounds.X+row.Bounds.W/2, row.Bounds.Y+row.Bounds.H/2)
+			p.settle()
+			if got := p.tt.Menu(); !slices.Equal(got, []string{"测速 " + name}) {
+				t.Errorf("form %v: the secondary button on %s shows %q", form, name, got)
+			}
+		}
+		p.press(t, ui.RoleButton, "东京")
+		if p.tt.Menu() != nil || len(p.clicked) != 0 {
+			t.Errorf("form %v: a press beside it: menu %q, clicked %q", form, p.tt.Menu(), p.clicked)
+		}
 	}
 }
 
@@ -393,6 +557,203 @@ func TestMenuMore(t *testing.T) {
 				tt.Frame()
 				if first, last, _ := ink(); last < first*95/100 {
 					t.Errorf("form %v, dark %v, %d high, scrolled to the end: the last item stands out by %d, the first by %d", form, dark, h, last, first)
+				}
+			}
+		}
+	}
+}
+
+// TestMenuWidth: a menu of short items is wide enough to point at, and one of
+// long ones no wider than 280: they wrap.
+func TestMenuWidth(t *testing.T) {
+	for form, least := range map[env.Form]float32{env.FormDesktop: 176, env.FormTablet: 200, env.FormPhone: 200} {
+		for label, want := range map[string]float32{"更新": least, strings.Repeat("香港 IEPL 专线 高级 05 倍率 1.5 长名称 ", 3): 280} {
+			m := &menuTest{tt: frame(form, false, ui.Preferences{}, func(c *ui.Context) {
+				env.Menu(c, env.Button(c, env.Btn{Label: "更多"}), func(m *ui.Menu) { env.Item(m, label) })
+			})}
+			if err := m.tt.Click("更多"); err != nil {
+				t.Fatal(err)
+			}
+			m.tt.Advance(time.Second)
+			if r, _ := m.menu(); r.W != want {
+				t.Errorf("form %v, %q: the menu is %v wide, want %v", form, label, r.W, want)
+			}
+			if text, ok := m.tt.Find(label); !ok || (text.H > 50) != (want == 280) {
+				t.Errorf("form %v, %q: the text is at %+v, does not wrap or does without need", form, label, text)
+			}
+		}
+	}
+}
+
+// TestMenuText: a text at a menu's top is read whole, in gray, and neither the
+// keys nor a click choose it.
+func TestMenuText(t *testing.T) {
+	defer func(was bool) { menusReachUnavailable = was }(menusReachUnavailable)
+	menusReachUnavailable = false
+	const details = "1,204 个连接 · 上传 120 MB · 下载 3.4 GB · 最近 12 分钟前"
+	for _, form := range dialogForms {
+		var k env.TokenSet
+		picked := ""
+		m := &menuTest{tt: frame(form, false, ui.Preferences{}, func(c *ui.Context) {
+			k = *env.Tokens(c)
+			env.Menu(c, env.Button(c, env.Btn{Label: "更多"}), func(m *ui.Menu) {
+				env.MenuText(m, details)
+				if env.Item(m, "复制名称").Chosen() {
+					picked = "复制名称"
+				}
+			})
+		})}
+		tt := m.tt
+		tt.Key(0, ui.KeyTab)
+		tt.Key(0, ui.KeyEnter)
+		tt.Advance(time.Second)
+		a := m.bounds(t, ui.RoleMenuItem, details)
+		if info, _ := tt.AccessByRole(ui.RoleMenuItem, details); !info.Disabled {
+			t.Errorf("form %v: it reads as an item to choose", form)
+		}
+		if text, ok := tt.Find(details); !ok || text.H < 30 || text.H > a.H || !hasColor(tt, text, k.Muted) || hasColor(tt, text, k.Text) {
+			t.Errorf("form %v: the text is at %+v in %+v, gray %v", form, text, a, hasColor(tt, text, k.Muted))
+		}
+		tt.ClickAt(a.X+a.W/2, a.Y+a.H/2)
+		tt.Frame()
+		if tt.Menu() == nil {
+			t.Errorf("form %v: a click on it closes the menu", form)
+		}
+		tt.Key(0, ui.KeyUp)
+		tt.Key(0, ui.KeyDown)
+		tt.Key(0, ui.KeyEnter)
+		tt.Frame()
+		if picked != "复制名称" {
+			t.Errorf("form %v: the keys choose %q", form, picked)
+		}
+	}
+}
+
+// TestMenuBackGesture: Android takes the finger that lands beside an open menu,
+// or list, for its back gesture. That closes the menu alone: the page and the
+// dialog under it stay, until the next one. The back key after a plain press
+// beside a menu is not lost, nor is the one after a gesture that was given up.
+func TestMenuBackGesture(t *testing.T) {
+	type page struct {
+		tt     *ui.Tester
+		dialog bool
+		backs  int
+	}
+	nodes := pickNodes(12)
+	var move float32 // of the finger from event to event, before the system takes it
+	open := func(form env.Form, in bool) *page {
+		p, chosen := &page{dialog: in}, ""
+		controls := func(c *ui.Context) {
+			env.Menu(c, env.Button(c, env.Btn{Kind: env.Secondary, Label: "排序"}), func(m *ui.Menu) { env.Item(m, "按延迟") })
+			if form != env.FormPhone { // a sheet there, which is a dialog
+				env.Pick(c, env.Button(c.Key("pick"), env.Btn{Kind: env.Secondary, Label: "出口"}), env.PickOptions{Title: pickTitle, Items: nodes, Value: &chosen})
+			}
+		}
+		w, h := windowOf(form)
+		p.tt = ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(120, 40).AlignItems(ui.Start).Children(func() {
+				if !in {
+					controls(c)
+				}
+			})
+			if p.dialog {
+				env.Dialog(c, &p.dialog, env.DialogOptions{Title: "表单", OK: &env.Btn{Label: "保存"}}, func() { controls(c) }, nil)
+			}
+			if env.BackShortcut(c, true) {
+				p.backs++
+			}
+		}), w, h, ui.TesterOptions{})
+		return p
+	}
+	for _, form := range []env.Form{env.FormPhone, env.FormTablet} {
+		for _, in := range []bool{false, true} {
+			for _, what := range []string{"排序", "出口"} {
+				if form == env.FormPhone && what == "出口" {
+					continue
+				}
+				name := fmt.Sprintf("form %v, in a dialog %v, %s", form, in, what)
+				p := open(form, in)
+				settle := func() {
+					p.tt.Frame()
+					p.tt.Advance(time.Second)
+					p.tt.Frame()
+				}
+				shows := func() bool { return p.tt.Menu() != nil || p.tt.HasText("东京 001") }
+				press := func() {
+					t.Helper()
+					for _, r := range []ui.Role{ui.RoleMenuButton, ui.RolePopUpButton} {
+						if a, ok := p.tt.AccessByRole(r, what); ok {
+							p.tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+						}
+					}
+					settle()
+					if !shows() {
+						t.Fatalf("%s: does not open", name)
+					}
+				}
+				gesture := func() { // as far as the system has it
+					p.tt.FingerDown(2, 300)
+					for x := range 4 {
+						p.tt.Advance(16 * time.Millisecond)
+						p.tt.FingerMove(2+float32(x)*move, 300)
+					}
+					p.tt.FingerCancel()
+					settle()
+				}
+				back := func() {
+					p.tt.Key(0, ui.KeyEscape)
+					p.tt.Key(0, ui.KeyBack)
+					settle()
+				}
+				went := func() bool { return p.backs > 0 || p.dialog != in }
+				again := func() {
+					p.dialog, p.backs = in, 0
+					settle()
+				}
+				settle()
+				// Escape comes first; whoever has it keeps the other from coming.
+				for i, k := range []ui.Key{ui.KeyEscape, ui.KeyBack, ui.KeyEscape, ui.KeyBack} {
+					move = float32(i/2) * 10
+					press()
+					gesture()
+					if shows() || went() {
+						t.Fatalf("%s: the finger alone: open %v, went %v", name, shows(), went())
+					}
+					p.tt.Key(0, k)
+					settle()
+					if went() {
+						t.Errorf("%s: the gesture that closed it goes back as well (key %v, moved by %v)", name, k, move)
+						again()
+					}
+					gesture()
+					back()
+					if !went() {
+						t.Errorf("%s: the next gesture does not go back", name)
+					}
+					again()
+				}
+				press()
+				p.tt.FingerDown(2, 300)
+				p.tt.Advance(60 * time.Millisecond)
+				p.tt.FingerUp(2, 300)
+				settle()
+				if shows() || went() {
+					t.Fatalf("%s: a press beside it: open %v, went %v", name, shows(), went())
+				}
+				back()
+				if !went() {
+					t.Errorf("%s: the back key after a press beside it is lost", name)
+				}
+				again()
+				press()
+				gesture() // and given up
+				p.tt.FingerDown(200, 700)
+				p.tt.FingerUp(200, 700)
+				settle()
+				again() // the press may be beside the dialog
+				back()
+				if !went() {
+					t.Errorf("%s: the back key after a gesture that was given up is lost", name)
 				}
 			}
 		}

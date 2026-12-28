@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
@@ -32,6 +33,7 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 	}
 	s.opMu.Lock()
 	defer s.opMu.Unlock()
+	defer s.byUser()()
 
 	old := s.d.store.ManualNodes()
 	next := make([]model.ManualNode, 0, len(old)+1)
@@ -62,6 +64,12 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		}
 		seen[x.Name] = true
 	}
+	if newNodeSecret(prev, n) {
+		if err := s.needKey(fillsNode + n.ID); err != nil {
+			return n, err
+		}
+	}
+	profile.AssignNodeIDs(next) // what is stored is what the core takes (inputsOf)
 
 	s.mu.Lock()
 	bin := s.state.coreBin
@@ -79,8 +87,7 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		p.discard()
 		return n, fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 	}
-	s.refreshStore(TopicProxies, TopicStatus)
-	s.markSyncDirty()
+	s.nodesChanged()
 
 	var outNode model.ManualNode
 	for _, x := range saved {
@@ -95,20 +102,20 @@ func (s *Service) SaveManualNode(n model.ManualNode) (model.ManualNode, error) {
 		if p.tmp != "" {
 			if err := s.reloadPrepared(p); err != nil {
 				_, _ = s.d.store.SetManualNodes(old)
-				s.refreshStore(TopicProxies, TopicStatus)
-				return n, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err)
+				s.nodesChanged()
+				return n, heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
 			}
 		} else if err := s.reloadLocked(); err != nil {
 			_, _ = s.d.store.SetManualNodes(old)
-			s.refreshStore(TopicProxies, TopicStatus)
-			return n, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err)
+			s.nodesChanged()
+			return n, heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
 		}
 		s.onManualNodeSaved(prev, outNode)
 		return outNode, nil
 	}
 
 	p.discard()
-	if !hasSub && len(old) == 0 && bin != "" && !onAndroid() {
+	if !hasSub && len(old) == 0 && bin != "" && s.mayStartItself(startFirst) {
 		_ = s.startLocked()
 	}
 	s.onManualNodeSaved(prev, outNode)
@@ -137,8 +144,7 @@ func (s *Service) DeleteManualNode(id string) error {
 		if _, err := s.d.store.SetManualNodes(next); err != nil {
 			return fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 		}
-		s.refreshStore(TopicProxies, TopicStatus)
-		s.markSyncDirty()
+		s.nodesChanged()
 		s.onManualNodeDeleted(id)
 		if s.running() {
 			return s.stopLocked()
@@ -162,23 +168,46 @@ func (s *Service) DeleteManualNode(id string) error {
 		p.discard()
 		return fmt.Errorf(i18n.T("保存手动节点失败：%v"), err)
 	}
+	s.nodesChanged()
+
+	var err error
+	switch {
+	case !s.running():
+		p.discard()
+	case p.tmp != "":
+		err = s.reloadPrepared(p)
+	default:
+		err = s.reloadLocked()
+	}
+	if takenBack(err) {
+		_, _ = s.d.store.SetManualNodes(old)
+		s.nodesChanged()
+		return heldOr(err, fmt.Errorf(i18n.T("手动节点已撤销：%v"), err))
+	}
+	s.onManualNodeDeleted(id)
+	return err
+}
+
+// newNodeSecret reports whether n has a credential that prev, nil for none, does
+// not have.
+func newNodeSecret(prev *model.ManualNode, n model.ManualNode) bool {
+	return slices.ContainsFunc(syncfile.ManualNodeSecretFields, func(f string) bool {
+		v := *modelSecretPtr(&n, f)
+		return v != "" && (prev == nil || v != *modelSecretPtr(prev, f))
+	})
+}
+
+// nodesChanged follows a change of the stored manual nodes, also one that was
+// taken back: the file may have it by then.
+func (s *Service) nodesChanged() {
 	s.refreshStore(TopicProxies, TopicStatus)
 	s.markSyncDirty()
-	s.onManualNodeDeleted(id)
-
-	if s.running() {
-		if p.tmp != "" {
-			return s.reloadPrepared(p)
-		}
-		return s.reloadLocked()
-	}
-	p.discard()
-	return nil
+	s.em.emit(TopicSettings) // ConfigSyncStatus says what is still to be uploaded
 }
 
 func (s *Service) onManualNodeSaved(prev *model.ManualNode, cur model.ManualNode) {
 	s.markSyncDirty()
-	s.clearUnresolvedNodeRefsForNode(cur.ID)
+	s.nodeSaved(prev, cur)
 	if prev == nil || s.Settings().Sync.Mode == model.SyncOff {
 		return
 	}
@@ -191,7 +220,7 @@ func (s *Service) onManualNodeSaved(prev *model.ManualNode, cur model.ManualNode
 
 func (s *Service) onManualNodeDeleted(id string) {
 	s.markSyncDirty()
-	s.clearUnresolvedNodeRefsForNode(id)
+	s.nodeDeleted(id)
 	if s.Settings().Sync.Mode != model.SyncOff {
 		s.forgetManualNodeSecrets(id)
 	}

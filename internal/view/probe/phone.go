@@ -86,7 +86,7 @@ func (p *Page) phoneView(c *ui.Context, l layout, s state) {
 // phoneExitRow shows the exit and pushes the list of them.
 func (p *Page) phoneExitRow(c *ui.Context, target string) {
 	k, z := env.Tokens(c), env.Sizes(c)
-	name, value := i18n.T("出口"), targetLabel(target)
+	name, value := i18n.T("出口"), p.label(target)
 	row := ui.ButtonBase(c.Key("exits")).Row().FillWidth().MinWidth(0).MinHeight(z.SettingRow).Padding(8, z.CardPad).Gap(12).
 		AlignItems(ui.Center).Justify(ui.Start).Label(name).Value(value).Cursor(ui.CursorPointer)
 	if row.Pressed() {
@@ -99,7 +99,7 @@ func (p *Page) phoneExitRow(c *ui.Context, target string) {
 	})
 	if row.Clicked() {
 		opts := p.exits()
-		p.exitList = ui.ListState{}
+		p.exitList, p.exitFind, p.query = ui.ListState{}, false, ""
 		p.exitList.ScrollTo(slices.Index(opts, target), ui.Center)
 		p.choosing.Store(true)
 	}
@@ -107,14 +107,26 @@ func (p *Page) phoneExitRow(c *ui.Context, target string) {
 
 // phoneExits is the pushed list of exits, the current one checked; a tap
 // chooses one and goes back. Only the rows in view are built: a
-// subscription may have hundreds of nodes.
+// subscription may have hundreds of nodes. The search over them stays as they
+// get fewer.
 func (p *Page) phoneExits(c *ui.Context, opts []string, target string) {
 	z := env.Sizes(c)
 	size, _ := env.TextStyle(c, env.TextBodyStrong)
 	h := max(z.SettingRow, exitLines*size*1.4+12)
-	p.exitList.RowHeight = h
-	p.exitList.Key = func(i int) any { return opts[i] }
 	ui.Column(c.Key("phone-exits")).Fill().Padding(0, z.PagePad, 16, z.PagePad).Children(func() {
+		if p.exitFind = p.exitFind || len(opts) > env.MenuMost; p.exitFind {
+			if env.SearchBox(c.Key("search"), &p.query, i18n.T("搜索")).Shrink(0).Margin(0, 0, 12, 0).Changed() {
+				p.exitList.ScrollTo(0, ui.Start)
+			}
+			finds := env.Finds(p.query)
+			opts = slices.DeleteFunc(opts, func(o string) bool { return !finds(p.label(o)) })
+		}
+		if len(opts) == 0 {
+			env.Text(c, env.TextBody, i18n.T("没有找到匹配的结果")).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).Padding(24, 0).Role(ui.RoleStatus)
+			return
+		}
+		p.exitList.RowHeight = h
+		p.exitList.Key = func(i int) any { return opts[i] }
 		card(c).FillWidth().Height(h * float32(len(opts))).Shrink(1).MinHeight(0).Children(func() {
 			ui.List(c.Key("exits"), &p.exitList, len(opts), func(i int) {
 				o := opts[i]
@@ -122,7 +134,7 @@ func (p *Page) phoneExits(c *ui.Context, opts []string, target string) {
 					if i > 0 {
 						ui.Box(c).FillWidth().Height(1).Shrink(0).Background(env.Tokens(c).Hair)
 					}
-					if p.phoneExit(c, targetLabel(o), o == target) {
+					if p.phoneExit(c, p.label(o), o == target) {
 						p.choosing.Store(false)
 						if o != target {
 							p.choose(o)
@@ -142,7 +154,8 @@ const exitLines = 2
 func (p *Page) phoneExit(c *ui.Context, label string, on bool) bool {
 	k, z := env.Tokens(c), env.Sizes(c)
 	row := ui.ButtonBase(c.Key("exit")).Row().Grow(1).PaddingX(z.CardPad).Gap(12).AlignItems(ui.Center).Justify(ui.Start).FillWidth().
-		Label(label).Role(ui.RoleRadio).Checked(on).Cursor(ui.CursorPointer)
+		Label(label).Role(ui.RoleRadio).Checked(on).Cursor(ui.CursorPointer).
+		KeepFocus() // the keyboard of the search going would move the row from under the finger
 	if row.Pressed() {
 		row.Background(k.Hover)
 	}

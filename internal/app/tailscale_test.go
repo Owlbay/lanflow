@@ -210,7 +210,7 @@ func TestTailscaleExitNode(t *testing.T) {
 	h.ts.set(exit)
 	h.s.recheckTailscale()
 	ns := h.s.TakeNotices()
-	if len(ns) != 1 || ns[0].Kind != "error" || !strings.Contains(ns[0].Title, "出口节点") {
+	if len(ns) != 1 || ns[0].Event != EvExitNode {
 		t.Fatalf("notices = %+v", ns)
 	}
 }

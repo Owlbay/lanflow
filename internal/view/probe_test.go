@@ -61,7 +61,7 @@ func TestProbeHeaderLongName(t *testing.T) {
 				api.ShowProbe(longNode, state)
 				tt.Frame()
 				run := map[fake.ProbeSample]string{fake.ProbeNotRun: "开始检测", fake.ProbeOneAddress: "重新检测", fake.ProbeInProgress: "停止"}[state]
-				sel := fits(ui.RoleMenuButton, exitButton(tt))
+				sel := fits(ui.RolePopUpButton, exitButton(tt))
 				if sel.W > 220+2*24+0.5 || sel.W < 120 { // the words, and what is around them
 					t.Errorf("%s at %d: the list of exits is %v wide", lang, w, sel.W)
 				}
@@ -91,7 +91,7 @@ func TestProbeHeaderLongName(t *testing.T) {
 				t.Errorf("%s at %d: the check did not run", lang, w)
 			}
 			// The whole name is in the tooltip.
-			if a, _ := tt.AccessByRole(ui.RoleMenuButton, exitButton(tt)); !strings.Contains(a.Description, longNode) {
+			if a, _ := tt.AccessByRole(ui.RolePopUpButton, exitButton(tt)); !strings.Contains(a.Description, longNode) {
 				t.Errorf("%s at %d: the whole name is not said: %+v", lang, w, a)
 			}
 		}
@@ -102,7 +102,7 @@ func TestProbeHeaderLongName(t *testing.T) {
 // when that is long.
 func exitButton(tt *ui.Tester) string {
 	for _, a := range tt.AccessAll() {
-		if a.Role == ui.RoleMenuButton && strings.HasPrefix(a.Name, i18n.T("出口")+i18n.T("：")) {
+		if a.Role == ui.RolePopUpButton && strings.HasPrefix(a.Name, i18n.T("出口")+i18n.T("：")) {
 			return a.Name
 		}
 	}

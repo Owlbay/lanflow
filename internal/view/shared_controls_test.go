@@ -109,7 +109,7 @@ func TestCodeFollowsLook(t *testing.T) {
 		tt.Frame()
 		s.getPage(env.Settings).(*settings.Page).SetOverrideText("log-level: warning\n")
 		tt.Frame()
-		check := func(what string, btn string) {
+		check := func(what, btn string, dx float32) { // dx: from the button to under the code
 			t.Helper()
 			tt.SetDark(dark)
 			pass(tt, time.Second)
@@ -120,8 +120,8 @@ func TestCodeFollowsLook(t *testing.T) {
 				t.Fatalf("no %q: %q", btn, tt.Texts())
 			}
 			img := drawn(tt)
-			x, y := b.Bounds.X+300, b.Bounds.Y-60
-			want, line := k.Card, k.Line
+			x, y := b.Bounds.X+dx, b.Bounds.Y-60
+			want, line := k.Card, k.FloatLine // the editor is in a dialog
 			if dark {
 				want = k.Bg
 			}
@@ -141,12 +141,12 @@ func TestCodeFollowsLook(t *testing.T) {
 			}
 			t.Errorf("%s: no line around it", what)
 		}
-		check("editor", "预览差异")
+		check("editor", "预览差异", 300)
 		click(t, tt, i18n.T("预览差异"))
 		tt.SetDark(!dark)
 		tt.Frame()
 		tt.Frame()
-		check("diff", "返回编辑")
+		check("diff", "取消", -200)
 	})
 }
 

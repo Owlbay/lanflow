@@ -77,6 +77,14 @@ func (e *Env) ShowSaved(path string) {
 	RevealInFolder(path)
 }
 
+// UsedTemp is DropTemp after a job on the file at path, which ended with err:
+// where the user is asked first, the same job needs it again.
+func (e *Env) UsedTemp(path string, err error) {
+	if !AsksFirst(err) {
+		e.DropTemp(path)
+	}
+}
+
 // DropTemp removes the copy at path that the system made for the app, or the
 // app for the system. It does nothing on a computer, nor to a file outside the
 // temporary directory.

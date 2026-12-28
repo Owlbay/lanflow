@@ -130,16 +130,7 @@ func TestLongNameElsewhere(t *testing.T) {
 		panel.Frame()
 		cut := 0
 		for _, e := range layoutOf(panel) {
-			switch {
-			case strings.HasPrefix(e.text, "当前："):
-				if e.text != "当前："+long || !e.cut || !e.middle {
-					t.Errorf("%s: the node in use is %v, cut %v", way, e, e.cut)
-				}
-			case strings.HasSuffix(e.text, " 个节点"):
-				if e.cut {
-					t.Errorf("%s: %v is cut", way, e)
-				}
-			case strings.Contains(e.text, strings.Fields(longWays[way])[2]) && e.cut:
+			if strings.Contains(e.text, strings.Fields(longWays[way])[2]) && e.cut {
 				cut++
 				if !e.middle {
 					t.Errorf("%s: %v loses its end", way, e)
@@ -150,7 +141,7 @@ func TestLongNameElsewhere(t *testing.T) {
 			t.Errorf("%s: no name is cut in the panel: %q", way, panel.Texts())
 		}
 
-		all, ok := panel.AccessByRole(ui.RoleButton, "全部代理组")
+		all, ok := panel.AccessByRole(ui.RoleButton, "切换代理组，当前 节点选择")
 		if !ok {
 			t.Fatalf("no list of the groups: %q", panel.Texts())
 		}

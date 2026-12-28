@@ -46,7 +46,13 @@ func (p *Page) providers(c *ui.Context, provs []model.ProxyProvider, px model.Pr
 			if updatable {
 				env.Button(c.Key("update-all"), env.Btn{Kind: env.Plain, Label: i18n.T("全部更新"),
 					Busy: updating, Disabled: updating,
-					OnClick: func() { p.e.Run(p.e.API.UpdateAllProxyProviders, i18n.T("已更新全部代理集合")) }}).Shrink(0).Label(i18n.T("更新全部代理集合"))
+					OnClick: func() {
+						p.e.Try(i18n.T("有代理集合没有更新"), p.e.API.UpdateAllProxyProviders, func() {
+							if !p.provOpen || p.e.Unseen(env.Proxies) { // else each says when it was
+								p.e.Toast(i18n.T("已更新全部代理集合"), false)
+							}
+						})
+					}}).Shrink(0).Label(i18n.T("更新全部代理集合"))
 			}
 		})
 		if p.provOpen != wasOpen {
@@ -109,10 +115,14 @@ func (p *Page) provider(c *ui.Context, pv model.ProxyProvider, px model.ProxySna
 			}
 			up := env.Button(c.Key("up"), env.Btn{Kind: env.Plain, Icon: "refresh", IconOnly: true, Label: i18n.Tf("更新 %s", pv.Name),
 				Busy: pv.Updating, Disabled: !canUpdate(pv) || pv.Updating,
-				OnClick: func() { p.e.Run(func() error { return p.e.API.UpdateProxyProvider(pv.Name) }, "") }})
+				OnClick: func() {
+					p.e.Try(i18n.Tf("「%s」没有更新", pv.Name), func() error { return p.e.API.UpdateProxyProvider(pv.Name) }, nil)
+				}})
 			hc := env.Button(c.Key("hc"), env.Btn{Kind: env.Plain, Icon: "bolt", IconOnly: true, Label: i18n.Tf("健康检查 %s", pv.Name),
 				Busy: checking, Disabled: checking || pv.TestURL == "",
-				OnClick: func() { p.e.Run(func() error { return p.e.API.HealthCheckProvider(pv.Name) }, "") }})
+				OnClick: func() {
+					p.e.Try(i18n.Tf("「%s」健康检查失败", pv.Name), func() error { return p.e.API.HealthCheckProvider(pv.Name) }, nil)
+				}})
 			if !p.onPhone() {
 				up.Tooltip(i18n.T("更新"))
 				hc.Tooltip(i18n.T("测速"))

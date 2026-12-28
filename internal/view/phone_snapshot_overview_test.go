@@ -15,6 +15,12 @@ import (
 var phoneOverviewSnapshots = []snapshot{
 	// Connected, not connected, connecting, an error, first run.
 	{name: "home", page: env.Overview},
+	{name: "home-notify-offer", page: env.Overview, prep: offerNotifications},
+	{name: "home-notify-offer-large", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
+		tt.SetPreferences(ui.Preferences{TextScale: 2})
+		offerNotifications(t, api, s, tt)
+		tt.Scroll(195, 400, 0, 250)
+	}},
 	{name: "home-stopped", page: env.Overview, prep: stopCore},
 	{name: "home-connecting", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		setCore(s, model.CoreStarting, "")
@@ -26,7 +32,7 @@ var phoneOverviewSnapshots = []snapshot{
 	{name: "home-first-run-downloading", page: env.Overview, prep: firstRunDownloading},
 	{name: "home-first-run-elsewhere", page: env.Overview, prep: firstRunElsewhere},
 	{name: "home-first-run-failed", page: env.Overview, prep: firstRunFailed},
-	{name: "home-first-run-no-link", page: env.Overview, prep: firstRunNoLink},
+	{name: "dialog-home-first-run-no-link", page: env.Overview, prep: firstRunNoLink},
 	{name: "home-first-run-large", page: env.Overview, prep: func(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 		tt.SetPreferences(ui.Preferences{TextScale: 2})
 		firstRunFailed(t, api, s, tt)

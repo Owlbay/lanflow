@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -17,6 +18,7 @@ import (
 	"lanflow/internal/platform/atrust"
 	"lanflow/internal/platform/helper"
 	"lanflow/internal/platform/netinfo"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/platform/procicon"
 	"lanflow/internal/platform/sysdns"
 	"lanflow/internal/platform/sysproxy"
@@ -113,6 +115,10 @@ type helperAPI interface {
 	// Check requires.
 	SetBundled(ctx context.Context, path string) error
 	Install(ctx context.Context, o helper.InstallOptions) error
+	// Register has the installed helper accept another core beside the one it
+	// runs; helper.ErrCannotRegister, before any prompt, when only Install will
+	// do.
+	Register(ctx context.Context, o helper.InstallOptions) error
 	Uninstall(ctx context.Context) error
 }
 
@@ -195,6 +201,8 @@ type deps struct {
 	netinfo    func(ctx context.Context) (model.NetInfo, error)
 	httpDirect func(timeout time.Duration) *http.Client
 	httpVia    func(port int, timeout time.Duration) *http.Client
+	// dial connects from this machine, past the core; nil = net.Dialer.
+	dial func(ctx context.Context, network, address string) (net.Conn, error)
 	// directProbe returns the client that checks the direct exit: its
 	// requests leave from this machine's own public address even while a
 	// TUN holds the default route. When it cannot have one it says why; the
@@ -269,9 +277,32 @@ type deps struct {
 	// notification updates, battery management); nil elsewhere.
 	android tunnel.AndroidHost
 
+	// vpn is what the user has to allow of a phone's VPN (autostart.go); nil =
+	// nothing. perms has it too, for asking. vpnUp reports whether the VPN is
+	// up, whoever started it (tunnel.SystemStatus); nil = never known.
+	vpn   tunnel.Permission
+	vpnUp func(ctx context.Context) (bool, error)
+	// vpnEnd is tunnel.LastEnd's; nil where the tunnel does not keep it.
+	vpnEnd func() error
+	// vpnNotices is tunnel.EndNotices'; nil where only the app notifies.
+	vpnNotices func(on bool)
+
 	// proxyGuard arms an out-of-process Windows system-proxy cleanup guard
 	// while Lanflow owns the system proxy; nil elsewhere or in tests.
 	proxyGuard proxyGuard
+
+	// perms are the system's permissions (perms.go); nil = none are needed.
+	perms perm.Items
+	// permOps are the operations the system prompts for each time.
+	permOps map[PermissionOp]permOp
+	// permGiven are what follows when a permission that was missing is there
+	// (permafter.go).
+	permGiven map[Permission]permAfter
+	// wifi reads the name of the Wi-Fi network (netinfo.WiFiName; nil = there
+	// is none); only wifi.go calls it. wifiNeedsVPN (nil = no) is
+	// netinfo.WiFiNeedsVPN.
+	wifi         func(ctx context.Context) (string, error)
+	wifiNeedsVPN func(ctx context.Context) bool
 }
 
 // ---- real adapters ----
@@ -340,6 +371,9 @@ func (realHelper) SetBundled(ctx context.Context, path string) error {
 func (realHelper) Install(ctx context.Context, o helper.InstallOptions) error {
 	return helper.Install(ctx, o)
 }
+func (realHelper) Register(ctx context.Context, o helper.InstallOptions) error {
+	return helper.Register(ctx, o)
+}
 func (realHelper) Uninstall(ctx context.Context) error { return helper.Uninstall(ctx) }
 
 type realProfile struct{}
@@ -358,6 +392,9 @@ func (realProfile) CheckYAML(data []byte) error { return profile.CheckYAML(data)
 // physical interface.
 func physicalProbe(ctx context.Context, timeout time.Duration) (*http.Client, error) {
 	c, _, err := netx.PhysicalDirect(ctx, timeout)
+	if errors.Is(err, netinfo.ErrNoPhysical) {
+		return nil, errors.New(i18n.T("找不到物理网卡，无法实测本机出口"))
+	}
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("找不到物理网卡，无法实测本机出口：%v"), err)
 	}
@@ -416,6 +453,8 @@ func realDeps(ctrl *controller.Client, mgr *core.Manager, store *profile.Store, 
 		store:         store,
 		prof:          realProfile{},
 		netinfo:       netinfo.Get,
+		wifi:          netinfo.WiFiName,
+		wifiNeedsVPN:  netinfo.WiFiNeedsVPN,
 		httpDirect:    netx.Direct,
 		httpVia:       netx.ViaPort,
 		directProbe:   physicalProbe,
@@ -437,5 +476,6 @@ func realDeps(ctrl *controller.Client, mgr *core.Manager, store *profile.Store, 
 		now:           time.Now,
 		fileIcon:      procicon.Load,
 		proxyGuard:    newProxyGuard(),
+		perms:         perm.System(),
 	}
 }

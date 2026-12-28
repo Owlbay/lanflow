@@ -1,12 +1,14 @@
 package capture
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -22,6 +24,7 @@ type turning struct {
 	state env.SwitchState // SwitchTurningOn or SwitchTurningOff, 0 when settled
 	from  int64           // the row whose detail was open as it began, 0 for none
 	err   string
+	again func()              // what trying again does, where it may do with nothing else changed; else nil
 	at    model.CaptureStatus // as err left it
 }
 
@@ -53,16 +56,27 @@ func (p *Page) switchDecryption(on bool, job func() error) {
 		return
 	}
 	p.e.FlushUndo() // it starts or drops the records
-	p.turn = turning{state: env.SwitchTurningOff, from: p.sel}
-	if on {
-		p.turn.state = env.SwitchTurningOn
-	}
-	p.e.Then(job, func(err error) {
-		p.turn.state = env.SwitchOff
+	p.turn = turning{from: p.sel}
+	again := func() { p.switchDecryption(on, job) } // without what is said of this time
+	p.e.WithKey(env.KeyWork{Name: "capture", Do: job, Busy: func(busy bool) {
+		switch {
+		case !busy:
+			p.turn.state = env.SwitchOff
+		case on:
+			p.turn.state = env.SwitchTurningOn
+		default:
+			p.turn.state = env.SwitchTurningOff
+		}
+	}, Refused: func(err error, _ func()) {
+		p.turn.err, p.turn.at, p.turn.again = p.e.RefusedText(err), p.e.API.CaptureStatus(), again
+	}, Done: func(err error) {
 		if err != nil {
 			p.turn.err, p.turn.at = err.Error(), p.e.API.CaptureStatus()
+			if on && errors.Is(err, app.ErrCaptureKeyLocked) { // the keychain asks again
+				p.turn.again = again
+			}
 		}
-	})
+	}})
 }
 
 // switchPad is over and under what a row of the switch's card says.
@@ -89,6 +103,9 @@ func (p *Page) decryptSwitch(c *ui.Context, st model.CaptureStatus) {
 					}
 				}
 			})
+			if p.turn.err != "" && p.turn.again != nil {
+				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重试"), OnClick: p.turn.again}).Shrink(0)
+			}
 			state := p.turn.state
 			if !p.turn.busy() {
 				state = env.SwitchOf(st.Enabled)
@@ -103,7 +120,7 @@ func (p *Page) decryptSwitch(c *ui.Context, st model.CaptureStatus) {
 			row(func() {
 				env.Num(c, env.TextBody, i18n.Tf("%s 后自动关闭", Remaining(st.Until))).Grow(1).Basis(0).MinWidth(0)
 				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("延长 30 分钟"), OnClick: func() {
-					p.e.Run(p.e.API.ExtendCapture, "")
+					p.e.Try(i18n.T("自动关闭时间没有延长"), p.e.API.ExtendCapture, nil)
 				}}).Shrink(0)
 			})
 		}

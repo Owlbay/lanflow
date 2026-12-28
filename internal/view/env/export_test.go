@@ -9,3 +9,14 @@ func EachAccent(fn func(id string)) {
 		fn(p.id)
 	}
 }
+
+// LevelSource is the SVG of a level icon.
+var LevelSource = levelSource
+
+// AsAndroid has the fields as Android's keyboards need them while fn runs.
+func AsAndroid(on bool, fn func()) {
+	was := android
+	defer func() { android = was }()
+	android = on
+	fn()
+}

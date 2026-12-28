@@ -1,12 +1,18 @@
 package split
 
 import (
+	"bufio"
 	"context"
+	"encoding/json"
 	"fmt"
+	"net"
 	"os"
 	"os/signal"
 	"path/filepath"
 	"runtime"
+	"slices"
+	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"syscall"
@@ -298,36 +304,221 @@ func TestTwoProcesses(t *testing.T) {
 	}
 }
 
+// noticesTest waits for OnNew.
+type noticesTest struct{ *Notices }
+
+// told waits until OnNew has all that was taken.
+func (n noticesTest) told(t *testing.T) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		n.mu.Lock()
+		saying := n.saying
+		n.mu.Unlock()
+		if !saying {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("OnNew was not called with everything")
+		}
+		time.Sleep(time.Millisecond)
+	}
+}
+
 func TestNotices(t *testing.T) {
 	f := fake.NewInstant()
-	n := NewNotices(f)
+	n := noticesTest{NewNotices(f)}
 	now := time.Unix(1000, 0)
 	n.now = func() time.Time { return now }
 	var shown []app.Notice
 	n.OnNew = func(x app.Notice) { shown = append(shown, x) }
-	f.PushNotice(app.Notice{Kind: "core-crash", Title: "crash", System: true})
-	f.PushNotice(app.Notice{Kind: "toast", Title: "hi"})
+	f.PushNotice(app.NewNotice(app.EvConnDown, "crash", ""))
+	f.PushNotice(app.NewNotice(app.EvConnRecovered, "hi", ""))
 	n.Pull()
 	if len(shown) != 2 {
 		t.Fatalf("OnNew got %v", shown)
 	}
 	now = now.Add(5 * time.Minute) // the window opens later
 	got := n.TakeNotices()
-	if len(got) != 1 || got[0].Kind != "core-crash" {
+	if len(got) != 1 || got[0].Event != app.EvConnDown {
 		t.Fatalf("kept for the window: %v", got)
 	}
 	if len(n.TakeNotices()) != 0 || len(shown) != 2 {
 		t.Fatal("notices handed out twice")
 	}
-	f.PushNotice(app.Notice{Kind: "toast", Title: "fresh"})
-	if got := n.TakeNotices(); len(got) != 1 || len(shown) != 3 {
-		t.Fatalf("a notice the window asks for first still reaches OnNew: %v %v", got, shown)
+	f.PushNotice(app.NewNotice(app.EvConnRecovered, "fresh", ""))
+	if got := n.TakeNotices(); len(got) != 1 {
+		t.Fatalf("got %v", got)
+	}
+	n.told(t)
+	if len(shown) != 3 {
+		t.Fatalf("a notice the window asks for first still reaches OnNew: %v", shown)
+	}
+
+	// Over before the window opened: only that it is over is left to tell.
+	f.PushNotice(app.NewNotice(app.EvConnDown, "crash", ""))
+	n.Pull()
+	over := app.NewNotice(app.EvConnDown, "", "")
+	over.Resolved = true
+	f.PushNotice(over)
+	n.Pull()
+	if !shown[len(shown)-1].Resolved {
+		t.Fatalf("OnNew was not told that it is over: %v", shown)
+	}
+	if got := n.TakeNotices(); len(got) != 1 || !got[0].Resolved {
+		t.Fatalf("a notice that is over was kept for the window: %v", got)
+	}
+}
+
+// heldTake is a service whose first hand-out of notices is held up.
+type heldTake struct {
+	app.API
+	ch    chan []app.Notice
+	hold  chan struct{}
+	taken chan struct{}
+	once  sync.Once
+}
+
+func (f *heldTake) TakeNotices() []app.Notice {
+	select {
+	case ns := <-f.ch:
+		f.once.Do(func() {
+			close(f.taken)
+			<-f.hold
+		})
+		return ns
+	default:
+		return nil
+	}
+}
+
+func overOf(n app.Notice) app.Notice {
+	r := app.NewNotice(n.Event, "", "").About(n.Subject)
+	r.Resolved = true
+	return r
+}
+
+// A withdrawal stays behind what it withdraws, whoever takes which.
+func TestNoticesInOrder(t *testing.T) {
+	f := &heldTake{ch: make(chan []app.Notice, 2), hold: make(chan struct{}), taken: make(chan struct{})}
+	n := noticesTest{NewNotices(f)}
+	var order []bool
+	n.OnNew = func(x app.Notice) { order = append(order, x.Resolved) }
+	down := app.NewNotice(app.EvConnDown, "连接已中断", "")
+	f.ch <- []app.Notice{down}
+	f.ch <- []app.Notice{overOf(down)}
+	var wg sync.WaitGroup
+	wg.Go(n.Pull)
+	<-f.taken
+	wg.Go(n.Pull) // has to wait for the first
+	time.Sleep(20 * time.Millisecond)
+	close(f.hold)
+	wg.Wait()
+	n.told(t)
+	if !slices.Equal(order, []bool{false, true}) {
+		t.Errorf("OnNew got them in the order %v", order)
+	}
+	if st := app.StandingNotices(n.TakeNotices()); len(st) != 0 {
+		t.Errorf("the window still shows %+v", st)
+	}
+}
+
+// OnNew may take long: the window gets its notices, and what is taken
+// meanwhile comes after.
+func TestNoticesSlowOnNew(t *testing.T) {
+	f := fake.NewInstant()
+	n := noticesTest{NewNotices(f)}
+	hold, called := make(chan struct{}), make(chan struct{}, 2)
+	var order []bool
+	n.OnNew = func(x app.Notice) {
+		called <- struct{}{}
+		<-hold
+		order = append(order, x.Resolved)
+	}
+	down := app.NewNotice(app.EvConnDown, "连接已中断", "")
+	f.PushNotice(down)
+	got := n.TakeNotices() // OnNew is on its way
+	if len(got) != 1 || got[0].Event != app.EvConnDown {
+		t.Fatalf("got %+v", got)
+	}
+	<-called
+	f.PushNotice(overOf(down))
+	n.Pull()
+	if got := n.TakeNotices(); len(got) != 1 || !got[0].Resolved {
+		t.Fatalf("got %+v", got)
+	}
+	close(hold)
+	n.told(t)
+	if !slices.Equal(order, []bool{false, true}) {
+		t.Fatalf("OnNew got them in the order %v", order)
+	}
+}
+
+// While no window is open, a failure that repeats takes one place, and what
+// asks for nothing goes before what waits for the user.
+func TestNoticesKept(t *testing.T) {
+	f := fake.NewInstant()
+	n := NewNotices(f)
+	push := func(x app.Notice) {
+		f.PushNotice(x)
+		n.Pull()
+	}
+	push(app.NewNotice(app.EvSyncPending, "同步需要你确认", ""))
+	for i := range 25 {
+		x := app.NewNotice(app.EvSubFailed, "更新失败", "")
+		x.Count = i + 1
+		push(x)
+	}
+	got := n.TakeNotices()
+	if len(got) != 2 || got[0].Event != app.EvSyncPending || got[1].Count != 25 {
+		t.Fatalf("got %+v", got)
+	}
+
+	push(app.NewNotice(app.EvRecovery, "上次的系统代理没有关闭", ""))
+	push(app.NewNotice(app.EvSyncPending, "同步需要你确认", ""))
+	for i := range 2 * keepNotices {
+		push(app.NewNotice(app.EvSyncLoaded, strconv.Itoa(i), ""))
+	}
+	if got := n.TakeNotices(); len(got) != keepNotices || got[0].Event != app.EvRecovery || got[1].Event != app.EvSyncPending {
+		t.Fatalf("%d notices: %+v", len(got), got)
+	}
+	push(app.NewNotice(app.EvRecovery, "上次的系统代理没有关闭", ""))
+	for i := range 2 * keepNotices {
+		push(app.NewNotice(app.EvSubInvalid, "x", "").About(strconv.Itoa(i)))
+	}
+	if got := n.TakeNotices(); len(got) != keepNotices || got[0].Event != app.EvRecovery {
+		t.Fatalf("%d notices: %+v", len(got), got)
+	}
+}
+
+// Two failures before the window looks come as one, the second. That it is
+// new to the window is for Same to say, not for Count.
+func TestNoticeNewToWindow(t *testing.T) {
+	f := fake.NewInstant()
+	n := NewNotices(f)
+	x := app.NewNotice(app.EvBackupFailed, "WebDAV 备份失败", "")
+	x.Count = 1
+	f.PushNotice(x)
+	n.Pull()
+	x.Count = 2
+	f.PushNotice(x)
+	n.Pull()
+	var have []app.Notice
+	got := n.TakeNotices()
+	if len(got) != 1 || got[0].Count != 2 || slices.ContainsFunc(have, got[0].Same) {
+		t.Fatalf("got %+v", got)
+	}
+	have = append(have, got...)
+	x.Count = 3
+	f.PushNotice(x)
+	if got := n.TakeNotices(); len(got) != 1 || !slices.ContainsFunc(have, got[0].Same) {
+		t.Fatalf("got %+v", got)
 	}
 }
 
 func TestParseArgs(t *testing.T) {
 	a := ParseArgs([]string{"--service", "--login", "--no-elevate", "--wait-exit=1234", "--open=feedback", "clash://install-config?url=x"})
-	if !a.Service || !a.Login || !a.NoElevate || a.WaitExit != 1234 || a.Open != "feedback" || a.Link != "clash://install-config?url=x" {
+	if !a.Service || !a.Login || a.WaitExit != 1234 || a.Open != "feedback" || a.Link != "clash://install-config?url=x" {
 		t.Fatalf("%+v", a)
 	}
 	if b := ParseArgs([]string{"--wait-exit=bad", "--wait-exit=0"}); b.WaitExit != 0 {
@@ -441,5 +632,191 @@ func TestNewerWindowReplacesOlderService(t *testing.T) {
 func TestFocusDialogNoWindow(t *testing.T) {
 	if FocusDialog() {
 		t.Fatal("FocusDialog() = true when no #32770 dialog belongs to this process")
+	}
+}
+
+func TestOpensWindow(t *testing.T) {
+	for _, tc := range []struct {
+		args         string
+		loud, silent bool
+	}{
+		{"--service", true, true}, // a window started it
+		{"--service --login", true, false},
+		{"--service --login --open=feedback", true, true},
+		{"--service --login clash://install-config?url=x", true, true},
+	} {
+		a := ParseArgs(strings.Fields(tc.args))
+		if loud, silent := a.OpensWindow(false), a.OpensWindow(true); loud != tc.loud || silent != tc.silent {
+			t.Errorf("%s: %v, silent %v", tc.args, loud, silent)
+		}
+	}
+}
+
+// TestRefusedOnReconnect: a window whose service is gone and which another
+// refuses is told of that one, and does not start a service beside it.
+func TestRefusedOnReconnect(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("a pipe has no plain listener")
+	}
+	h := newHarness(t)
+	opt := rpc.Options{API: fake.NewInstant(), Version: "1.0", AuditDir: filepath.Join(h.dir, "logs"), Host: &testHost{}}
+	srv, err := rpc.Start(h.dir, opt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	type service struct {
+		pid     int
+		version string
+	}
+	told, holding := make(chan service, 64), atomic.Bool{}
+	holding.Store(true)
+	c, _, err := Connect(context.Background(), ConnectOptions{DataDir: h.dir, Version: "1.0", Start: h.start, Hold: holding.Load,
+		OnRefused: func(pid int, version string) {
+			select {
+			case told <- service{pid, version}:
+			default:
+			}
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { c.Close() })
+	_ = srv.Close()
+	addr := rpc.Endpoint(h.dir)
+	_ = os.Remove(addr)
+	l, err := net.Listen("unix", addr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { l.Close() })
+	go func() {
+		for {
+			c, err := l.Accept()
+			if err != nil {
+				return
+			}
+			line, _ := bufio.NewReader(c).ReadBytes('\n')
+			var m struct {
+				ID json.RawMessage `json:"id"`
+			}
+			_ = json.Unmarshal(line, &m)
+			fmt.Fprintf(c, `{"jsonrpc":"2.0","id":%s,"error":{"code":%d,"message":"x","data":{"kind":"protocol","pid":4242,"version":"2.0"}}}`+"\n", m.ID, rpc.CodeHandshake)
+			_ = c.Close()
+		}
+	}()
+	holding.Store(false)
+	if got := waitFor(t, told, "the refusal", nil); got != (service{4242, "2.0"}) {
+		t.Errorf("told %+v", got)
+	}
+	if n := h.starts.Load(); n != 0 {
+		t.Errorf("%d services started", n)
+	}
+}
+
+// TestRestartOldService: 重启 with the real processes. One that ignores the quit
+// and the signal is killed, and another takes its place; when none can start,
+// the window is told that it has no service.
+func TestRestartOldService(t *testing.T) {
+	if testing.Short() {
+		t.Skip("starts processes")
+	}
+	for _, tc := range []struct {
+		name             string
+		stubborn, broken bool
+	}{{"quits", false, false}, {"stuck", true, false}, {"no other starts", false, true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			h := newHarness(t)
+			if tc.stubborn {
+				t.Setenv(stubbornEnv, "1")
+			}
+			var broken atomic.Bool
+			var client atomic.Pointer[remote.Client]
+			ups, cleared := make(chan bool, 16), atomic.Int32{}
+			r := &Restart{
+				Connected: func() int { return client.Load().Conn().Welcome().PID },
+				Stop: StopOptions{Quit: func() error { return client.Load().QuitService() },
+					Graceful: time.Second, Term: 300 * time.Millisecond, Logf: t.Logf},
+				Cleanup: func() { cleared.Add(1) },
+			}
+			c, _, err := Connect(context.Background(), ConnectOptions{DataDir: h.dir, Version: "1.0", Wait: 15 * time.Second,
+				Start: func() error {
+					if broken.Load() {
+						return os.ErrNotExist
+					}
+					return h.start()
+				},
+				Hold: r.Ending,
+				OnState: func(up bool, _ error) {
+					if up {
+						r.Done()
+					}
+					ups <- up
+				}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { c.Close() })
+			client.Store(c)
+			first := c.Conn().Welcome().PID
+			broken.Store(tc.broken)
+			t.Setenv(stubbornEnv, "")
+			if err := r.Run(true); err != nil {
+				t.Fatal(err)
+			}
+			if Alive(first) || cleared.Load() != 1 {
+				t.Fatalf("alive %v, cleared %d times", Alive(first), cleared.Load())
+			}
+			waitFor(t, ups, "the end of the connection", func(up bool) bool { return !up })
+			if tc.broken {
+				return
+			}
+			waitFor(t, ups, "the next service", func(up bool) bool { return up })
+			if pid := c.Conn().Welcome().PID; pid == first || r.Due() || h.starts.Load() != 2 {
+				t.Errorf("pid %d after %d, due %v, %d starts", pid, first, r.Due(), h.starts.Load())
+			}
+		})
+	}
+}
+
+// TestProgramOfService: a window is not to open itself for the service's version:
+// not when the service's file is the one it runs, but once an update put another
+// in its place.
+func TestProgramOfService(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, same := ThisProgram(exe).OfService(os.Getpid()); got == "" || !same {
+		t.Errorf("its own file: %q, same %v", got, same)
+	}
+	before := filepath.Join(t.TempDir(), "Lanflow")
+	if err := os.WriteFile(before, []byte("old"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if got, same := ThisProgram(before).OfService(os.Getpid()); got == "" || same {
+		t.Errorf("another file: %q, same %v", got, same)
+	}
+	own := ThisProgram(before)
+	same := func() bool {
+		fi, err := os.Stat(before)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return own.is(fi)
+	}
+	if !same() {
+		t.Error("not itself")
+	}
+	if err := os.Rename(before, before+".old"); err != nil { // an update
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(before, []byte("new"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if same() {
+		t.Error("the one put in its place is taken for it")
+	}
+	if got, same := (Program{}).OfService(0); got != "" || same {
+		t.Errorf("no service: %q, %v", got, same)
 	}
 }

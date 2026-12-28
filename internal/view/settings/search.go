@@ -53,6 +53,7 @@ const (
 	mobileOnly
 	notAndroid // a computer and iOS
 	notIOS     // a computer and Android
+	androidOnly
 )
 
 // here reports whether what is on p is on this device.
@@ -66,6 +67,8 @@ func (p platforms) here(mobile bool) bool {
 		return !mobile || !env.Material()
 	case notIOS:
 		return !mobile || env.Material()
+	case androidOnly:
+		return mobile && env.Material()
 	}
 	return true
 }
@@ -92,13 +95,18 @@ var searchSections = []searchSection{
 	// 常规
 	{tabGeneral, "", []searchRow{
 		{label: "开机时启动", keywords: "login autostart", on: desktopOnly},
-		{label: "默认使用管理员启动", keywords: "admin administrator uac elevate windows", cond: true, on: desktopOnly},
 		{label: "启动后自动开启系统代理", keywords: "system proxy", on: desktopOnly},
 		{label: "启动时不显示窗口", keywords: "silent tray", on: desktopOnly},
 		{label: "关闭窗口时", keywords: "close tray", on: desktopOnly},
 		{label: "语言", keywords: "language english"},
 		{label: "触感反馈", keywords: "haptic vibration", on: mobileOnly},
 		{label: "新手引导", keywords: "guide tutorial welcome help"},
+	}, everywhere},
+	{tabGeneral, "系统通知", []searchRow{
+		{label: "连接中断", keywords: "notification disconnect"},
+		{label: "订阅与同步", keywords: "notification subscription sync", on: notIOS},
+		{label: "Agent 请求授权", keywords: "notification mcp", on: desktopOnly},
+		{label: "通知栏实时速度", keywords: "notification speed", on: androidOnly},
 	}, everywhere},
 	{tabGeneral, "", []searchRow{
 		{label: "抓包（HTTPS 解密）", keywords: "capture mitm https"},
@@ -160,7 +168,7 @@ var searchSections = []searchSection{
 	}, everywhere},
 	{tabProxy, "按 Wi-Fi 切换订阅", []searchRow{
 		{label: "其他网络", keywords: "wifi ssid subscription"},
-	}, everywhere},
+	}, notAndroid},
 	// TUN
 	{tabTUN, "", []searchRow{
 		{label: "TUN 模式（增强模式）", keywords: "tun enhanced"},
@@ -290,6 +298,7 @@ var searchSections = []searchSection{
 	{tabAdvanced, "嗅探高级", []searchRow{
 		{label: "不强制 DNS 映射", keywords: "force-dns-mapping"},
 	}, everywhere},
+	{tabPermissions, "", nil, everywhere},
 	{tabAgent, "Agent 接入", []searchRow{
 		{label: "MCP 配置", keywords: "mcp claude agent ctl"},
 		{label: "已授权的 agent", keywords: "agent audit consent"},
@@ -342,7 +351,11 @@ func SearchIndexFor(mobile bool) []SearchEntry {
 			add(s.tab, "", title, title, i18n.Both(s.title)+extra, true)
 		} else if len(out) == 0 || out[len(out)-1].Tab != tabKeys[s.tab] {
 			// The tab starts without a title: its own name leads to its start.
-			add(s.tab, "", tabs[s.tab], stands, "", true)
+			words := ""
+			if s.tab == tabPermissions {
+				words = permissionWords(mobile)
+			}
+			add(s.tab, "", tabs[s.tab], stands, words, true)
 		}
 		for _, row := range s.rows {
 			if row.label == "" || !row.on.here(mobile) {

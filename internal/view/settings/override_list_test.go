@@ -65,10 +65,10 @@ func TestOverrideListToggleCreateAndSelect(t *testing.T) {
 	}
 	// 选择… for 备用机场 picks 我的规则 and saves the subscription.
 	clickRole(t, tt, ui.RoleButton, "选择… 备用机场")
-	if !p.ovl.sel.open || p.ovl.sel.subID != "s2" || !tt.HasText("选择覆写 · 备用机场") {
+	if !p.ovl.sel.open || p.ovl.sel.subID != "s2" || !tt.HasText("选择覆写") || !tt.HasText("备用机场") {
 		t.Fatalf("selection dialog: %+v", p.ovl.sel)
 	}
-	clickRole(t, tt, ui.RoleCheckBox, "我的规则")
+	clickRole(t, tt, ui.RoleSwitch, "我的规则")
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}

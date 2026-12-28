@@ -51,8 +51,8 @@ func TestLinuxInstallBuildsPkexecAndMapsErrors(t *testing.T) {
 	}
 
 	err := install(context.Background(), InstallOptions{HelperBin: helperBin, CoreBin: coreBin, DataDir: dataDir})
-	if !errors.Is(err, errCanceled) {
-		t.Fatalf("err = %v, want errCanceled", err)
+	if !errors.Is(err, ErrCanceled) {
+		t.Fatalf("err = %v, want ErrCanceled", err)
 	}
 	if gotName != "pkexec" || len(gotArgs) != 3 || gotArgs[0] != "/bin/sh" || gotArgs[1] != "-c" {
 		t.Fatalf("command = %s %v", gotName, gotArgs)

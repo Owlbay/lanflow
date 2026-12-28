@@ -22,29 +22,24 @@ const (
 	// window unless Settings.SilentStart.
 	LoginFlag = "--login"
 	// OpenFlag asks a window process to open something once up
-	// (view.OpenFeedback, view.OpenTUN, view.OpenLogs, a deep link).
+	// (one of view.Open…, a deep link).
 	OpenFlag = "--open="
 	// FallbackFlag marks a window process that could not reach the
 	// service and tries the single process instead; a service that gets
 	// it as a second instance does not start another window for it.
 	FallbackFlag = "--fallback"
-	// NoElevateFlag prevents maybeElevate from re-prompting for UAC when
-	// the user declined elevation or the process was just elevated.
-	NoElevateFlag = "--no-elevate"
-	// WaitExitFlag waits for an older Lanflow PID to exit before starting
-	// (used when relaunching with administrator rights).
+	// WaitExitFlag waits for an older Lanflow PID to exit before starting.
 	WaitExitFlag = "--wait-exit="
 )
 
 // Args is what the command line asks for.
 type Args struct {
-	Service   bool
-	Login     bool
-	Fallback  bool
-	NoElevate bool
-	WaitExit  int
-	Open      string // --open=…
-	Link      string // a lanflow:// or clash:// argument (Windows deep links)
+	Service  bool
+	Login    bool
+	Fallback bool
+	WaitExit int
+	Open     string // --open=…
+	Link     string // a lanflow:// or clash:// argument (Windows deep links)
 }
 
 // ParseArgs reads the flags of a launch (os.Args[1:]).
@@ -58,8 +53,6 @@ func ParseArgs(args []string) Args {
 			a.Login = true
 		case s == FallbackFlag:
 			a.Fallback = true
-		case s == NoElevateFlag:
-			a.NoElevate = true
 		case strings.HasPrefix(s, WaitExitFlag):
 			if pid, err := strconv.Atoi(strings.TrimPrefix(s, WaitExitFlag)); err == nil && pid > 0 {
 				a.WaitExit = pid
@@ -71,6 +64,12 @@ func ParseArgs(args []string) Args {
 		}
 	}
 	return a
+}
+
+// OpensWindow reports whether a window comes with the service started with a:
+// it opens one, or a window started it. silent is Settings.SilentStart.
+func (a Args) OpensWindow(silent bool) bool {
+	return !a.Login || !silent || a.Open != "" || a.Link != ""
 }
 
 // IsLink reports whether s is a deep link Lanflow handles.

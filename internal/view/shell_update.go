@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/settings"
@@ -18,7 +19,7 @@ import (
 // CheckUpdatesAtLaunch checks for a new version of the app once a day,
 // when the build can update itself and the setting allows (docs/design.md
 // §9 应用自动更新). A found version is recorded in the check's stamp file
-// and announced with a toast that opens the update notes dialog; the
+// and announced with a card that opens the update notes dialog; the
 // sidebar's NEW badge stays until it is installed. The check itself runs
 // off the UI thread. A check that finds no newer version, this one or a
 // later manual one, forgets the version the stamp file recorded (the
@@ -44,12 +45,17 @@ func (s *Shell) CheckUpdatesAtLaunch() {
 	page.CheckAppUpdate(true, func(version string) {
 		// Called with the page's lock held: no reading of its state here.
 		s.recordUpdateFound(version)
-		detail := i18n.T("稍后可点侧栏顶部的 NEW 查看")
-		if s.phoneForm.Load() { // no sidebar
-			detail = i18n.T("稍后可在设置里查看")
-		}
-		s.toast(env.Note{Level: env.News, Title: i18n.Tf("Lanflow 有新版本 %s", version), Detail: detail, Action: i18n.T("查看更新内容"),
-			OnAction: s.showUpdateNotes})
+		n := app.NewNotice(app.EvAppUpdate, i18n.Tf("Lanflow 有新版本 %s", version), "")
+		n.At = time.Now()
+		s.goDo(func() {
+			if err := s.api.KeepMessage(n); err != nil {
+				log.Printf("lanflow: keep the message of the update: %v", err)
+			}
+		})
+		s.mu.Lock()
+		s.notices = app.StandingNotices(append(s.notices, n))
+		s.mu.Unlock()
+		s.Redraw()
 	})
 }
 
@@ -60,15 +66,6 @@ func (s *Shell) SetRelaunch(fn func()) {
 	s.relaunchFn = fn
 	if page, ok := s.pageIfCreated(env.Settings).(*settings.Page); ok {
 		page.SetRelaunch(fn)
-	}
-}
-
-// SetRelaunchElevated sets the callback used on Windows to relaunch Lanflow
-// with administrator privileges.
-func (s *Shell) SetRelaunchElevated(fn func()) {
-	s.relaunchElevatedFn = fn
-	if page, ok := s.pageIfCreated(env.Settings).(*settings.Page); ok {
-		page.SetRelaunchElevated(fn)
 	}
 }
 

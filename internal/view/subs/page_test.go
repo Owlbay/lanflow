@@ -17,6 +17,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 )
@@ -62,14 +63,16 @@ func press(t *testing.T, tt *ui.Tester, label string) {
 }
 
 // TestImportErrors: a link that is no link, or whose download fails, leaves
-// the dialog open, with the reason under the field; editing the link takes
-// the reason away.
+// the dialog open: the first with the reason in the link's row, the other with
+// it over the buttons. Editing the link takes the reason away.
 func TestImportErrors(t *testing.T) {
 	const notLink = "链接须以 http:// 或 https:// 开头。"
-	for _, tc := range []struct{ url, want string }{
-		{"", notLink},
-		{"abc", notLink},
-		{"https://example.com/fail", "下载订阅失败：HTTP 403"},
+	for _, tc := range []struct {
+		url, want string
+		link      bool // it is about the link
+	}{
+		{"abc", notLink, true},
+		{"https://example.com/fail", "下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接", false},
 	} {
 		for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
 			t.Run(fmt.Sprintf("%q/%v", tc.url, form), func(t *testing.T) {
@@ -91,17 +94,23 @@ func TestImportErrors(t *testing.T) {
 				}
 				in, ok := tt.AccessByRole(ui.RoleTextField, "订阅链接")
 				msg, shown := tt.Find(tc.want)
-				name, _ := tt.AccessByRole(ui.RoleTextField, "订阅名称")
-				if !ok || !shown || msg.Y < in.Bounds.Y+in.Bounds.H || msg.Y+msg.H > name.Bounds.Y {
-					t.Fatalf("%q at %+v (%v), the field at %+v, the next at %+v", tc.want, msg, shown, in.Bounds, name.Bounds)
+				name, _ := tt.AccessByRole(ui.RoleTextField, "名称")
+				button, _ := tt.AccessByRole(ui.RoleButton, "导入")
+				over, under := in.Bounds, name.Bounds
+				if !tc.link {
+					over, under = name.Bounds, button.Bounds
 				}
-				if !in.Invalid {
-					t.Error("the field is not marked as wrong")
+				// (A field's box reaches a little under its text.)
+				if !ok || !shown || msg.Y < over.Y+over.H/2 || msg.Y+msg.H > under.Y+1 {
+					t.Fatalf("%q at %+v (%v), not between %+v and %+v", tc.want, msg, shown, over, under)
+				}
+				if in.Invalid != tc.link {
+					t.Errorf("the field is marked as wrong: %v", in.Invalid)
 				}
 				tt.ClickAt(in.Bounds.X+30, in.Bounds.Y+in.Bounds.H/2)
 				tt.Type("x")
 				tt.Frame()
-				if tt.HasText(tc.want) || p.imp.err != "" {
+				if tt.HasText(tc.want) || p.imp.err != "" || p.imp.fail != "" {
 					t.Error("the reason stays while the link is edited")
 				}
 			})
@@ -158,7 +167,7 @@ func TestImportUseDefault(t *testing.T) {
 			p := New(e)
 			tt := ui.NewTester(func(c *ui.Context) {
 				if !p.imp.open {
-					p.openImport(c)
+					p.openImport()
 				}
 				p.View(c)
 			}, 800, 600)
@@ -252,7 +261,7 @@ func TestDeleteCurrentSubscription(t *testing.T) {
 	p.AskDelete("s1")
 	e.FlushUndo()
 	check("a switch that fails", api, "s1", "use s3")
-	if len(p.listed()) != 2 || len(*toasts) != 1 || (*toasts)[0] != "bad config" {
+	if len(p.listed()) != 2 || len(*toasts) != 1 || (*toasts)[0] != "订阅没有切换" {
 		t.Errorf("a switch that fails: %d listed, toasts %q", len(p.listed()), *toasts)
 	}
 
@@ -368,7 +377,7 @@ func TestUpdateFileSubscriptionAndViewConfig(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.Frame()
-	if !p.raw.open || p.raw.loading || p.raw.state == nil || !tt.HasText("查看配置 · 我的机场") {
+	if !p.raw.open || p.raw.loading || p.raw.state == nil || !tt.HasText("原始内容，未应用覆写") {
 		t.Fatalf("raw dialog: %+v texts %q", p.raw, tt.Texts())
 	}
 	if err := tt.Click("复制"); err != nil {
@@ -393,34 +402,28 @@ func TestUpdateFileSubscriptionAndViewConfig(t *testing.T) {
 	}
 }
 
-// TestViewConfigFindKey: 查看配置 names the key that finds only on a computer.
+// TestViewConfigFindKey: ⌘F finds in 查看配置 though the focus is on its ×.
 func TestViewConfigFindKey(t *testing.T) {
-	const note = "原始内容，未应用覆写。"
-	for _, tc := range []struct {
-		name string
-		form env.Form
-		mac  bool
-		want string
-	}{
-		{"mac", env.FormDesktop, true, note + "⌘F 查找。"},
-		{"windows", env.FormDesktop, false, note + "Ctrl+F 查找。"},
-		{"tablet", env.FormTablet, false, note},
-		{"phone", env.FormPhone, false, note},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			api := fake.NewInstant()
-			e, _ := testEnv(api)
-			e.Mac = tc.mac
-			e.SetForm(tc.form)
-			p := New(e)
-			tt := ui.NewTester(envtest.Themed(tc.form, p.View), 820, 1000)
-			tt.Frame()
-			p.openRaw(api.Subscriptions()[0])
-			tt.Frame()
-			if !slices.Contains(tt.Texts(), tc.want) {
-				t.Errorf("no %q: %q", tc.want, tt.Texts())
-			}
-		})
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet} {
+		api := fake.NewInstant()
+		e, _ := testEnv(api)
+		e.SetForm(form)
+		p := New(e)
+		tt := ui.NewTester(envtest.Themed(form, p.View), 820, 1000)
+		tt.Frame()
+		p.openRaw(api.Subscriptions()[0])
+		tt.Frame()
+		tt.Advance(time.Second)
+		if x, ok := tt.AccessByRole(ui.RoleButton, "关闭"); !ok || !x.Focused {
+			t.Fatalf("%v: × %+v", form, x)
+		}
+		tt.Key(ui.Cmd, ui.KeyF)
+		tt.Frame()
+		tt.Type("mixed-port")
+		tt.Frame()
+		if n, _ := p.raw.state.FindMatches(); n == 0 {
+			t.Errorf("%v: nothing found: %q", form, tt.Texts())
+		}
 	}
 }
 
@@ -493,6 +496,10 @@ type listAPI struct {
 
 func (a *listAPI) Subscriptions() []model.Subscription { return a.subs }
 
+func (a *listAPI) Unreadable() model.Unreadable {
+	return model.Unreadable{Reason: model.UnreadableWaiting, Links: []model.UnreadableItem{{ID: "e"}}}
+}
+
 // TestStatesInEveryForm: the end of a subscription, its being overdue, a
 // failed update and a missing link show in the table and on a phone's cards.
 func TestStatesInEveryForm(t *testing.T) {
@@ -509,13 +516,13 @@ func TestStatesInEveryForm(t *testing.T) {
 		mac          bool
 		where, avoid string
 	}{
-		{env.FormDesktop, true, "钥匙串", "凭据管理器"},
+		{env.FormDesktop, true, "本机的安全存储", "凭据管理器"},
 		{env.FormDesktop, false, "凭据管理器", "安全存储"},
 		{env.FormTablet, false, "本机的安全存储", "凭据管理器"},
 		{env.FormPhone, false, "本机的安全存储", "凭据管理器"},
 	} {
 		e, _ := testEnv(api)
-		e.Mac = tc.mac
+		e.Mac, e.Windows = tc.mac, tc.form == env.FormDesktop && !tc.mac
 		e.SetForm(tc.form)
 		p := New(e)
 		tt := ui.NewTester(envtest.Themed(tc.form, p.View), 800, 900)
@@ -590,7 +597,7 @@ func TestImportFileToast(t *testing.T) {
 	tt.Frame() // back on the page
 	api.err = errors.New("不是 YAML")
 	p.importFile()
-	if len(*toasts) != 1 || (*toasts)[0] != "不是 YAML" {
+	if len(*toasts) != 1 || (*toasts)[0] != "文件没有导入" {
 		t.Errorf("failed on the page: toasts %q", *toasts)
 	}
 }
@@ -739,14 +746,13 @@ func TestImportFileFirstStartsCore(t *testing.T) {
 	}
 }
 
-// deniedVPN is the API of a first import whose core start fails, as when the
-// user denies the system VPN.
-type deniedVPN struct {
+// failingStart is the API of a first import whose core start fails.
+type failingStart struct {
 	firstRun
 	starts int
 }
 
-func (f *deniedVPN) Status() model.Status {
+func (f *failingStart) Status() model.Status {
 	st := f.firstRun.Status()
 	st.Core = model.CoreStopped
 	if f.starts > 0 {
@@ -755,13 +761,13 @@ func (f *deniedVPN) Status() model.Status {
 	return st
 }
 
-func (f *deniedVPN) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
+func (f *failingStart) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (model.Subscription, error) {
 	f.starts++ // the service starts the core with the first subscription
 	f.imported = true
 	return f.API.ImportSubscriptionURL(url, name, ua, viaProxy, use)
 }
 
-func (f *deniedVPN) StartCore() error {
+func (f *failingStart) StartCore() error {
 	f.starts++
 	return errors.New("permission denied")
 }
@@ -769,7 +775,7 @@ func (f *deniedVPN) StartCore() error {
 // TestImportFirstCoreDoesNotStart: the dialog closes, since the subscription
 // is there, a toast says the core did not start, and it is started once.
 func TestImportFirstCoreDoesNotStart(t *testing.T) {
-	api := &deniedVPN{firstRun: firstRun{API: fake.NewInstant()}}
+	api := &failingStart{firstRun: firstRun{API: fake.NewInstant()}}
 	e, toasts := testEnv(api)
 	p := New(e)
 	p.SetAsync(func(fn func()) { fn() }, nil)
@@ -779,22 +785,22 @@ func TestImportFirstCoreDoesNotStart(t *testing.T) {
 	if p.imp.phase == phaseError || api.starts != 1 {
 		t.Errorf("phase %d (%s), %d starts", p.imp.phase, p.imp.err, api.starts)
 	}
-	if len(*toasts) != 1 || (*toasts)[0] != "已导入 新机场，但内核启动失败：permission denied" {
+	if len(*toasts) != 1 || (*toasts)[0] != "已导入 新机场，但内核没有启动" {
 		t.Errorf("toasts %v", *toasts)
 	}
 }
 
-// The service's error starts as the end of the sentence does, in each language.
+// The service's error starts by saying what the title does, in each language.
 func TestImportedNotStartedSaysItOnce(t *testing.T) {
 	defer i18n.SetLang(i18n.Lang())
 	for lang, want := range map[string]string{
-		"zh": "已导入 A，但内核启动失败：boom。可在「日志」中查看详情，或重新启动。",
-		"en": "Imported A, but the core failed to start: boom. See Logs for details, or start it again.",
+		"zh": "已导入 A，但内核没有启动 | boom。可在「日志」中查看详情，或重新启动。",
+		"en": "Imported A, but the core did not start | boom. See Logs for details, or start it again.",
 	} {
 		i18n.SetLang(lang)
 		err := fmt.Errorf(i18n.T("内核启动失败：%v。可在「日志」中查看详情，或重新启动。"), "boom")
-		if got := importedNotStarted("A", err); got != want {
-			t.Errorf("%q, want %q", got, want)
+		if got := importedNotStarted("A", err); got.Title+" | "+got.Detail != want {
+			t.Errorf("%+v, want %q", got, want)
 		}
 	}
 }
@@ -836,7 +842,7 @@ func (f *noCoreAPI) SaveAggregate(in model.Subscription, spec model.AggregateSpe
 // TestSavedButCoreDoesNotStart: every way to the first subscription says that
 // the core did not start with it, also when manual nodes were there before.
 func TestSavedButCoreDoesNotStart(t *testing.T) {
-	const want = "，但内核启动失败：permission denied"
+	const want = "，但内核没有启动"
 	setup := func() (*Page, *[]string) {
 		e, toasts := testEnv(&noCoreAPI{API: fake.NewInstant()})
 		p := New(e)
@@ -871,12 +877,11 @@ func TestSavedButCoreDoesNotStart(t *testing.T) {
 }
 
 // slowFirst is the fake without a subscription, whose service starts the core
-// with the first one, as the real one does, unless android.
+// with the first one, as the real one does.
 type slowFirst struct {
 	*fake.Fake
 	mu       sync.Mutex
 	imported bool
-	android  bool
 	starts   int
 }
 
@@ -892,7 +897,7 @@ func (f *slowFirst) add(sub model.Subscription, err error) (model.Subscription, 
 	f.mu.Lock()
 	f.imported = true
 	f.mu.Unlock()
-	if err == nil && !f.android {
+	if err == nil {
 		err = f.StartCore()
 	}
 	return sub, err
@@ -909,48 +914,47 @@ func (f *slowFirst) StartCore() error {
 // first import set off. The core is not started again, nothing says that it
 // failed or runs, and the subscription is there.
 func TestImportThenCancelStart(t *testing.T) {
-	for _, android := range []bool{false, true} { // the page starts the core itself there
-		for _, file := range []bool{false, true} {
-			t.Run(fmt.Sprintf("android %v, file %v", android, file), func(t *testing.T) {
-				api := &slowFirst{Fake: fake.NewInstant(), android: android}
-				if err := api.StopCore(); err != nil {
-					t.Fatal(err)
+	for _, file := range []bool{false, true} {
+		t.Run(fmt.Sprintf("file %v", file), func(t *testing.T) {
+			api := &slowFirst{Fake: fake.NewInstant()}
+			if err := api.StopCore(); err != nil {
+				t.Fatal(err)
+			}
+			n := len(api.Subscriptions())
+			api.Delay = time.Minute // of the start: it ends by being cancelled
+			defer api.OnChange(func(topic app.Topic) {
+				if topic == app.TopicStatus && api.Status().Core == model.CoreStarting {
+					_ = api.CancelStart()
 				}
-				n := len(api.Subscriptions())
-				api.Delay = time.Minute // of the start: it ends by being cancelled
-				defer api.OnChange(func(topic app.Topic) {
-					if topic == app.TopicStatus && api.Status().Core == model.CoreStarting {
-						_ = api.CancelStart()
-					}
-				})()
-				var r Imported
-				var err error
-				if file {
-					r, err = ImportFile(instantImport{api}, "/tmp/a.yaml", true)
-				} else {
-					r, err = ImportLink(instantImport{api}, Link{URL: "https://example.com/sub", Name: "新机场", Use: true})
-				}
-				if err != nil || r.Started || r.StartErr != nil {
-					t.Errorf("%+v, %v", r, err)
-				}
-				if st := api.Status(); st.Core != model.CoreStopped || api.starts != 1 {
-					t.Errorf("core %s after %d starts", st.Core, api.starts)
-				}
-				if subs := api.Subscriptions(); len(subs) != n+1 || !subs[n].Current || subs[n].ID != r.Sub.ID {
-					t.Errorf("subscriptions %+v", subs)
-				}
+			})()
+			over, _ := testEnv(instantImport{api})
+			var r Imported
+			var err error
+			if file {
+				r, err = ImportFile(over, "/tmp/a.yaml", true)
+			} else {
+				r, err = ImportLink(over, Link{URL: "https://example.com/sub", Name: "新机场", Use: true})
+			}
+			if err != nil || r.Started || r.StartErr != nil {
+				t.Errorf("%+v, %v", r, err)
+			}
+			if st := api.Status(); st.Core != model.CoreStopped || api.starts != 1 {
+				t.Errorf("core %s after %d starts", st.Core, api.starts)
+			}
+			if subs := api.Subscriptions(); len(subs) != n+1 || !subs[n].Current || subs[n].ID != r.Sub.ID {
+				t.Errorf("subscriptions %+v", subs)
+			}
 
-				// What the page says of it: nothing on 订阅.
-				e, toasts := testEnv(api)
-				p := New(e)
-				p.shown = true
-				p.imported(0, true, r, nil)
-				ToastFile(e, "/tmp/a.yaml", r, nil, true)
-				if len(*toasts) != 0 {
-					t.Errorf("toasts %q", *toasts)
-				}
-			})
-		}
+			// What the page says of it: nothing on 订阅.
+			e, toasts := testEnv(api)
+			p := New(e)
+			p.shown = true
+			p.imported(0, true, r, nil)
+			ToastFile(e, "/tmp/a.yaml", r, nil, true)
+			if len(*toasts) != 0 {
+				t.Errorf("toasts %q", *toasts)
+			}
+		})
 	}
 }
 
@@ -1055,5 +1059,59 @@ func TestRawFollowsLook(t *testing.T) {
 		if grounds < 60000 || keys == 0 {
 			t.Errorf("dark=%v: %d pixels of the ground %v, %d of keys %v", dark, grounds, ground, keys, key)
 		}
+	}
+}
+
+// TestBannerDoesAllRefused: 重试 of the banner does all that one answer of the
+// user's, or of a keychain that does not ask, kept from being done; not what an
+// earlier answer was for.
+func TestBannerDoesAllRefused(t *testing.T) {
+	a := envtest.NewLocked()
+	a.SetUnreadable(model.Unreadable{Reason: model.UnreadableWaiting, Links: []model.UnreadableItem{{ID: "s1", Name: "我的机场"}}}, 0)
+	e, toasts := testEnv(a)
+	var yes func()
+	e.ConfirmOnce = func(_, _, _, _ string, ok func()) {
+		if yes == nil { // the shell drops another while one is up
+			yes = ok
+		}
+	}
+	answer := func(ask func() error) {
+		t.Helper()
+		if yes == nil {
+			t.Fatal("not asked")
+		}
+		a.Ask = ask
+		ok := yes
+		yes = nil
+		ok()
+	}
+	p := New(e)
+	tt := ui.NewTester(p.View, 1000, 800)
+	tt.Frame()
+	subs := a.Subscriptions()
+	at := func(i int) time.Time { return a.Subscriptions()[i].UpdatedAt }
+
+	p.update(subs[1]) // which the server does not answer
+	answer(a.Refuse)
+	p.update(subs[0])
+	p.update(subs[2])
+	answer(a.Refuse)
+	tt.Frame()
+	if !p.refused.Any() || len(*toasts) != 0 {
+		t.Fatalf("refused %v, told %q", p.refused.Any(), *toasts)
+	}
+	press(t, tt, "重试")
+	answer(nil)
+	if at(0).Equal(subs[0].UpdatedAt) || at(2).Equal(subs[2].UpdatedAt) || a.Subscriptions()[1].LastError != subs[1].LastError || yes != nil || p.refused.Any() {
+		t.Errorf("updated %v, %v, tried the other: %q, asked again %v", at(0), at(2), a.Subscriptions()[1].LastError, yes != nil)
+	}
+
+	a.SetUnreadable(model.Unreadable{Reason: model.UnreadableWaiting, Links: []model.UnreadableItem{{ID: "s1", Name: "我的机场"}}}, 0)
+	var did []string
+	for _, name := range []string{"x", "y", "x"} {
+		p.refuses(name)(&app.AuthError{Permission: perm.Keychain, State: perm.Blocked}, func() { did = append(did, name) })
+	}
+	if p.refused.Retry(); !slices.Equal(did, []string{"y", "x"}) {
+		t.Errorf("a keychain that does not ask: did %q", did)
 	}
 }
