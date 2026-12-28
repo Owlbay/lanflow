@@ -704,7 +704,7 @@ func (s *store) setContent(id string, data []byte) error {
 		os.Remove(f.Name())
 		return fmt.Errorf(i18n.T("无法写入 %s：%w"), filepath.Base(path), err)
 	}
-	if err := f.Sync(); err != nil {
+	if err := fsx.Sync(f); err != nil {
 		f.Close()
 		os.Remove(f.Name())
 		return fmt.Errorf(i18n.T("无法写入 %s：%w"), filepath.Base(path), err)

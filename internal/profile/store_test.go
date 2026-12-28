@@ -11,8 +11,14 @@ import (
 	"testing"
 	"time"
 
+	"lanflow/internal/fsx"
 	"lanflow/internal/model"
 )
+
+func TestMain(m *testing.M) {
+	fsx.SkipFlush()
+	os.Exit(m.Run())
+}
 
 func openTestStore(t *testing.T) (*Store, string) {
 	t.Helper()

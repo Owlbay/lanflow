@@ -67,7 +67,7 @@ func CreateTemp(path string, perm os.FileMode) (*os.File, error) {
 // any error the temp file is removed and path is left as it was.
 func Commit(f *os.File, path string) error {
 	name := f.Name()
-	if err := f.Sync(); err != nil {
+	if err := Sync(f); err != nil {
 		f.Close()
 		os.Remove(name)
 		return fmt.Errorf("sync %s: %w", filepath.Base(path), err)
@@ -114,11 +114,27 @@ func isAccessDenied(err error) bool {
 	return runtime.GOOS == "windows" && errors.As(err, &e) && e == 5
 }
 
+// noFlush leaves the flushes to disk out (SkipFlush).
+var noFlush bool
+
+// SkipFlush leaves out the flushes to disk from now on. For a TestMain alone:
+// only a power cut tells a file that was flushed from one that was not, and
+// tests that write many small files spend most of their time waiting for it.
+func SkipFlush() { noFlush = true }
+
+// Sync flushes f to disk.
+func Sync(f *os.File) error {
+	if noFlush {
+		return nil
+	}
+	return f.Sync()
+}
+
 // SyncDir flushes a directory's entries to disk. Best effort: not every
 // platform supports it (Windows cannot open a directory for sync), and the
 // data itself is already synced.
 func SyncDir(dir string) {
-	if runtime.GOOS == "windows" {
+	if runtime.GOOS == "windows" || noFlush {
 		return
 	}
 	d, err := os.Open(dir)

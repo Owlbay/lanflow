@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -21,9 +22,11 @@ import (
 	"lanflow/internal/capture/ca"
 	"lanflow/internal/capture/trust"
 	"lanflow/internal/controller"
+	"lanflow/internal/fsx"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/helper"
 	"lanflow/internal/platform/perm"
+	"lanflow/internal/syncfile"
 )
 
 // The test binary doubles as the capture agent: with
@@ -51,7 +54,40 @@ func TestMain(m *testing.M) {
 		helper.Disable()
 	}
 	noTrust()
+	fsx.SkipFlush()
+	syncfile.CheapKeys()
 	os.Exit(m.Run())
+}
+
+// What TestMain leaves out is never left out of Lanflow itself.
+func TestShortcutsAreForTests(t *testing.T) {
+	root := filepath.Join("..", "..")
+	read := 0
+	must(t, filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if n := d.Name(); d.IsDir() && p != root && (strings.HasPrefix(n, ".") || n == "build" || n == "node_modules") {
+			return filepath.SkipDir
+		}
+		if d.IsDir() || !strings.HasSuffix(p, ".go") || strings.HasSuffix(p, "_test.go") {
+			return nil
+		}
+		src, err := os.ReadFile(p)
+		if err != nil {
+			return err
+		}
+		read++
+		for _, call := range []string{"fsx.SkipFlush", "syncfile.CheapKeys"} {
+			if bytes.Contains(src, []byte(call)) {
+				t.Errorf("%s: %s", p, call)
+			}
+		}
+		return nil
+	}))
+	if read == 0 {
+		t.Fatal("no files read")
+	}
 }
 
 type fileSecrets string

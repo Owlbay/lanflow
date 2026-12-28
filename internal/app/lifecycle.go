@@ -275,7 +275,7 @@ func (s *Service) prepareCtx(ctx context.Context, a composeArgs) (prepared, erro
 	p.tmp = f.Name()
 	_, werr := f.Write(out.YAML)
 	if werr == nil {
-		werr = f.Sync() // commit is then a bare rename
+		werr = fsx.Sync(f) // commit is then a bare rename
 	}
 	if cerr := f.Close(); werr == nil {
 		werr = cerr
