@@ -252,7 +252,7 @@ func TestLocalNetworkThroughRootCore(t *testing.T) {
 // The details tell a name that was not found from no route and from no answer.
 func TestLocalNetworkCause(t *testing.T) {
 	for want, fail := range map[string]error{
-		"无法解析域名":           &net.DNSError{Err: "no such host", Name: "nas.local", IsNotFound: true},
+		"no such host":     &net.DNSError{Err: "no such host", Name: "nas.local", IsNotFound: true},
 		"no route to host": noRoute(),
 		"下载超时":             &net.OpError{Op: "dial", Err: os.ErrDeadlineExceeded},
 	} {

@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"strings"
 	"syscall"
@@ -174,6 +175,8 @@ func TestImportFailureWords(t *testing.T) {
 		{syscall.ECONNREFUSED, "下载失败：example.com 拒绝连接，请稍后重试", "connection refused", "服务器拒绝了连接。"},
 		{winsock{10061, "由于目标计算机积极拒绝，无法连接。"}, "下载失败：example.com 拒绝连接，请稍后重试", "积极拒绝", "服务器拒绝了连接。"},
 		{winsock{10054, "远程主机强迫关闭了一个现有的连接。"}, "下载失败：example.com 中断了连接，请检查网络后重试", "强迫关闭", "连接被中断。"},
+		{&net.DNSError{Err: "no such host", Name: "example.com", IsNotFound: true}, "下载失败：无法解析域名 example.com，请检查订阅链接或网络", "no such host", "找不到服务器，请检查网络和地址。"},
+		{&net.DNSError{Err: "server misbehaving", Name: "example.com", IsTemporary: true}, "下载失败：无法解析域名 example.com，请检查订阅链接或网络", "server misbehaving", "找不到服务器，请检查网络和地址。"},
 	} {
 		h := newHarness(t, nil)
 		h.s.d.prof = downloadProf{h.prof, roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, c.err })}

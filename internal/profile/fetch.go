@@ -201,8 +201,8 @@ func transportWords(err error, u *url.URL) error {
 	msg := sanitizeErr(err, u)
 	var said string
 	switch {
-	case strings.Contains(msg, "no such host"):
-		return fmt.Errorf(i18n.T("下载失败：无法解析域名 %s，请检查订阅链接或网络"), u.Hostname())
+	case errors.As(err, new(*net.DNSError)) || strings.Contains(msg, "no such host"):
+		said = i18n.Tf("下载失败：无法解析域名 %s，请检查订阅链接或网络", u.Hostname())
 	case netx.Refused(err) || strings.Contains(msg, "connection refused"):
 		said = i18n.Tf("下载失败：%s 拒绝连接，请稍后重试", u.Host)
 	case strings.Contains(msg, "certificate") || strings.Contains(msg, "x509") || strings.Contains(msg, "tls:"):

@@ -50,6 +50,7 @@ func TestTransportErrorWords(t *testing.T) {
 		cut     = "下载失败：sub.example.com 中断了连接，请检查网络后重试"
 		lost    = "下载失败：无法连接到 sub.example.com，请检查网络或链接"
 		refused = "下载失败：sub.example.com 拒绝连接，请稍后重试"
+		noName  = "下载失败：无法解析域名 sub.example.com，请检查订阅链接或网络"
 	)
 	u, _ := url.Parse("https://sub.example.com/sub?token=secret")
 	for _, c := range []struct {
@@ -64,6 +65,8 @@ func TestTransportErrorWords(t *testing.T) {
 		{winsock{10053, "你的主机中的软件中止了一个已建立的连接。"}, cut},
 		{winsock{10061, "由于目标计算机积极拒绝，无法连接。"}, refused},
 		{&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}, refused},
+		{&net.OpError{Op: "dial", Err: &net.DNSError{Err: "no such host", Name: "sub.example.com", IsNotFound: true}}, noName},
+		{&net.OpError{Op: "dial", Err: &net.DNSError{Err: "server misbehaving", Name: "sub.example.com", IsTemporary: true}}, noName},
 		{&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}, lost},
 		{fmt.Errorf("odd answer to %s", u), lost},
 	} {

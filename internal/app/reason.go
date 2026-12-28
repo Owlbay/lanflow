@@ -62,7 +62,8 @@ func Reason(err error) string {
 		return i18n.T("服务器的证书无效。")
 	}
 	// Most errors come wrapped as text (%v), or from the core and the helper.
-	text := strings.ToLower(err.Error())
+	// The words for the user leave out what the library said.
+	text := strings.ToLower(errorText(err))
 	has := func(parts ...string) bool {
 		for _, p := range parts {
 			if strings.Contains(text, p) {
