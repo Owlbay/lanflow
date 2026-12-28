@@ -87,13 +87,13 @@ func TestTrayPanelRendersControlsNodesAndFooter(t *testing.T) {
 	}
 	h, _, tt := newTrayPanelTester(t, api, true)
 
-	for _, want := range []string{"已连接", "东京 03", "86 ms", "系统代理", "TUN 模式", "规则", "全局", "直连", "节点选择", "我的机场", "打开 Lanflow"} {
+	for _, want := range []string{"已连接", "东京 03", "86 ms", "系统代理", "TUN 模式", "规则", "全局", "直连", "节点选择", "我的机场", "打开 Lanflow", "退出"} {
 		if !tt.HasText(want) {
 			t.Fatalf("missing %q in tray panel texts: %q", want, tt.Texts())
 		}
 	}
 	// What is said elsewhere, or a click away (specs/tray-panel §7).
-	for _, gone := range []string{"127.0.0.1:7890", "内核", "终端命令", "反馈", "打开", "退出", "HTTPS 解密"} {
+	for _, gone := range []string{"127.0.0.1:7890", "内核", "终端命令", "反馈", "打开", "HTTPS 解密"} {
 		if slices.Contains(tt.Texts(), gone) {
 			t.Errorf("%q is still in the panel: %q", gone, tt.Texts())
 		}
@@ -126,7 +126,9 @@ func TestTrayPanelRendersControlsNodesAndFooter(t *testing.T) {
 	if err := tt.Click("打开 Lanflow"); err != nil {
 		t.Fatal(err)
 	}
-	trayMore(t, tt, "退出 Lanflow")
+	if err := tt.Click("退出"); err != nil {
+		t.Fatal(err)
+	}
 	if len(h.opened) != 2 || h.opened[0] != OpenFeedback || h.opened[1] != "" || h.quits != 1 {
 		t.Fatalf("footer actions opened=%v quits=%d", h.opened, h.quits)
 	}

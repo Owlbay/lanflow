@@ -26,13 +26,14 @@ const (
 	trayGroupIconRad = 4
 	trayGroupIconPx  = 3 * trayGroupIconSz
 	trayCopiedTime   = 1800 * time.Millisecond
-	trayPanelPad     = 12                                   // around what the panel holds
-	trayGap          = 10                                   // between its parts
-	trayFootOver     = 6                                    // how much of its height the footer's margins over and under it take back
-	trayUnderFoot    = 8                                    // what shows of the window under the footer
-	trayMenuGaps     = 16                                   // between a menu and its button, and the window's edge
-	trayNameRoom     = trayPanelWidth - 2*trayPanelPad - 98 // the switch, its gap and the head's padding
-	trayPanelRadius  = 12                                   // the flyout window's corners, and the panel's where it draws them
+	trayPanelPad     = 12                                                   // around what the panel holds
+	trayCardPad      = 12                                                   // horizontal padding inside panel cards
+	trayGap          = 10                                                   // between its parts
+	trayFootOver     = 6                                                    // how much of its height the footer's margins over and under it take back
+	trayUnderFoot    = 8                                                    // what shows of the window under the footer
+	trayMenuGaps     = 16                                                   // between a menu and its button, and the window's edge
+	trayNameRoom     = trayPanelWidth - 2*trayPanelPad - 2*trayCardPad - 90 // the switch, its gap and the card's padding
+	trayPanelRadius  = 12                                                   // the flyout window's corners, and the panel's where it draws them
 )
 
 // trayPanel renders the scrollable popover/flyout panel anchored to the
@@ -487,10 +488,10 @@ func trayFadeIn(y float32) ui.ElementTransition {
 	return ui.ElementTransition{Duration: env.MotionMenu.Duration, Colors: true, Enter: &ui.Motion{Y: y}}
 }
 
-// card is env.Card with the corners of a menu, seen through where the window's
-// material shows.
+// card is env.Card with the corners of a node card, seen through where the
+// window's material shows.
 func (p *trayPanel) card(c *ui.Context) ui.Element {
-	el := env.Card(c).Radius(env.Sizes(c).MenuRadius)
+	el := env.Card(c).Radius(env.Sizes(c).NodeRadius)
 	if trayMaterial(c) {
 		el.Background(env.Tokens(c).Card.Alpha(env.FadeMaterial))
 	}
@@ -509,7 +510,7 @@ func (p *trayPanel) consentStrip(c *ui.Context, extra []*mygo.MenuItem) {
 	if n := len(extra) - 1; n > 0 {
 		more = i18n.Tn(n, "还有 %d 个请求", n)
 	}
-	el := ui.ButtonBase(c.Key("consent")).FillWidth().MinHeight(44).Padding(8, 14, 8, 12).Gap(8).Radius(s.MenuRadius).
+	el := ui.ButtonBase(c.Key("consent")).FillWidth().MinHeight(44).Padding(8, trayCardPad).Gap(10).Radius(s.NodeRadius).
 		AlignItems(ui.Center).Justify(ui.Start).Shrink(0).Background(tk.WarnSoft).Label(title).Description(more).Cursor(ui.CursorPointer)
 	if tk.OutlineWidth > 0 {
 		el.Border(tk.OutlineWidth, tk.Outline)
@@ -518,20 +519,31 @@ func (p *trayPanel) consentStrip(c *ui.Context, extra []*mygo.MenuItem) {
 		el.Background(tk.Hover.Over(tk.WarnSoft))
 	}
 	el.Children(func() {
+		if env.TextScale(c) < trayLarge {
+			ui.Box(c).TextColor(tk.WarnText).Shrink(0).AccessHidden(true).Children(func() {
+				ui.Icon(c, env.LevelSVG("todo", s.Icon, true)).Size(s.Icon, s.Icon)
+			})
+		}
 		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
 			env.Text(c, env.TextBodyStrong, title)
 			if more != "" {
 				env.Text(c, env.TextCaption, more).TextColor(tk.WarnText)
 			}
 		})
-		env.Text(c, env.TextBodyStrong, i18n.T("处理…")).TextColor(tk.WarnText).Shrink(0)
+		pill := ui.Row(c).Shrink(0).Padding(4, 10).Radius(env.RadiusFull).Background(tk.BannerTrack).AlignItems(ui.Center)
+		if tk.OutlineWidth > 0 {
+			pill.Border(tk.OutlineWidth, tk.Outline)
+		}
+		pill.Children(func() {
+			env.Text(c, env.TextControl, i18n.T("处理…"))
+		})
 	})
 	if el.Clicked() && it.Click != nil {
 		it.Click(it, nil)
 	}
 }
 
-// footer has what is rarely used: the subscription, a menu, the window.
+// footer has what is rarely used: the subscription, a menu, the window, and the way out.
 func (p *trayPanel) footer(c *ui.Context, st model.Status, set model.Settings, capSt model.CaptureStatus, subs []model.Subscription) ui.Element {
 	copied := false
 	if !p.copiedUntil.IsZero() {
@@ -545,7 +557,11 @@ func (p *trayPanel) footer(c *ui.Context, st model.Status, set model.Settings, c
 	// Buttons without a ground: their labels line up with the cards.
 	var subMenu, moreMenu float32
 	foot := ui.Row(c.Key("footer")).Margin(-2, trayPanelPad-2, -4, trayPanelPad-2).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Row(c.Key("sub")).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+		sub := ui.Row(c.Key("sub")).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+		if len(subs) > 0 && !copied && env.TextScale(c) >= trayLarge {
+			sub.MinWidth(84)
+		}
+		sub.Children(func() {
 			if len(subs) > 0 {
 				p.subscriptionButton(c, subs, &subMenu)
 			}
@@ -554,8 +570,22 @@ func (p *trayPanel) footer(c *ui.Context, st model.Status, set model.Settings, c
 			env.Text(c, env.TextCaption, i18n.T("已复制")).SingleLine().Shrink(0).Margin(0, 6)
 		}
 		p.moreMenu(c, st, set, capSt, &moreMenu)
-		env.Button(c.Key("open"), env.Btn{Kind: env.Plain, Label: i18n.T("打开 Lanflow"), Tip: p.work.e.KeyTip("O"),
-			OnClick: func() { p.openWindow("") }}).Shrink(0)
+		tk := env.Tokens(c)
+		open := env.Button(c.Key("open"), env.Btn{Kind: env.Secondary, Label: i18n.T("打开 Lanflow"), Tip: p.work.e.KeyTip("O"),
+			OnClick: func() { p.openWindow("") }}).Padding(4, 10).MarginEnd(6)
+		if len(subs) > 0 && env.TextScale(c) > 1 {
+			open.Shrink(1).MinWidth(0)
+		} else {
+			open.Shrink(0)
+		}
+		if trayMaterial(c) {
+			open.Background(tk.Card.Alpha(env.FadeMaterial))
+		}
+		if tk.OutlineWidth > 0 {
+			open.Border(tk.OutlineWidth, tk.Outline)
+		}
+		env.Button(c.Key("quit"), env.Btn{Kind: env.Danger, Label: i18n.T("退出"), Tip: p.work.e.KeyTip("Q"),
+			OnClick: p.quit}).Padding(4, 10).MarginEnd(2).Shrink(0)
 	})
 	p.menuShown(c, max(subMenu, moreMenu))
 	return foot
@@ -584,10 +614,6 @@ func (p *trayPanel) moreMenu(c *ui.Context, st model.Status, set model.Settings,
 		}
 		if env.Item(m, i18n.T("反馈问题…")).Chosen() {
 			p.openWindow(OpenFeedback)
-		}
-		m.Separator()
-		if env.Item(m, i18n.T("退出 Lanflow")).Trailing(p.work.e.KeyTip("Q")).Chosen() {
-			p.quit()
 		}
 	}, env.MenuOptions{End: true, Open: &p.moreOpen, Height: height})
 }

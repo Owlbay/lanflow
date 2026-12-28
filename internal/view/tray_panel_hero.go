@@ -7,6 +7,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -19,7 +20,26 @@ const (
 	trayNameLine    = 30. / 24
 	trayBodyLine    = 18. / 13
 	trayCaptionLine = 16. / 12
+	trayHeroFlag    = 20
+	trayHeroGap     = 8
 )
+
+// trayCountry returns the ISO country code of a node name, or "" for direct,
+// reject, or unrecognized nodes.
+func trayCountry(name, raw string, direct bool) string {
+	if direct || raw == "" || raw == "DIRECT" || raw == "REJECT" {
+		return ""
+	}
+	if at, ok := geo.FromName(name); ok {
+		return at.Country
+	}
+	if name != raw {
+		if at, ok := geo.FromName(raw); ok {
+			return at.Country
+		}
+	}
+	return ""
+}
 
 // hero is the panel's head (specs/tray-panel §3): how the connection stands,
 // through which node, and the switch of the core; when it fails, why and what
@@ -27,33 +47,35 @@ const (
 func (p *trayPanel) hero(c *ui.Context, st model.Status, px model.ProxySnapshot, pc *bool) {
 	conn, sw, cancel := p.coreState(st, pc)
 	tk := env.Tokens(c)
-	// Reversed: the switch is on the right, and the first to have the focus and
-	// to be read (specs/tray-panel §4).
-	ui.Row(c.Key("hero")).Reverse().Gap(12).Padding(2, 4).AlignItems(ui.Start).Shrink(0).Children(func() {
-		p.heroSwitch(c, st, sw, cancel)
-		ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
-			ui.Row(c).MinHeight(18).Gap(6).AlignItems(ui.Center).Children(func() {
-				env.StatusDot(c, env.ToneOf(c, conn.Kind()).Dot, conn == env.ConnStarting)
-				env.Text(c, env.TextBody, conn.Label()).TextColor(tk.Nav).Shrink(1).MinWidth(0).Role(ui.RoleStatus)
+	p.card(c.Key("hero")).Padding(6, trayCardPad).Shrink(0).Children(func() {
+		// Reversed: the switch is on the right, and the first to have the focus and
+		// to be read (specs/tray-panel §4).
+		ui.Row(c).Reverse().Gap(12).AlignItems(ui.Start).Children(func() {
+			p.heroSwitch(c, st, sw, cancel)
+			ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
+				ui.Row(c).MinHeight(18).Gap(6).AlignItems(ui.Center).Children(func() {
+					env.StatusDot(c, env.ToneOf(c, conn.Kind()).Dot, conn == env.ConnStarting)
+					env.Text(c, env.TextBody, conn.Label()).TextColor(tk.Nav).Shrink(1).MinWidth(0).Role(ui.RoleStatus)
+				})
+				if conn == env.ConnError {
+					p.heroError(c, st)
+					return
+				}
+				run := st.Core == model.CoreRunning
+				main, node := trayNode(px, st)
+				if !run && p.tr != nil && !p.tr.ranWith(st.CurrentSubscription) {
+					node = "" // the groups are those of the subscription used before
+				}
+				p.heroNode(c, st, px, main, node, run)
+				switch {
+				case conn == env.ConnOff && st.NeedsKeychain:
+					p.heroKeychain(c)
+				case cancel:
+					env.Text(c, env.TextCaption, i18n.T("再点一次可取消")).TextColor(tk.Nav).LineHeight(trayCaptionLine)
+				case run:
+					p.heroFacts(c, st, px.Proxies[node].Delay)
+				}
 			})
-			if conn == env.ConnError {
-				p.heroError(c, st)
-				return
-			}
-			run := st.Core == model.CoreRunning
-			main, node := trayNode(px, st)
-			if !run && p.tr != nil && !p.tr.ranWith(st.CurrentSubscription) {
-				node = "" // the groups are those of the subscription used before
-			}
-			p.heroNode(c, st, px, main, node, run)
-			switch {
-			case conn == env.ConnOff && st.NeedsKeychain:
-				p.heroKeychain(c)
-			case cancel:
-				env.Text(c, env.TextCaption, i18n.T("再点一次可取消")).TextColor(tk.Nav).LineHeight(trayCaptionLine)
-			case run:
-				p.heroFacts(c, st, px.Proxies[node].Delay)
-			}
 		})
 	})
 }
@@ -84,17 +106,49 @@ func (p *trayPanel) heroSwitch(c *ui.Context, st model.Status, sw env.SwitchStat
 // has the list show it.
 func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnapshot, main, node string, run bool) {
 	tk, s := env.Tokens(c), env.Sizes(c)
+	direct := st.Mode == model.ModeDirect || node == "DIRECT"
 	name := "—"
 	switch {
-	case st.Mode == model.ModeDirect || node == "DIRECT":
+	case direct:
 		name = i18n.T("直连")
 	case node != "":
 		name = profile.DisplayName(node, p.h.hostAPI().ProxyChains())
 	case !run:
 		return // none is known yet
 	}
+	room := float32(trayNameRoom)
+	var badge func()
+	if env.TextScale(c) == 1 {
+		if direct {
+			room -= trayHeroFlag + trayHeroGap
+			badge = func() {
+				ink := tk.Nav
+				if !run {
+					ink = tk.Muted
+				}
+				ui.Row(c).Center().Size(trayHeroFlag, trayHeroFlag).Shrink(0).Radius(env.RadiusFull).Background(tk.Track).AccessHidden(true).
+					Children(func() { ui.Icon(c, env.Icon("conns")).Size(12, 12).TextColor(ink) })
+			}
+		} else if code := trayCountry(name, node, false); env.HasFlag(code) {
+			room -= trayHeroFlag + trayHeroGap
+			badge = func() {
+				box := ui.Box(c).Size(trayHeroFlag, trayHeroFlag).Shrink(0).AccessHidden(true)
+				if !run {
+					box.Opacity(env.FadeDisabled)
+				}
+				box.Children(func() { env.FlagIcon(c, code, trayHeroFlag) })
+			}
+		}
+	}
 	if !run {
-		p.heroName(c, name).TextColor(tk.Muted).Tooltip(env.Shown(name))
+		if badge != nil {
+			ui.Row(c).Gap(trayHeroGap).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
+				badge()
+				p.heroName(c, name, room).TextColor(tk.Muted).Tooltip(env.Shown(name))
+			})
+			return
+		}
+		p.heroName(c, name, room).TextColor(tk.Muted).Tooltip(env.Shown(name))
 		return
 	}
 	el := ui.ButtonBase(c.Key("node")).AlignSelf(ui.Start).MaxWidthPercent(100).Radius(s.FieldRadius).Cursor(ui.CursorPointer).
@@ -107,7 +161,17 @@ func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnaps
 		el.Value(i18n.Tf("%s 毫秒", strconv.Itoa(d)))
 	}
 	el.Children(func() {
-		t := p.heroName(c, name)
+		if badge != nil {
+			ui.Row(c).Gap(trayHeroGap).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
+				badge()
+				t := p.heroName(c, name, room)
+				if el.Hovered() {
+					t.TextColor(tk.AccentText)
+				}
+			})
+			return
+		}
+		t := p.heroName(c, name, room)
 		if el.Hovered() {
 			t.TextColor(tk.AccentText)
 		}
@@ -117,16 +181,16 @@ func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnaps
 	}
 }
 
-// heroName is name as large as it fits beside the switch.
-func (p *trayPanel) heroName(c *ui.Context, name string) ui.Element {
-	return env.FitNodeName(c, env.TextHero, env.TextDialog, trayNameRoom, trayNameLine, name).MinWidth(0)
+// heroName is name as large as it fits in room beside the switch.
+func (p *trayPanel) heroName(c *ui.Context, name string, room float32) ui.Element {
+	return env.FitNodeName(c, env.TextHero, env.TextDialog, room, trayNameLine, name).MinWidth(0)
 }
 
 // heroFacts is the delay of the node, orange or red only when it is slow, and
 // the speeds.
 func (p *trayPanel) heroFacts(c *ui.Context, st model.Status, delay int) {
 	tk := env.Tokens(c)
-	ui.Row(c).MinHeight(16).Gap(10).Wrap().Children(func() {
+	ui.Row(c).MinHeight(16).Gap(10).Wrap().AlignItems(ui.Center).Children(func() {
 		if delay != 0 && st.Mode != model.ModeDirect {
 			d := env.Num(c, env.TextCaption, env.FmtDelay(delay, false)).TextColor(tk.Nav).SingleLine()
 			switch env.DelayKind(delay) {
@@ -136,8 +200,14 @@ func (p *trayPanel) heroFacts(c *ui.Context, st model.Status, delay int) {
 				d.TextColor(tk.BadText)
 			}
 		}
-		env.Num(c, env.TextCaption, "↓ "+env.FmtSpeed(st.Down)).TextColor(tk.Nav).SingleLine()
-		env.Num(c, env.TextCaption, "↑ "+env.FmtSpeed(st.Up)).TextColor(tk.Nav).SingleLine()
+		speed := func(icon string, ink ui.Color, val int64) {
+			ui.Row(c).Gap(2).AlignItems(ui.Center).Children(func() {
+				ui.Icon(c, env.Icon(icon)).Size(12, 12).TextColor(ink).AccessHidden(true)
+				env.Num(c, env.TextCaption, env.FmtSpeed(val)).TextColor(tk.Nav).SingleLine()
+			})
+		}
+		speed("down", tk.Main, st.Down)
+		speed("up", tk.Up, st.Up)
 	})
 }
 
@@ -174,10 +244,10 @@ func (p *trayPanel) heroError(c *ui.Context, st model.Status) {
 				p.runWithClear(i18n.T("内核安装没有完成"), func() error { return api.DownloadCore("") }, i18n.T("Mihomo 内核已下载完成"), nil)
 			}})
 		case port > 0 || looking:
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("换端口"), Disabled: looking, OnClick: func() { p.changePort(port) }})
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("换端口"), Disabled: looking, OnClick: func() { p.changePort(port) }})
 		default:
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("查看日志"), OnClick: func() { p.openWindow(OpenLogs) }})
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: i18n.T("重试"), OnClick: p.startCore})
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("查看日志"), OnClick: func() { p.openWindow(OpenLogs) }})
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("重试"), OnClick: p.startCore})
 		}
 	})
 }
@@ -189,7 +259,7 @@ func (p *trayPanel) heroKeychain(c *ui.Context) {
 	env.Text(c, env.TextBodyStrong, n.Text).LineHeight(trayBodyLine).MarginTop(2).Role(ui.RoleAlert)
 	if n.Button != "" {
 		ui.Row(c).MarginTop(6).Children(func() {
-			env.Button(c, env.Btn{Kind: env.Secondary, Label: n.Button, Busy: n.Busy, OnClick: n.OnTap})
+			env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: n.Button, Busy: n.Busy, OnClick: n.OnTap})
 		})
 	}
 }
@@ -197,7 +267,13 @@ func (p *trayPanel) heroKeychain(c *ui.Context) {
 // noSubscription is the head without a subscription: there is nothing to
 // connect with yet.
 func (p *trayPanel) noSubscription(c *ui.Context) {
-	ui.Column(c.Key("hero")).Gap(8).Padding(2, 4).AlignItems(ui.Start).Shrink(0).Children(func() {
+	card := p.card(c.Key("hero")).AlignItems(ui.Start).Shrink(0)
+	if env.TextScale(c) >= trayLarge {
+		card.Padding(4, 8).Gap(6)
+	} else {
+		card.Padding(10, trayCardPad).Gap(8)
+	}
+	card.Children(func() {
 		env.Text(c, env.TextHero, i18n.T("还没有订阅|面板")).LineHeight(trayNameLine)
 		env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("导入订阅"), OnClick: func() { p.openWindow("") }})
 	})

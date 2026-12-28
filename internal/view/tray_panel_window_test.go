@@ -207,7 +207,7 @@ func trayMenusFit(t *testing.T, sh traySnap) {
 	trayClick(t, tt, i18n.T("更多"))
 	still()
 	win.run(300*time.Millisecond, still)
-	menu(4)
+	menu(3)
 	high := win.at
 	what = "the commands"
 	trayClick(t, tt, i18n.T("复制终端代理命令"))
@@ -394,7 +394,7 @@ func TestTrayWayland(t *testing.T) {
 // TestTrayPanelTabOrder: from the switch of the core on, however the panel's
 // head looks (specs/tray-panel §4).
 func TestTrayPanelTabOrder(t *testing.T) {
-	foot := []string{"切换订阅", "更多", "打开 Lanflow"}
+	foot := []string{"切换订阅", "更多", "打开 Lanflow", "退出"}
 	for _, tc := range []struct {
 		state string
 		want  []string
@@ -406,7 +406,7 @@ func TestTrayPanelTabOrder(t *testing.T) {
 		{"error", append([]string{"内核开关", "查看日志", "重试", "系统代理", "TUN 模式", "规则"}, foot...), true},
 		{"error-port", append([]string{"内核开关", "换端口", "系统代理", "TUN 模式", "规则"}, foot...), true},
 		{"tun-install", []string{"TUN 模式", "取消", "安装并开启", "规则"}, false},
-		{"no-subscription", []string{"导入订阅", "更多", "打开 Lanflow"}, true},
+		{"no-subscription", []string{"导入订阅", "更多", "打开 Lanflow", "退出"}, true},
 	} {
 		tt := trayState(tc.state).open(t, false)
 		var got []string
