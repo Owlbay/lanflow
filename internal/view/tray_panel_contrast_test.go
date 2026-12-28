@@ -6,6 +6,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/env/envtest"
 	"lanflow/internal/view/procicon"
@@ -88,10 +89,10 @@ func TestTrayPanelDesignAlignment(t *testing.T) {
 		t.Errorf("error button ground = %v, want Track %v", px, k.Track)
 	}
 	// Node row country flag check in pure Go via env.HasFlag.
-	if !env.HasFlag(trayCountry("东京 03", "东京 03", false)) {
+	if !env.HasFlag(trayCountry("东京 03", "东京 03", model.Proxy{}, false)) {
 		t.Error("expected embedded flag for 东京 03")
 	}
-	if c := trayCountry("直连", "DIRECT", true); c != "" {
+	if c := trayCountry("直连", "DIRECT", model.Proxy{}, true); c != "" {
 		t.Errorf("direct should have no flag, got %q", c)
 	}
 }

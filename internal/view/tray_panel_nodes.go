@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -336,9 +335,7 @@ func nodeRows(g model.ProxyGroup, from trayGroups, query string) []trayRow {
 		case n == "REJECT":
 			r.kindIcon = "close"
 		default:
-			if at, ok := geo.FromName(n); ok {
-				r.code = at.Country
-			}
+			r.code = trayCountry(n, n, from.Proxies[n], false)
 			r.kindIcon = "proxies"
 		}
 		if meta := trayNodeMeta(n, from.Proxies[n], group); meta != "" {
