@@ -61,14 +61,14 @@ type trayPanel struct {
 	menuH    float32   // how high the menu is that shows, with room for all of it; 0 for none
 	menuGone time.Time // when one that closed is out of sight
 
-	rows      ui.Element // the list on the card of the nodes, as just built
-	rowH      float32    // the height of its rows
-	rowsWant  int        // how many it would show
-	rowsShown int        // how many it shows, whole
-	rowsTight trayTight  // what closes up for them
-	rowsRoom  float32    // the height the panel leaves for them; 0 before it is known
-	maxH      float32    // how high the panel is at most
-	scroll    ui.Element // what is over the footer, as just built
+	rows      ui.Handle // the list on the card of the nodes
+	rowH      float32   // the height of its rows
+	rowsWant  int       // how many it would show
+	rowsShown int       // how many it shows, whole
+	rowsTight trayTight // what closes up for them
+	rowsRoom  float32   // the height the panel leaves for them; 0 before it is known
+	maxH      float32   // how high the panel is at most
+	scroll    ui.Handle // what is over the footer
 
 	captureFocus bool // the switch of HTTPS 解密 has the focus
 	published    bool // the work knows that this panel shows
@@ -92,7 +92,7 @@ type trayPanel struct {
 	canSearch   bool // the card of the nodes shows a list
 	searching   bool
 	query       string
-	field       ui.Element // the search field, as just built
+	field       ui.Handle // the search field
 	focusField  bool
 	focusSearch bool // the search is over: its button has the focus
 	searchEsc   bool // Escape was pressed in it
@@ -341,7 +341,7 @@ func (p *trayPanel) View(c *ui.Context) {
 	run := st.Core == model.CoreRunning
 	conn, _, _ := p.coreState(st, pc)
 	bare := !st.HasSubscriptions && !run && conn != env.ConnStarting
-	p.rows, p.canSearch = ui.Element{}, false
+	p.canSearch = false
 	gaps := 3 // under the head and the two cards
 	if len(extra) > 0 {
 		gaps++
@@ -360,8 +360,7 @@ func (p *trayPanel) View(c *ui.Context) {
 		}
 		// It is as wide as the window: it would cut off the cards' shadows.
 		var body ui.Element
-		p.scroll = ui.Scroll(c.Key("scroll")).Shrink(1).MinHeight(0)
-		p.scroll.Children(func() {
+		ui.Scroll(c.Key("scroll")).Shrink(1).MinHeight(0).Bind(&p.scroll).Children(func() {
 			body = ui.Column(c.Key("body")).Padding(trayPanelPad, trayPanelPad, gap, trayPanelPad).Gap(gap)
 			body.Children(func() {
 				if bare {
@@ -384,7 +383,7 @@ func (p *trayPanel) View(c *ui.Context) {
 			over = ui.Box(c.Key("over"))
 		}
 		foot := p.footer(c, st, set, capSt, subs)
-		p.fitRows(box, body, foot, gaps)
+		p.fitRows(c, box, body, foot, gaps)
 		p.menuRoom(over, foot, ui.Box(c.Key("under")))
 	})
 	p.shortcuts(c)

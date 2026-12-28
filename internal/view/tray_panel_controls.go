@@ -62,7 +62,7 @@ func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Setti
 			}).FillWidth().Label(i18n.T("模式"))
 			if p.captureFocus && !decrypting { // its row is gone, with the focus
 				p.captureFocus = false
-				env.FocusSegment(seg)
+				env.FocusSegment(c, seg)
 			}
 		})
 	})

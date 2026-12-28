@@ -24,7 +24,7 @@ type segmentMotion struct {
 	room, need float32
 	// scroll is where one stands that scrolls for want of room.
 	scroll ui.ScrollState
-	chosen ui.Element // the segment chosen, as built last
+	chosen ui.Handle // the segment chosen
 }
 
 type span struct{ x, w float32 }
@@ -305,7 +305,7 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 	} else {
 		track.PaddingX(segmentInset).Children(build)
 	}
-	m.chosen = chosen
+	chosen.Bind(&m.chosen)
 	track.Draw(func(p *ui.Painter, r ui.Rect) {
 		if m.share(r.W) {
 			c.Invalidate() // fit the segments to it
@@ -325,10 +325,10 @@ func segments(c *ui.Context, items, names []string, sel int, onPick func(int), s
 
 // FocusSegment gives the focus to the chosen segment of seg, a Segment just
 // built: what had it is gone.
-func FocusSegment(seg ui.Element) {
+func FocusSegment(c *ui.Context, seg ui.Element) {
 	m := ui.Local(seg, "slider", func() segmentMotion { return segmentMotion{} })
-	if m.chosen.Valid() {
-		m.chosen.Focus()
+	if chosen := c.Resolve(m.chosen); chosen.Valid() {
+		chosen.Focus()
 	}
 }
 

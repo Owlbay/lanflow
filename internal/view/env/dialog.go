@@ -246,6 +246,7 @@ type dialogShown struct {
 	soon    bool      // after layer came: it takes no click yet
 	low     bool      // what goes with the buttons scrolls with the content
 	submit  bool      // the keyboard chose OK, which its button is to take note of
+	field   ui.Handle // the first field
 	err     string    // the reason shown last
 
 	head, extra float32 // how high the title is, and what the page adds beside the buttons
@@ -332,7 +333,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			back.KeepFocus().HandleInput(func(ev ui.InputEvent) bool { return ev.Kind == ui.InputPointerDown })
 		}
 		shown.soon = soon
-		f := &dialogFrame{panel: p, layer: o.Layer, fresh: fresh, enter: o.Enter && o.OK != nil}
+		f := &dialogFrame{form: layerForm(p, o.Layer), field: &shown.field, fresh: fresh, enter: o.Enter && o.OK != nil}
 
 		w, h := DialogArea(c)
 		big := o.Expanded != nil && *o.Expanded && !sheet
@@ -445,7 +446,7 @@ func Dialog(c *ui.Context, open *bool, o DialogOptions, body, footer func()) ui.
 			shown.err = o.Err
 			if phone && fresh && !looks && f.fields > 0 {
 				if f.fields == 1 && o.OK != nil {
-					f.field.AutoFocus()
+					c.Resolve(shown.field).AutoFocus()
 				} else if f.fields > 1 {
 					toPanel() // also from what the page has the focus
 				}

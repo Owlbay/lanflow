@@ -80,7 +80,7 @@ type rowsState struct {
 
 	// The labels before a computer's fields, of all blocks of a dialog.
 	frame  *dialogFrame
-	labels []ui.Element
+	labels []*ui.Handle
 	widest float32
 }
 
@@ -137,7 +137,7 @@ func RowGroup(c *ui.Context, fn func(), options ...RowGroupOptions) ui.Element {
 		}
 		w := max(rowLabelMin, min(g.widest, rowLabelMax))
 		for _, l := range g.labels { // also those of the blocks before
-			l.Width(w)
+			c.Resolve(*l).Width(w)
 		}
 	})
 }
@@ -209,7 +209,7 @@ func pressRow(c *ui.Context, label string) (row ui.Element, first bool) {
 type rowForm struct {
 	asked   int                  // how often it was submitted
 	tries   int                  // asked, as this build of it began: its rows go by the same
-	top     ui.Element           // the first of its rows in this build
+	top     ui.Handle            // the first of its rows in this build
 	pointed int                  // the submission whose first error got the focus last
 	rows    map[uint64]*rowError // by the identity of the row
 
@@ -219,11 +219,17 @@ type rowForm struct {
 
 // formOf is the form that is being built.
 func formOf(c *ui.Context) *rowForm {
-	type key struct{ layer int }
-	if f := *frameOf(c); f != nil && f.panel.Valid() {
-		return ui.Local(f.panel, key{f.layer}, func() rowForm { return rowForm{rows: map[uint64]*rowError{}} })
+	type key struct{}
+	if f := *frameOf(c); f != nil && f.form != nil {
+		return f.form
 	}
 	return ui.Local(c.Root(), key{}, func() rowForm { return rowForm{page: true, rows: map[uint64]*rowError{}} })
+}
+
+// layerForm is the form of a layer of the dialog of panel, which keeps it.
+func layerForm(panel ui.Element, layer int) *rowForm {
+	type key struct{ layer int }
+	return ui.Local(panel, key{layer}, func() rowForm { return rowForm{rows: map[uint64]*rowError{}} })
 }
 
 // rowError is what is wrong with a row's value.
@@ -253,8 +259,9 @@ func (s *rowShown) Close() error {
 // the keyboard's focus go to it.
 func showError(c *ui.Context, row ui.Element, value, err string, changing bool, focus func()) bool {
 	f := formOf(c)
-	if !f.top.Valid() { // it is of another build
-		f.top, f.tries = row, f.asked
+	if !c.Resolve(f.top).Valid() { // it is of another build
+		row.Bind(&f.top)
+		f.tries = f.asked
 	}
 	s := f.rows[row.ID()]
 	if s == nil {
@@ -324,7 +331,7 @@ func rowPress(c *ui.Context, el ui.Element, b Btn) {
 				el.Focus(ui.FocusOptions{PreventScroll: true})
 			}
 		}
-		if w.in.Valid() {
+		if c.Resolve(w.in).Valid() {
 			w.grab()
 			w.grab = nil
 		}
@@ -410,7 +417,9 @@ func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 		w, _ := c.MeasureText(0, ui.Span{Text: o.Label, Size: size, Weight: weight})
 		label.Width(max(rowLabelMin, min(w+1, rowLabelMax)))
 		if g.in { // the block has them all as wide as one another
-			g.labels, g.widest = append(g.labels, label), max(g.widest, w+1)
+			h := ui.Local(label, "handle", func() ui.Handle { return ui.Handle{} })
+			label.Bind(h)
+			g.labels, g.widest = append(g.labels, h), max(g.widest, w+1)
 		}
 	}
 	field := func() {

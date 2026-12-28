@@ -196,7 +196,6 @@ func (p *trayPanel) nodesHead(c *ui.Context, g model.ProxyGroup, several bool, f
 		find = i18n.T("搜索代理组")
 	}
 	head := ui.Row(c.Key("head")).MinHeight(trayHeadH).Padding(0, trayListPad).Gap(2).AlignItems(ui.Center).Shrink(0)
-	p.field = ui.Element{}
 	if p.searching {
 		// The field takes an Escape while it holds text, to clear it: that one
 		// closes the search as well, or what is open over it, and the text stays.
@@ -207,13 +206,13 @@ func (p *trayPanel) nodesHead(c *ui.Context, g model.ProxyGroup, several bool, f
 		})
 		text := p.query
 		head.Children(func() {
-			p.field = env.SearchBox(c.Key("field"), &p.query, find).Background(tk.Track).NoShadow().Grow(1).Shrink(1).MinWidth(0).AutoFocus()
+			field := env.SearchBox(c.Key("field"), &p.query, find).Background(tk.Track).NoShadow().Grow(1).Shrink(1).MinWidth(0).AutoFocus().Bind(&p.field)
 			if p.focusField {
-				p.field.Focus()
+				field.Focus()
 			}
 			if p.searchEsc && p.tunAsk != nil {
 				p.query = text
-			} else if p.field.Changed() {
+			} else if field.Changed() {
 				p.keyed = false
 				p.nodeList.ScrollTo(0, ui.Start)
 				p.groupList.ScrollTo(0, ui.Start)
@@ -390,9 +389,9 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 	h := float32(n) * p.rowH
 
 	if len(rows) == 0 {
-		p.rows = ui.Column(c.Key("none")).Height(h).Margin(pad, trayListPad).Padding(0, trayRowPad).Center().Shrink(0).Children(func() {
+		ui.Column(c.Key("none")).Height(h).Margin(pad, trayListPad).Padding(0, trayRowPad).Center().Shrink(0).Children(func() {
 			env.Text(c, env.TextCaption, none).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).MaxLines(2).Role(ui.RoleStatus)
-		})
+		}).Bind(&p.rows)
 		p.focusList = false
 		return
 	}
@@ -408,7 +407,7 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 	list := ui.List(c.Key("rows"), state, len(rows), func(i int) { built[i] = p.row(c, &rows[i], choose) }).
 		Height(h).Margin(pad, trayListPad).Shrink(0).Label(label).Focusable().FocusRing(false).
 		Scrollbars(false) // it would lie over the delays, and take their clicks
-	p.rows = list
+	list.Bind(&p.rows)
 	list.HandleInput(func(ev ui.InputEvent) bool {
 		if ev.Kind == ui.InputScroll || ev.Kind == ui.InputPointerDown || ev.Kind == ui.InputKeyDown && ev.Key == ui.KeySpace {
 			p.stay()
@@ -475,7 +474,7 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 
 	// The keys move in the list from the search field, too. They choose nothing
 	// but with Enter, and no row that is out of sight.
-	field := p.field.Valid()
+	field := c.Resolve(p.field) // none without the search
 	goTo := func(i int) {
 		at = max(0, min(i, len(rows)-1))
 		p.keyed, p.keyAt, p.keyRow = true, rows[at].id, at
@@ -513,7 +512,7 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 		{ui.KeyDown, 1, false}, {ui.KeyUp, -1, false}, {ui.KeyPageDown, n - 1, false}, {ui.KeyPageUp, 1 - n, false},
 		{ui.KeyHome, -len(rows), true}, {ui.KeyEnd, len(rows), true},
 	} {
-		if !list.Shortcut(0, k.key) && !(field && !k.own && p.field.Shortcut(0, k.key)) {
+		if !list.Shortcut(0, k.key) && !(field.Valid() && !k.own && field.Shortcut(0, k.key)) {
 			continue
 		}
 		if at < 0 {
@@ -527,8 +526,8 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 		c.Announce(strings.Join([]string{rows[at].name, rows[at].says()}, ", "))
 		c.Invalidate()
 	}
-	if (list.Shortcut(0, ui.KeyEnter) || field && p.field.Submitted()) && at >= 0 && choose != nil && !c.ShortcutRepeated() {
-		if moved || shows(at) && p.inPanel(built[at]) {
+	if (list.Shortcut(0, ui.KeyEnter) || field.Valid() && field.Submitted()) && at >= 0 && choose != nil && !c.ShortcutRepeated() {
+		if moved || shows(at) && p.inPanel(c, built[at]) {
 			choose(&rows[at])
 		} else {
 			reveal(at)
@@ -536,12 +535,12 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 		}
 		c.Invalidate()
 	}
-	p.keysShow = in || field && p.field.FocusWithin()
+	p.keysShow = in || field.Valid() && field.FocusWithin()
 }
 
 // inPanel reports whether el is not scrolled out of what is over the footer.
-func (p *trayPanel) inPanel(el ui.Element) bool {
-	b, in := el.LayoutBounds(), p.scroll.LayoutBounds()
+func (p *trayPanel) inPanel(c *ui.Context, el ui.Element) bool {
+	b, in := el.LayoutBounds(), c.Resolve(p.scroll).LayoutBounds()
 	mid := b.Y + b.H/2
 	return mid > in.Y && mid < in.Y+in.H
 }
@@ -695,15 +694,16 @@ func (p *trayPanel) tightFor(room float32, gaps int) (t trayTight) {
 // fitRows has the list give up the rows that body, what is over foot, has too
 // much, gaps included; then body scrolls. The next frame knows of what this one
 // laid out: el, the panel, asks for it as it is drawn.
-func (p *trayPanel) fitRows(el, body, foot ui.Element, gaps int) {
-	if !p.rows.Valid() {
+func (p *trayPanel) fitRows(c *ui.Context, el, body, foot ui.Element, gaps int) {
+	rows := c.Resolve(p.rows)
+	if !rows.Valid() {
 		return
 	}
 	el.DrawOver(func(pt *ui.Painter, _ ui.Rect) {
-		if !p.rows.Valid() || !body.Valid() || !foot.Valid() {
+		if !rows.Valid() || !body.Valid() || !foot.Valid() {
 			return
 		}
-		others := body.LayoutBounds().H - p.rows.LayoutBounds().H + 2*p.rowsTight.list + float32(gaps)*p.rowsTight.gap
+		others := body.LayoutBounds().H - rows.LayoutBounds().H + 2*p.rowsTight.list + float32(gaps)*p.rowsTight.gap
 		p.rowsRoom = p.maxH - trayPanelPad - foot.LayoutBounds().H + trayFootOver - others
 		tight := p.tightFor(p.rowsRoom, gaps)
 		if p.rowsThatFit(p.rowsRoom) != p.rowsShown || tight != p.rowsTight {

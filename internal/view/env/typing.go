@@ -21,8 +21,8 @@ type typing struct {
 	tries     int    // how often a SubmitButton was chosen
 	lifted    bool   // the pointer that pressed one let go, wherever
 
-	in   ui.Element // the field that composes, once it is built
-	grab func()     // has a button take the focus from it, as soon as it is built
+	in   ui.Handle // the field that composes, once it is built
+	grab func()    // has a button take the focus from it, as soon as it is built
 
 	press pressing // since a finger came down
 }
@@ -172,7 +172,7 @@ func typed(c *ui.Context, in ui.Element, value *string, all bool) ui.Element {
 		c.Invalidate()
 	}
 	if w.composing && w.field == id {
-		if w.in = in; w.grab != nil {
+		if in.Bind(&w.in); w.grab != nil {
 			w.grab()
 			w.grab = nil
 		}

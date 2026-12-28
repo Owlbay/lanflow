@@ -58,7 +58,7 @@ func (s *Shell) toastView(c *ui.Context) {
 	place, room, z := s.notePlaceOf(c), env.NoteRoom(c), env.Sizes(c)
 	var bar ui.Element // whose look the shadows leave alone
 	if phone && !dialog {
-		bar = s.phoneBar
+		bar = c.Resolve(s.phoneBar)
 	}
 	ui.Overlay(c, func() {
 		first := s.noteFocus(c, list)

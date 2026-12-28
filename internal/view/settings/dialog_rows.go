@@ -85,8 +85,8 @@ func radioRows(c *ui.Context, label string, chosen *string, options []radioOptio
 // composes none does. A button of the dialog takes the focus the same way.
 type savingFields struct {
 	fields    []*field
-	rest      []func()   // saves what is still in each
-	to        ui.Element // takes the focus
+	rest      []func()  // saves what is still in each
+	to        ui.Handle // takes the focus
 	none      string
 	composing bool // a field composes, in this build
 	composed  bool // one did in the build before
@@ -96,11 +96,11 @@ type savingFields struct {
 // view is the content of the dialog, as env.DialogFields has it.
 func (l *savingFields) view(c *ui.Context, fn func()) {
 	l.composed = l.composing
-	l.fields, l.rest, l.to, l.composing = nil, nil, ui.Element{}, false
+	l.fields, l.rest, l.composing = nil, nil, false
 	env.DialogFields(c, 12, func() {
 		ui.Box(c).Absolute().Size(1, 1).Opacity(0).Children(func() { // always, for what is after it to stay itself
 			if l.leaving > 0 {
-				l.to = ui.TextInput(c, &l.none).PlaceholderColor(env.Tokens(c).Muted).Fill().TabStop(false).AccessHidden(true)
+				ui.TextInput(c, &l.none).PlaceholderColor(env.Tokens(c).Muted).Fill().TabStop(false).AccessHidden(true).Bind(&l.to)
 			}
 		})
 		fn()
@@ -153,8 +153,9 @@ func (l *savingFields) row(c *ui.Context, f *field, current string, o env.RowInp
 			save()
 		}
 	case in.Focused():
-		if f.editing = true; l.to.Valid() {
-			l.to.Focus(ui.FocusOptions{PreventScroll: true})
+		f.editing = true
+		if to := c.Resolve(l.to); to.Valid() {
+			to.Focus(ui.FocusOptions{PreventScroll: true})
 		}
 	case f.take(): // it lost the focus, with what was composed
 		save()

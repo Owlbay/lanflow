@@ -245,7 +245,7 @@ type Shell struct {
 	// the page, scrolls holds the pages' scroll states for the large titles.
 	phoneHub bool
 	scrolls  map[env.Page]*ui.ScrollState
-	phoneBar ui.Element // the bar of tabs, valid in the build it is in
+	phoneBar ui.Handle // the bar of tabs
 
 	// openMessages opens 消息: OpenMessages.
 	openMessages func()

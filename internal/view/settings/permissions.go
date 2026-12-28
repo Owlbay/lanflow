@@ -49,7 +49,8 @@ func permissionLists(all []app.PermissionStatus) (todo, rest []app.PermissionSta
 type permissionsUI struct {
 	shown bool // and has asked the system anew
 	// controls are those of the last build, in the order of the rows, and
-	// handles tell which has the focus, that of one no longer drawn too.
+	// handles are theirs, and tell which has the focus, that of one no longer
+	// drawn too.
 	controls []permissionControl
 	handles  map[permissionRow]*ui.Handle
 	// left is the row whose control gave the focus to our question, which
@@ -67,7 +68,6 @@ type permissionRow struct {
 // or on a phone the row itself.
 type permissionControl struct {
 	permissionRow
-	el   ui.Element
 	todo bool // of a row the user has something to do about
 	busy bool
 }
@@ -87,7 +87,7 @@ func (p *Page) permissionsTab(c *ui.Context) {
 		u.controls = nil
 		defer func() {
 			if had {
-				u.moveFocus(focused, before, e.Mobile)
+				u.moveFocus(c, focused, before, e.Mobile)
 			}
 		}()
 		ops := 0
@@ -111,7 +111,7 @@ func (p *Page) permissionsTab(c *ui.Context) {
 						if !n.Waiting {
 							n.OnTap = func() { e.RunPermissionOp(op, p.permissionAsker(c, row)) }
 						}
-						u.add(permissionControl{row, e.PermissionRow(c, title, n, nil), true, n.Busy})
+						u.add(e.PermissionRow(c, title, n, nil), permissionControl{row, true, n.Busy})
 					}
 				}
 			})
@@ -126,9 +126,9 @@ func (p *Page) permissionsTab(c *ui.Context) {
 	})
 }
 
-// add notes the control of a row that has one.
-func (u *permissionsUI) add(ctl permissionControl) {
-	if !ctl.el.Valid() {
+// add notes el, the control of a row that has one.
+func (u *permissionsUI) add(el ui.Element, ctl permissionControl) {
+	if !el.Valid() {
 		return
 	}
 	h := u.handles[ctl.permissionRow]
@@ -139,7 +139,7 @@ func (u *permissionsUI) add(ctl permissionControl) {
 		}
 		u.handles[ctl.permissionRow] = h
 	}
-	ctl.el.Bind(h)
+	el.Bind(h)
 	u.controls = append(u.controls, ctl)
 }
 
@@ -179,7 +179,7 @@ func (p *Page) permissionAsker(c *ui.Context, row permissionRow) env.PermissionA
 // row has in its place. When nothing is left to do about the row, or it has
 // nothing, the next thing to do has it, else what the permission has in the
 // other card, else the control that is nearest.
-func (u *permissionsUI) moveFocus(row permissionRow, before []permissionControl, still bool) {
+func (u *permissionsUI) moveFocus(c *ui.Context, row permissionRow, before []permissionControl, still bool) {
 	at := func(l []permissionControl, row permissionRow) int {
 		return slices.IndexFunc(l, func(ctl permissionControl) bool { return ctl.permissionRow == row })
 	}
@@ -212,8 +212,11 @@ func (u *permissionsUI) moveFocus(row permissionRow, before []permissionControl,
 			to = next(func(ctl permissionControl) bool { return !ctl.todo })
 		}
 	}
-	if to >= 0 && !u.controls[to].el.FocusWithin() {
-		u.controls[to].el.Focus(ui.FocusOptions{PreventScroll: still})
+	if to < 0 {
+		return
+	}
+	if el := c.Resolve(*u.handles[u.controls[to].permissionRow]); !el.FocusWithin() {
+		el.Focus(ui.FocusOptions{PreventScroll: still})
 	}
 }
 
@@ -240,18 +243,18 @@ func (p *Page) permissionRow(c *ui.Context, st app.PermissionStatus, todo bool) 
 		again := n
 		n.Button = ""
 		e.PermissionRow(c, name, n, func() {
-			u.add(permissionControl{row, env.PermissionButton(c, again), todo, again.Busy})
+			u.add(env.PermissionButton(c, again), permissionControl{row, todo, again.Busy})
 			p.permissionMenu(c, permissionRow{st.ID, perm.RemoveHelper}, name, todo)
 		})
 		return
 	}
 	if n.Button != "" || state == "" {
-		u.add(permissionControl{row, e.PermissionRow(c, name, n, nil), todo, n.Busy})
+		u.add(e.PermissionRow(c, name, n, nil), permissionControl{row, todo, n.Busy})
 		return
 	}
 	if e.Phone && !own && st.Problem == "" { // the whole row leads to the system settings
 		nav := env.NavRow(c, e.Kit, name, n.Text, state)
-		u.add(permissionControl{row, nav, todo, false})
+		u.add(nav, permissionControl{row, todo, false})
 		if nav.Clicked() {
 			e.OpenPermissionSettings(st.ID)
 		}
@@ -283,7 +286,7 @@ func (p *Page) finishRemoval(n *env.PermissionNote, by env.PermissionAsker) {
 func (p *Page) permissionMenu(c *ui.Context, row permissionRow, name string, todo bool) {
 	e, u := p.e, &p.perms
 	more := env.Button(c.Key("more"), env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.T("更多")}).Description(name)
-	u.add(permissionControl{row, more, todo, false})
+	u.add(more, permissionControl{row, todo, false})
 	remove := func(op app.PermissionOp) {
 		more.Focus() // which has it back after the question, not the menu that is closing
 		e.RunPermissionOp(op, p.permissionAsker(c, row))

@@ -39,8 +39,7 @@ var motionLayer = ui.Animation{Duration: 240 * time.Millisecond, Ease: ui.EaseOu
 
 // dialogFrame is what the parts of the dialog being built know of one another.
 type dialogFrame struct {
-	panel ui.Element // of the dialog, which keeps what outlives a build of it (rowForm)
-	layer int
+	form *rowForm // of the layer shown; nil where the page's counts
 
 	scroll *ui.ScrollState // of what scrolls in it; nil for nothing
 
@@ -49,7 +48,7 @@ type dialogFrame struct {
 	enter  bool // Enter in a field of one line is its OK
 	submit bool // Enter was pressed so
 	fields int
-	field  ui.Element // the first of them
+	field  *ui.Handle // the first of them; nil where none asks
 
 	lift dialogLift // of what the content begins with
 }
@@ -82,7 +81,7 @@ func typedInDialog(c *ui.Context, in ui.Element, oneLine bool) {
 		return
 	}
 	if f.fields++; f.fields == 1 {
-		f.field = in
+		in.Bind(f.field)
 		if f.fresh && f.first {
 			in.AutoFocus() // a later one of the page's own wins
 		}
