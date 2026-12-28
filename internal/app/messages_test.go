@@ -1289,7 +1289,9 @@ func pendingChange(t *testing.T) (h *harness, dir string, own []byte) {
 	writeExternal(t, dir, func(d *syncfile.Doc) { d.Settings.LogLevel = "warning" })
 	step(h)
 	stands(t, h, EvSyncPending)
-	s := restart(t, h, fakeClock(h))
+	clock := fakeClock(h)
+	clock.pass(time.Millisecond) // the clock of Windows may not have moved since
+	s := restart(t, h, clock)
 	s.d.now = time.Now
 	s.cs.paused.Store(true)
 	s.cs.secrets, s.cs.debounce, s.cs.home = ks, time.Nanosecond, h.s.cs.home

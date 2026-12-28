@@ -135,8 +135,7 @@ func TestUnlockWhileRunning(t *testing.T) {
 					t.Errorf("%s: sealed %v", f, v)
 				}
 			}
-			s.syncStep()
-			s.syncStep()
+			step(&harness{s: s})
 			if st := s.ConfigSyncStatus(); st.State != model.SyncStateOK || st.Paused {
 				t.Errorf("sync: %+v", st)
 			}
