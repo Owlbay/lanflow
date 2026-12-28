@@ -404,9 +404,12 @@ func (st *picking) pane(c *ui.Context, float, soon bool, changed func()) (done b
 		}
 		field := SearchBox(c.Key("search"), &st.query, hint).AlignSelf(ui.Stretch).Shrink(0).Background(k.FloatSunk).NoShadow().
 			Margin(0, lifted.right, 0, lifted.left)
-		if mouse { // elsewhere it would bring the keyboard over the rows
+		// Elsewhere it would bring the keyboard over the rows. One that is up
+		// already would go on typing into the field the list is over.
+		if mouse || float && c.FocusTakesText() {
 			field.AutoFocus()
-		} else {
+		}
+		if !mouse {
 			noEditMenuOver(c, field)
 		}
 		shown := o.match(st.query)

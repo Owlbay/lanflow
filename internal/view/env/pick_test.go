@@ -599,6 +599,36 @@ func TestPickFocus(t *testing.T) {
 	}
 }
 
+// TestPickTyping: opened while text is being typed, the list has what is typed
+// next in its search, not in the field it is over. On a tablet it does not bring
+// the keyboard of its own.
+func TestPickTyping(t *testing.T) {
+	for _, form := range []env.Form{env.FormDesktop, env.FormTablet} {
+		p := newPickTest(form, 60, ui.TesterOptions{}, func(p *pickTest) { p.inside, p.keeps = true, true })
+		name := func() ui.AccessInfo {
+			a, ok := p.AccessByRole(ui.RoleTextField, "名称")
+			if !ok {
+				t.Fatalf("no field: %q", p.Texts())
+			}
+			return a
+		}
+		b := name().Bounds
+		p.ClickAt(b.X+b.W/2, b.Y+b.H/2)
+		p.Type("a")
+		p.show(t)
+		p.Type("香港")
+		p.settle()
+		if got := p.found(); p.url != "a" || len(got) == 0 || slices.ContainsFunc(got, func(s string) bool { return !strings.HasPrefix(s, "香港") }) {
+			t.Errorf("form %v: the field under the list holds %q, the list shows %q", form, p.url, got)
+		}
+	}
+	p := newPickTest(env.FormTablet, 60, ui.TesterOptions{})
+	p.show(t)
+	if a, _ := p.AccessByRole(ui.RoleTextField, "搜索"); a.Focused {
+		t.Error("the list brings the keyboard up")
+	}
+}
+
 // TestPickPlace: the list lies in the window beside its row, above it where
 // there is more room, and keeps its height and its field's place whatever is
 // searched for.
