@@ -211,12 +211,20 @@ func TestAddRuleValidation(t *testing.T) {
 	if !p.form.IsOpen() {
 		t.Fatal("dialog did not open")
 	}
-	if err := tt.Click("保存"); err != nil {
-		t.Fatal(err)
+	saveOff := func(want bool) {
+		t.Helper()
+		if a, ok := tt.AccessByRole(ui.RoleButton, "保存"); !ok || a.Disabled != want {
+			t.Fatalf("保存 with the content %q: %+v (%v), want disabled %v", p.form.Rule().Payload, a, ok, want)
+		}
 	}
-	if !tt.HasText("请填写规则内容") || !p.form.IsOpen() {
-		t.Fatalf("empty payload should be rejected: %q", tt.Texts())
+	saveOff(true) // nothing to save yet
+	clickRole(t, tt, ui.RoleTextField, "内容")
+	tt.Type(" ")
+	saveOff(true)
+	if tt.Key(0, ui.KeyEnter); !p.form.IsOpen() || p.form.Error() != "" {
+		t.Fatalf("Enter with no content: open %v, error %q", p.form.IsOpen(), p.form.Error())
 	}
+	tt.Key(0, ui.KeyBackspace)
 	// IP 段 with a bad value.
 	clickRole(t, tt, ui.RoleMenuButton, "类型")
 	if err := tt.Click("IP 段"); err != nil {
@@ -227,6 +235,7 @@ func TestAddRuleValidation(t *testing.T) {
 	}
 	clickRole(t, tt, ui.RoleTextField, "内容")
 	tt.Type("10.0.0")
+	saveOff(false)
 	if err := tt.Click("保存"); err != nil {
 		t.Fatal(err)
 	}

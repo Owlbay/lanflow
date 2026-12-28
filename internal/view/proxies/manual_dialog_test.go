@@ -323,9 +323,7 @@ func TestManualNodeDialogFieldErrors(t *testing.T) {
 		}
 		check("端口", "填 1–65535", func() { d.port = "abc" }, func() { d.port = "443" })
 		check("端口", "填 1–65535", func() { d.port = "70000" }, func() { d.port = "443" })
-		check("节点名称", "请填写「节点名称」。", func() { d.name = " " }, func() { d.name = "n" })
 		check("节点名称", "已存在名为「东京」的手动节点，请换一个名称。", func() { d.name = "东京" }, func() { d.name = "n" })
-		check("服务器", "请填写「服务器」。", func() { d.server = " " }, func() { d.server = "example.com" })
 		check("密码", "请填写「密码」。", func() { d.password = "" }, func() { d.password = "pw" })
 		check("SS 密码", "请填写「SS 密码」。", func() { d.ssOptsPassword = "" }, func() { d.ssOptsPassword = "pw" })
 		if len(api.ManualNodes()) != 1 {

@@ -446,28 +446,39 @@ func TestProtocolByMistake(t *testing.T) {
 	}
 }
 
-// TestSaveNeedsAServer: 保存 waits for the server, which nothing can stand in
-// for; an error of the service goes over the buttons, and with the next change.
-func TestSaveNeedsAServer(t *testing.T) {
+// TestSaveNeedsNameAndServer: 保存 waits for the name and the server, blanks
+// being none; an error of the service goes over the buttons, and with the next
+// change.
+func TestSaveNeedsNameAndServer(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	p := New(e)
 	tt := settled(p, env.FormDesktop)
 	p.addManualNode()
 	tt.Frame()
 	tt.Advance(time.Second)
-	if a, ok := tt.AccessByRole(ui.RoleButton, "保存"); !ok || !a.Disabled {
-		t.Errorf("without a server: %+v (%v)", a, ok)
+	saveOff := func(want bool) {
+		t.Helper()
+		if a, ok := tt.AccessByRole(ui.RoleButton, "保存"); !ok || a.Disabled != want {
+			t.Errorf("保存 with the name %q and the server %q: %+v (%v), want disabled %v", p.manual.name, p.manual.server, a, ok, want)
+		}
 	}
+	saveOff(true)
 	fill(t, tt, "服务器", "example.com")
-	if a, _ := tt.AccessByRole(ui.RoleButton, "保存"); a.Disabled {
-		t.Error("with a server 保存 stays off")
-	}
+	saveOff(true)
+	fill(t, tt, "节点名称", " ")
+	saveOff(true)
+	fill(t, tt, "节点名称", "n")
+	saveOff(false)
+	fill(t, tt, "服务器", " ")
+	saveOff(true)
+	fill(t, tt, "服务器", "example.com")
+	saveOff(false)
 	p.manual.err = "存不下"
 	tt.Frame()
 	if !tt.HasText("存不下") {
 		t.Fatalf("no error: %q", tt.Texts())
 	}
-	fill(t, tt, "节点名称", "n")
+	fill(t, tt, "节点名称", "m")
 	tt.Frame()
 	if p.manual.err != "" {
 		t.Errorf("the error stays: %q", p.manual.err)

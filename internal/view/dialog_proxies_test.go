@@ -67,16 +67,18 @@ func nodeForm(protocol string) func(*testing.T, *fake.Fake, *Shell, *ui.Tester) 
 	}
 }
 
-// nodeError saves a node that lacks its name.
+// nodeError saves a node that lacks its password.
 func nodeError(t *testing.T, api *fake.Fake, s *Shell, tt *ui.Tester) {
 	nodeForm("Trojan")(t, api, s, tt)
+	clickRow(t, tt, ui.RoleTextField, i18n.T("节点名称"))
+	tt.Type("东京 VPS")
 	clickRow(t, tt, ui.RoleTextField, i18n.T("服务器"))
 	tt.Type("example.com")
 	tt.Frame()
 	click(t, tt, i18n.T("保存"))
 	pass(tt, time.Second)
 	tt.Frame()
-	if want := i18n.Tf("请填写「%s」。", i18n.T("节点名称")); !tt.HasText(want) {
+	if want := i18n.Tf("请填写「%s」。", i18n.T("密码")); !tt.HasText(want) {
 		t.Fatalf("no %q: %q", want, tt.Texts())
 	}
 }

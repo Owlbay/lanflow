@@ -87,7 +87,7 @@ func (f *Form) View(c *ui.Context, e *env.Env) {
 	}
 	env.Dialog(c, &f.open, env.DialogOptions{
 		Title:   title,
-		OK:      &env.Btn{Label: i18n.T("保存"), Busy: f.saving, OnClick: func() { f.save(e) }},
+		OK:      &env.Btn{Label: i18n.T("保存"), Busy: f.saving, Disabled: strings.TrimSpace(f.rule.Payload) == "", OnClick: func() { f.save(e) }},
 		Enter:   true,
 		Err:     saveErr,
 		Unsaved: f.rule != f.orig,

@@ -427,8 +427,9 @@ func (p *Page) manualDialogView(c *ui.Context) {
 		title = i18n.T("编辑节点")
 	}
 	env.Dialog(c.Key("manual-node"), &d.open, env.DialogOptions{
-		Title:   title,
-		OK:      &env.Btn{Label: i18n.T("保存"), Busy: d.saving, Disabled: d.server == "", OnClick: p.saveManualNode},
+		Title: title,
+		OK: &env.Btn{Label: i18n.T("保存"), Busy: d.saving, OnClick: p.saveManualNode,
+			Disabled: strings.TrimSpace(d.name) == "" || strings.TrimSpace(d.server) == ""},
 		Enter:   true,
 		Err:     d.err,
 		Unsaved: d.orig != nil && d.fields() != *d.orig,
