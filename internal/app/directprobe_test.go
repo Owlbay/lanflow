@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/netip"
+	"slices"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -13,6 +15,7 @@ import (
 	"lanflow/internal/locate"
 	"lanflow/internal/model"
 	"lanflow/internal/netx"
+	"lanflow/internal/platform/netinfo"
 	"lanflow/internal/platform/tunnel"
 )
 
@@ -62,6 +65,39 @@ func TestPhoneDirectProbe(t *testing.T) {
 			}
 		} else if err != nil || client == nil || client.Timeout != time.Second {
 			t.Errorf("%s: %v, %v", c.name, client, err)
+		}
+	}
+}
+
+// Another app's VPN takes the app's requests on iOS as Lanflow's own does,
+// while the system says that Lanflow's is down.
+func TestPhoneDirectProbeOtherVPN(t *testing.T) {
+	saved := onAndroid
+	t.Cleanup(func() { onAndroid = saved })
+	down := &statusTunnel{fakeTunnel{r: noTunnelRunner{}}, func(context.Context) (bool, error) { return false, nil }}
+	wifi, vpn := netinfo.Route{Interface: "en0"}, netinfo.Route{Interface: "utun4", TUN: true}
+	for _, c := range []struct {
+		name    string
+		android bool
+		tun     tunnel.Tunnel
+		routes  []netinfo.Route // to each of routeSamples
+		err     error
+		refused bool
+	}{
+		{"iOS, another VPN", false, down, []netinfo.Route{vpn, vpn}, nil, true},
+		{"iOS, another VPN for a part", false, down, []netinfo.Route{wifi, vpn}, nil, true},
+		{"iOS, another VPN, no tunnel in the build", false, nil, []netinfo.Route{vpn, vpn}, nil, true},
+		{"iOS, Wi-Fi", false, down, []netinfo.Route{wifi, wifi}, nil, false},
+		{"iOS, not known", false, down, []netinfo.Route{{}, {}}, errors.New("no such interface"), false},
+		{"Android", true, down, []netinfo.Route{vpn, vpn}, nil, false},
+	} {
+		onAndroid = func() bool { return c.android }
+		d := phoneDeps(deps{routeTo: func(_ context.Context, a netip.Addr) (netinfo.Route, error) {
+			return c.routes[slices.Index(routeSamples, a)], c.err
+		}}, c.tun)
+		client, err := d.directProbe(context.Background(), time.Second)
+		if refused := errors.Is(err, errTunnelDirect); refused != c.refused || refused != (client == nil) {
+			t.Errorf("%s: %v, %v; want refused = %v", c.name, client, err, c.refused)
 		}
 	}
 }
