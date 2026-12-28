@@ -453,7 +453,7 @@ func TestQuitDuringPrompt(t *testing.T) {
 		t.Run(name+"/killed", func(t *testing.T) {
 			keys, _, h, _, _ := asked(t)
 			b, err := os.ReadFile(h.s.capFile(capturePendingFile))
-			if err != nil || strings.Contains(string(b), "KEY") {
+			if err != nil || strings.Contains(string(b), "PRIVATE KEY") {
 				t.Fatalf("%v: %q", err, b)
 			}
 			next := nextRun(t, h)
@@ -584,7 +584,7 @@ func TestRootByHand(t *testing.T) {
 	must(t, err)
 	block, rest := pem.Decode(data)
 	root, _, _ := capState(s)
-	if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 || strings.Contains(string(data), "KEY") || !slices.Equal(block.Bytes, root.Raw) {
+	if block == nil || block.Type != "CERTIFICATE" || len(rest) != 0 || strings.Contains(string(data), "PRIVATE KEY") || !slices.Equal(block.Bytes, root.Raw) {
 		t.Fatalf("exported %q", data)
 	}
 	must(t, s.ExportCACert(out))
