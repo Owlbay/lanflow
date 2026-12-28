@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"errors"
 	"slices"
 	"strings"
@@ -230,7 +231,7 @@ func TestProvidersRead(t *testing.T) {
 				said.Store(true)
 			}
 		})
-		h.s.refreshProxyProvidersCtx(nil)
+		h.s.refreshProxyProvidersCtx(context.Background())
 		time.Sleep(2 * coalesceWindow)
 		off()
 		if read := h.s.Proxies().ProvidersRead; read != (c.err == nil) || said.Load() != c.says {

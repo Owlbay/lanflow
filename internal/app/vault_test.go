@@ -135,7 +135,7 @@ func TestVaultServiceWiringSingleKeychainEntryAndReload(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t, nil)
-	d := h.s.d
+	d := nextDeps(h.s)
 	d.store = store1
 
 	opt := Options{DataDir: dir, LogDir: dir, CacheDir: dir, ResourceDir: dir}
@@ -258,7 +258,7 @@ func TestVaultGracefulFallbackWithoutKeychain(t *testing.T) {
 		t.Fatal(err)
 	}
 	h := newHarness(t, nil)
-	d := h.s.d
+	d := nextDeps(h.s)
 	d.store = store
 
 	opt := Options{DataDir: dir, LogDir: dir, CacheDir: dir, ResourceDir: dir}

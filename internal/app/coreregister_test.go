@@ -593,7 +593,7 @@ func runAfter(t *testing.T, h *harness, edit func(d *deps)) {
 	}
 	h.s.notes.mu.Unlock()
 	h.s.Shutdown()
-	d := h.s.d
+	d := nextDeps(h.s)
 	d.perms, d.permOps, d.permGiven = nil, nil, nil // those of the old one
 	edit(&d)
 	s, err := newServiceWith(h.s.opt, d)

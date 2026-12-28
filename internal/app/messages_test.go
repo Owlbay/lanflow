@@ -48,7 +48,7 @@ func restart(t *testing.T, h *harness, clock *testClock) *Service {
 	t.Helper()
 	must(t, h.s.msgs.Flush())
 	o := h.s.opt.KeepMessages()
-	d := h.s.d
+	d := nextDeps(h.s)
 	d.now = clock.now
 	s, err := newServiceWith(o, d)
 	must(t, err)

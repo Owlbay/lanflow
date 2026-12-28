@@ -1222,6 +1222,16 @@ func (f *fakeStray) Stop(_ context.Context, _ string, tun bool) error {
 	return nil
 }
 
+// nextDeps is what the Service that comes after s has of the system: the same,
+// without what s, which may still be at work, keeps there of its own.
+func nextDeps(s *Service) deps {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d := s.d
+	d.coreDL = nil
+	return d
+}
+
 // newHarness builds a service on fakes with one stored subscription.
 func newHarness(t testingT, prepare func(h *harness)) *harness {
 	t.Helper()

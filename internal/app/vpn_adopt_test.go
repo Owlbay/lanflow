@@ -215,7 +215,7 @@ func (x *extension) openWith(t *testing.T, first func()) (did func() opened) {
 	old.rootCancel()
 	setMgrRunning(h, false)
 	x.runs++
-	d := old.d
+	d := nextDeps(old)
 	d.freePort = func() (int, error) { return 41000 + x.runs, nil } // freeTCPPort finds another one
 	d.permOps, d.permGiven = nil, nil                               // those of the old one
 	d.perms = maps.Clone(d.perms)                                   // which may still look at its own

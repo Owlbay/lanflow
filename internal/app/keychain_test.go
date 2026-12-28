@@ -576,7 +576,7 @@ func TestFirstKeyNeedsConsent(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				d := h.s.d
+				d := nextDeps(h.s)
 				d.store = store
 				s, err := newServiceWith(Options{DataDir: dir, LogDir: t.TempDir(), CacheDir: t.TempDir(), ResourceDir: t.TempDir()}, d)
 				if err != nil {
@@ -686,7 +686,7 @@ func newClearData(t *testing.T) *clearData {
 		if store, err = profile.Open(c.dir); err != nil {
 			t.Fatal(err)
 		}
-		d := h.s.d
+		d := nextDeps(h.s)
 		d.store = store
 		s, err := newServiceWith(opt, d)
 		if err != nil {

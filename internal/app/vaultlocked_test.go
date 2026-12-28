@@ -117,7 +117,7 @@ func newLockedData(t *testing.T, edit func(*model.Settings)) *lockedData {
 		if err != nil {
 			t.Fatal(err)
 		}
-		d := h.s.d
+		d := nextDeps(h.s)
 		d.store = store
 		s, err := newServiceWith(opt, d)
 		if err != nil {
@@ -505,7 +505,7 @@ func TestMissingVaultKeyIsNotReplaced(t *testing.T) {
 			h := newHarness(t, nil)
 			ks.m = map[string]string{}
 			ks.sets = 0
-			d := h.s.d
+			d := nextDeps(h.s)
 			d.store = store
 			s, err := newServiceWith(Options{DataDir: dir, LogDir: t.TempDir(), CacheDir: t.TempDir(), ResourceDir: t.TempDir()}, d)
 			if err != nil {
