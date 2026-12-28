@@ -19,12 +19,13 @@ func init() {
 			"地球全景": "Whole globe",
 
 			// internal/view/overview/exitmap_list.go
-			"流量不经过节点":      "Traffic bypasses the nodes",
-			"暂无路由":         "No Routes",
-			"%s：%s，在代理页查看": "%s: %s, see Proxies",
-			"位置未知":         "Unknown location",
-			"%s · %d 个连接":  "%s · %d connections",
-			"经中转 · %s":     "Via relay · %s",
+			"流量不经过节点":         "Traffic bypasses the nodes",
+			"暂无路由":            "No Routes",
+			"%s：%s，在代理页查看":    "%s: %s, see Proxies",
+			"位置未知":            "Unknown location",
+			"%s · %d 个连接":     "%s · %d connections",
+			"%s · %d 个连接|one": "%s · %d connection",
+			"经中转 · %s":        "Via relay · %s",
 
 			// internal/view/overview/exitmap_routes.go
 			"：从你所在的%s": ": from your location in %s",
