@@ -2,6 +2,7 @@ package view
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -263,4 +264,38 @@ func TestPhoneCaptureRowButtons(t *testing.T) {
 		return
 	}
 	t.Fatalf("the row's ⋯ is not read: %q", tt.Texts())
+}
+
+// TestPhoneCaptureDetailTop: the first line of a request's detail, and of a
+// connection's, stands off the edge of its card.
+func TestPhoneCaptureDetailTop(t *testing.T) {
+	for _, c := range []struct{ row, line string }{{"login.example.com/oauth/token", "POST"}, {"discord.com", "TCP · 443"}} {
+		_, tt := phoneCapture(t)
+		tt.SetSize(390, 3000)
+		settlePhone(tt)
+		r, ok := tt.Find(c.row)
+		if !ok {
+			t.Fatalf("no row: %q", tt.Texts())
+		}
+		tapAt(tt, r)
+		time.Sleep(50 * time.Millisecond) // the detail is read on a goroutine
+		settlePhone(tt)
+		found := false
+		for _, e := range layoutOf(tt) {
+			if !strings.HasPrefix(e.text, c.line) {
+				continue
+			}
+			card := e.outer
+			for card != nil && card.fill.A == 0 {
+				card = card.outer
+			}
+			if found = true; card == nil || e.box.Y-card.box.Y < 12 {
+				t.Errorf("%q at %+v in the card %+v", e.text, e.box, card)
+			}
+			break
+		}
+		if !found {
+			t.Errorf("no line %q: %q", c.line, tt.Texts())
+		}
+	}
 }
