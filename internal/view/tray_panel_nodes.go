@@ -74,13 +74,13 @@ func trayChosen(groups []model.ProxyGroup, group, node, fixGroup string, fix *st
 
 // nodesCard is how another node is chosen, while the core runs: a line that
 // names the group, over a list of its nodes, or of the groups.
-func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, px model.ProxySnapshot) {
+func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, px model.ProxySnapshot) ui.Element {
 	from := trayGroups{px, make(map[string]model.ProxyGroup, len(px.Groups)), p.h.hostAPI().ProxyChains()}
 	for _, g := range px.Groups {
 		from.byName[g.Name] = g
 	}
 
-	p.card(c.Key("nodes")).Clip().Shrink(0).Transition(trayFadeIn(0)).Children(func() {
+	return p.card(c.Key("nodes")).Clip().Shrink(0).Transition(trayFadeIn(0)).Children(func() {
 		groups := visibleTrayGroups(px, st)
 		g, ok := p.activeGroup(groups, px, st)
 		if !ok {
@@ -442,11 +442,8 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 		if cur >= 0 {
 			state.ScrollTo(max(0, cur-(n-1)/2), ui.Start)
 		}
-		if p.reveal { // what is over the footer may scroll, too
-			list.ScrollIntoView()
-		}
 		if list.LayoutBounds().H == h {
-			p.locate, p.reveal = false, false
+			p.locate = false
 		} else { // it is laid out by then
 			c.Invalidate()
 		}
@@ -527,22 +524,14 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 		c.Invalidate()
 	}
 	if (list.Shortcut(0, ui.KeyEnter) || field.Valid() && field.Submitted()) && at >= 0 && choose != nil && !c.ShortcutRepeated() {
-		if moved || shows(at) && p.inPanel(c, built[at]) {
+		if moved || shows(at) {
 			choose(&rows[at])
 		} else {
 			reveal(at)
-			list.ScrollIntoView()
 		}
 		c.Invalidate()
 	}
 	p.keysShow = in || field.Valid() && field.FocusWithin()
-}
-
-// inPanel reports whether el is not scrolled out of what is over the footer.
-func (p *trayPanel) inPanel(c *ui.Context, el ui.Element) bool {
-	b, in := el.LayoutBounds(), c.Resolve(p.scroll).LayoutBounds()
-	mid := b.Y + b.H/2
-	return mid > in.Y && mid < in.Y+in.H
 }
 
 // row is a row of the list: a click chooses it, and one on its end, where the
@@ -691,24 +680,30 @@ func (p *trayPanel) tightFor(room float32, gaps int) (t trayTight) {
 	return t
 }
 
-// fitRows has the list give up the rows that body, what is over foot, has too
-// much, gaps included; then body scrolls. The next frame knows of what this one
-// laid out: el, the panel, asks for it as it is drawn.
-func (p *trayPanel) fitRows(c *ui.Context, el, body, foot ui.Element, gaps int) {
+// fitRows has the list give up the rows that top, what is over nodes, its card,
+// has too much, gaps included; then top scrolls. The next frame knows of what
+// this one laid out: el, the panel, asks for it as it is drawn.
+func (p *trayPanel) fitRows(c *ui.Context, el, top, nodes, foot ui.Element, gaps int) {
 	rows := c.Resolve(p.rows)
 	if !rows.Valid() {
 		return
 	}
-	el.DrawOver(func(pt *ui.Painter, _ ui.Rect) {
-		if !rows.Valid() || !body.Valid() || !foot.Valid() {
+	line := env.Tokens(c).Hair
+	el.DrawOver(func(pt *ui.Painter, r ui.Rect) {
+		if !rows.Valid() || !top.Valid() || !nodes.Valid() || !foot.Valid() {
 			return
 		}
-		others := body.LayoutBounds().H - rows.LayoutBounds().H + 2*p.rowsTight.list + float32(gaps)*p.rowsTight.gap
+		others := top.LayoutBounds().H + nodes.LayoutBounds().H + trayGap - p.rowsTight.gap - rows.LayoutBounds().H +
+			2*p.rowsTight.list + float32(gaps)*p.rowsTight.gap
 		p.rowsRoom = p.maxH - trayPanelPad - foot.LayoutBounds().H + trayFootOver - others
 		tight := p.tightFor(p.rowsRoom, gaps)
 		if p.rowsThatFit(p.rowsRoom) != p.rowsShown || tight != p.rowsTight {
 			p.rowsTight = tight
 			pt.AnimationFrame()
+		}
+		// More of top lies below: the card does not look like the end of it.
+		if b, card := top.LayoutBounds(), nodes.LayoutBounds(); b.Y+b.H > card.Y+0.5 {
+			pt.Fill(ui.Rect{X: r.X, Y: card.Y - 1, W: r.W, H: 1}, line, 0)
 		}
 	})
 }

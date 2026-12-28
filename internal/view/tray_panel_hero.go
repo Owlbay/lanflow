@@ -114,7 +114,6 @@ func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnaps
 	})
 	if el.Clicked() && main != "" {
 		p.selectGroup(main)
-		p.reveal = true
 	}
 }
 

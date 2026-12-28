@@ -68,7 +68,6 @@ type trayPanel struct {
 	rowsTight trayTight // what closes up for them
 	rowsRoom  float32   // the height the panel leaves for them; 0 before it is known
 	maxH      float32   // how high the panel is at most
-	scroll    ui.Handle // what is over the footer
 
 	captureFocus bool // the switch of HTTPS 解密 has the focus
 	published    bool // the work knows that this panel shows
@@ -79,7 +78,6 @@ type trayPanel struct {
 	groupList   ui.ListState
 	nodeList    ui.ListState
 	locate      bool // scroll the list to what is in use, as soon as it is laid out
-	reveal      bool // and what is over the footer to the list
 	focusList   bool // it has the focus, in place of the field that is gone
 	copiedUntil time.Time
 
@@ -326,8 +324,8 @@ func (p *trayPanel) View(c *ui.Context) {
 
 	c.Root().Background(ui.Transparent)
 	// Never taller than the window: the node list gives up what is too much
-	// (fitRows), then what is over the footer scrolls, and the footer stays on
-	// screen.
+	// (fitRows), then what is over its card scrolls. The least rows, whole, and
+	// the footer stay on screen, however high the lines of a font are.
 	// Nor shorter, the frame before the window follows it (menuRoom).
 	box := ui.Column(c).FillWidth().MinHeightPercent(100).MaxHeightPercent(100).PaddingBottom(trayPanelPad)
 	switch {
@@ -359,10 +357,10 @@ func (p *trayPanel) View(c *ui.Context) {
 			over = ui.Box(c.Key("over"))
 		}
 		// It is as wide as the window: it would cut off the cards' shadows.
-		var body ui.Element
-		ui.Scroll(c.Key("scroll")).Shrink(1).MinHeight(0).Bind(&p.scroll).Children(func() {
-			body = ui.Column(c.Key("body")).Padding(trayPanelPad, trayPanelPad, gap, trayPanelPad).Gap(gap)
-			body.Children(func() {
+		var top, nodes ui.Element
+		ui.Scroll(c.Key("scroll")).Shrink(1).MinHeight(0).Children(func() {
+			top = ui.Column(c.Key("body")).Padding(trayPanelPad, trayPanelPad, gap, trayPanelPad).Gap(gap)
+			top.Children(func() {
 				if bare {
 					p.noSubscription(c)
 				} else {
@@ -374,16 +372,16 @@ func (p *trayPanel) View(c *ui.Context) {
 				if !bare {
 					p.controlsCard(c, st, set, capSt, conn, pp, pm, closingCapture)
 				}
-				if run {
-					p.nodesCard(c, st, px)
-				}
 			})
 		})
+		if run {
+			nodes = p.nodesCard(c, st, px).Margin(0, trayPanelPad, gap)
+		}
 		if p.os == "windows" && !p.hangs {
 			over = ui.Box(c.Key("over"))
 		}
 		foot := p.footer(c, st, set, capSt, subs)
-		p.fitRows(c, box, body, foot, gaps)
+		p.fitRows(c, box, top, nodes, foot, gaps)
 		p.menuRoom(over, foot, ui.Box(c.Key("under")))
 	})
 	p.shortcuts(c)

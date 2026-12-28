@@ -149,10 +149,26 @@ func traySwitch(t *testing.T, tt *ui.Tester, label string) ui.AccessInfo {
 	return info
 }
 
-// trayTap clicks it.
+// trayTap clicks it, scrolled into sight first where larger text has what is
+// over the nodes scroll.
 func trayTap(t *testing.T, tt *ui.Tester, label string) {
 	t.Helper()
+	const least = 20 // of its height shows
 	b := traySwitch(t, tt, label).Bounds
+	if b.H < least {
+		tt.Wheel(170, 20, 0, -3000)
+	}
+	for range 50 {
+		if b.H >= least {
+			break
+		}
+		tt.Wheel(170, 20, 0, 40)
+		pass(tt, 100*time.Millisecond)
+		b = traySwitch(t, tt, label).Bounds
+	}
+	if b.H < least {
+		t.Fatalf("the %s switch does not scroll into sight", label)
+	}
 	tt.ClickAt(b.X+b.W/2, b.Y+b.H/2)
 	tt.Frame()
 }

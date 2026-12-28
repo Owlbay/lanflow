@@ -316,22 +316,14 @@ func TestTrayPanelFits(t *testing.T) {
 							prep(t, h, p, tt)
 						}
 					}
-					_, tt := sh.sketch(t)
-					h, list := trayPanelH(t, tt), trayListAt(t, tt)
-					foot := trayRowAt(t, tt, i18n.T("打开 Lanflow")).Bounds
-					if h > trayPanelMaxH || foot.Y+foot.H > h || foot.H < 31.9 || list.Y+list.H > foot.Y {
-						t.Errorf("the window is %.0f high, the list at %+v, the footer at %+v", h, list, foot)
-					}
-					n := float32(int(list.H/34 + 0.5))
-					if d := list.H - n*34; max(d, -d) > 0.1 || n < 2 || name == "running" && !groups && n != 6 || !groups && n < 6 && h+34 <= trayPanelMaxH {
-						t.Errorf("%.2f rows show in a window %.0f high", list.H/34, h)
-					}
-					for _, a := range tt.AccessAll() {
-						if b := a.Bounds; a.Role == ui.RoleListItem && b.H > 0 && (b.H < 33.9 || b.Y < list.Y-0.6 || b.Y+b.H > list.Y+list.H+0.6) {
-							t.Errorf("the row %q is cut: %+v in %+v", a.Name, b, list)
-						}
+					p, tt := sh.sketch(t)
+					h := trayPanelH(t, tt)
+					n := trayWholeRows(t, p, tt)
+					if p.rowH != 34 || name == "running" && !groups && n != 6 || !groups && n < 6 && h+34 <= trayPanelMaxH {
+						t.Errorf("%d rows, each %.0f high, show in a window %.0f high", n, p.rowH, h)
 					}
 					if name == "tun-install" && !groups {
+						tt.Move(1, 1) // Escape closes the tooltip of the switch first
 						tt.Key(0, ui.KeyEscape)
 						win := trayFlyout(tt)
 						win.run(time.Second, nil)
@@ -342,6 +334,88 @@ func TestTrayPanelFits(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// trayWholeRows is how many rows the list shows: two at least, each of them
+// whole, in a window that is no higher than it may be and has the footer under
+// the list.
+func trayWholeRows(t *testing.T, p *trayPanel, tt *ui.Tester) int {
+	t.Helper()
+	h, list := trayPanelH(t, tt), trayListAt(t, tt)
+	foot := trayRowAt(t, tt, i18n.T("打开 Lanflow")).Bounds
+	if h > trayPanelMaxH || foot.Y+foot.H > h || foot.H < 31.9 || list.Y+list.H > foot.Y {
+		t.Errorf("the window is %.0f high, the list at %+v, the footer at %+v", h, list, foot)
+	}
+	n := int(list.H/p.rowH + 0.5)
+	if d := list.H - float32(n)*p.rowH; max(d, -d) > 0.1 || n < trayRowsMin {
+		t.Errorf("%.2f rows show in a window %.0f high", list.H/p.rowH, h)
+	}
+	whole := 0
+	for _, a := range tt.AccessAll() {
+		if b := a.Bounds; a.Role == ui.RoleListItem && b.H > 0 {
+			if whole++; b.H < p.rowH-0.1 || b.Y < list.Y-0.6 || b.Y+b.H > list.Y+list.H+0.6 {
+				t.Errorf("the row %q is cut: %+v in %+v", a.Name, b, list)
+			}
+		}
+	}
+	if whole != n {
+		t.Errorf("%d rows show in room for %d", whole, n)
+	}
+	return n
+}
+
+// TestTrayPanelFitsLines: the same, however high the lines of the font are,
+// which sizes of text between the usual ones stand for, and with much to say in
+// a low window. What is over the nodes scrolls if need be, to its end.
+func TestTrayPanelFitsLines(t *testing.T) {
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, name := range []string{"everything", "contrast"} {
+		for _, lang := range i18n.Languages {
+			for _, scale := range []float32{1.1, 1.25, 1.4, 2} {
+				t.Run(fmt.Sprintf("%s-%s-%g", name, lang, scale), func(t *testing.T) {
+					i18n.SetLang(lang)
+					sh := trayState(name)
+					sh.pref.TextScale = scale
+					p, tt := sh.sketch(t)
+					trayWholeRows(t, p, tt)
+					tt.Wheel(170, 20, 0, 3000)
+					pass(tt, time.Second)
+					trayWholeRows(t, p, tt)
+					mode, _ := tt.AccessByRole(ui.RoleRadio, i18n.T("规则")) // the last over the nodes
+					group := trayRowAt(t, tt, i18n.Tf("切换代理组，当前 %s", "节点选择")).Bounds
+					if b := mode.Bounds; b.H < 20 || b.Y+b.H > group.Y {
+						t.Errorf("the mode is at %+v, the head of the nodes at %+v", b, group)
+					}
+				})
+			}
+		}
+	}
+}
+
+// TestTrayPanelTopEnds: a line over the card of the nodes says that more of what
+// is over it lies below, until it is scrolled to its end.
+func TestTrayPanelTopEnds(t *testing.T) {
+	sh := trayState("everything")
+	sh.os, sh.pref = "windows", ui.Preferences{TextScale: 2} // on a ground of one color
+	tt := sh.open(t, false)
+	line := func() bool {
+		head := trayRowAt(t, tt, "切换代理组，当前 节点选择").Bounds
+		k := env.TokensFor(false, false)
+		for y := int(head.Y) - 12; y < int(head.Y); y++ {
+			if isColor(tt, 4, y, k.Hair.Over(k.Bg)) { // beside the cards
+				return true
+			}
+		}
+		return false
+	}
+	if !line() {
+		t.Error("nothing says that there is more")
+	}
+	tt.Wheel(170, 20, 0, 3000)
+	pass(tt, time.Second)
+	if line() {
+		t.Error("there is still a line at the end")
 	}
 }
 
@@ -1000,22 +1074,24 @@ func TestTrayPanelKeysInSight(t *testing.T) {
 		t.Error("Enter does not choose the node in the place of the one gone")
 	}
 
-	// The list itself can be out of sight, with larger text.
+	// The list stays in sight with larger text, wherever what is over it is
+	// scrolled to.
 	tt.SetPreferences(ui.Preferences{TextScale: 2})
 	trayTap(t, tt, "TUN 模式")
 	p.focusList = true
 	tt.Frame()
 	tt.Key(0, ui.KeyUp)
 	at := p.keyAt
-	win.run(500*time.Millisecond, nil)
-	tt.Wheel(170, 30, 0, -3000)
-	win.run(500*time.Millisecond, nil)
-	if tt.Key(0, ui.KeyEnter); a.took() != "" {
-		t.Error("Enter chooses in a list out of sight")
-	}
-	win.run(500*time.Millisecond, nil)
-	if tt.Key(0, ui.KeyEnter); a.took() != "select 节点选择 "+at {
-		t.Error("Enter does not choose once the list shows")
+	for _, to := range []float32{-3000, 3000} {
+		win.run(500*time.Millisecond, nil)
+		tt.Wheel(170, 30, 0, to)
+		win.run(500*time.Millisecond, nil)
+		if row := trayRowAt(t, tt, at).Bounds; row.H < p.rowH-0.1 {
+			t.Errorf("the row of the keys is at %+v", row)
+		}
+		if tt.Key(0, ui.KeyEnter); a.took() != "select 节点选择 "+at {
+			t.Error("Enter does not choose it")
+		}
 	}
 }
 
