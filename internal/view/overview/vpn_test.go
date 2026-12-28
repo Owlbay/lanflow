@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
@@ -310,11 +311,21 @@ func TestVPNAskFails(t *testing.T) {
 // The guide's second step goes the same way: its button waits and calls off,
 // and after a no 概览 has the reason, unless the user opened the guide.
 func TestGuideVPN(t *testing.T) {
-	for _, asked := range []bool{false, true} {
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	for _, at := range []struct {
+		look  mobile.Look
+		say   string // the button of the system's prompt
+		asked bool
+	}{
+		{mobile.Cupertino, "系统询问时点「允许」", false}, {mobile.Cupertino, "系统询问时点「允许」", true},
+		{mobile.Material, "系统询问时点「确定」", false}, {mobile.Material, "系统询问时点「确定」", true},
+	} {
+		mobile.SetLook(at.look)
+		asked := at.asked
 		v := newVPNPage(t, env.FormPhone, perm.NotAsked)
 		v.p.guide = guide{step: guideConnect, asked: asked}
 		v.tt.Frame()
-		v.shows("系统询问时点「允许」")
+		v.shows(at.say)
 		v.hides(vpnFirst)
 		v.api.Answer = func(app.Permission, app.PermissionOp) error {
 			v.api.SetWaiting(perm.VPN, true)
