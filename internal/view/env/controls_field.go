@@ -18,7 +18,10 @@ func SearchBox(c *ui.Context, value *string, placeholder string) ui.Element {
 	size, _ := TextStyle(c, TextBody)
 	f := ui.SearchField(c, value)
 	DropComposed(value)
-	f.Placeholder(placeholder).Label(placeholder).FontSize(size).
+	// An empty field is as high as its font, which cuts a placeholder whose
+	// letters come from a taller one, as Chinese does on Linux.
+	_, line := c.MeasureText(0, ui.Span{Text: placeholder, Size: size})
+	f.Placeholder(placeholder).Label(placeholder).FontSize(size).FixedLineHeight(line).
 		MinHeight(s.Control).MinWidth(SearchBoxMin).Padding(4, 14).Gap(8).Radius(RadiusFull).
 		Border(0, ui.Transparent).Background(k.Card)
 	Elevate(c, f, ElevButton)
