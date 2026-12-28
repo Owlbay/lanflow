@@ -817,15 +817,19 @@ func TestPickNames(t *testing.T) {
 				}
 			})
 			p.show(t)
-			short := p.item(t, "东京 007").Bounds
 			seen := map[string]bool{}
 			for i := range 3 {
 				it := p.items[i]
 				row := p.item(t, it.Label).Bounds
-				if row.H <= short.H {
-					t.Fatalf("%s: %q does not wrap, in %+v", at.name, it.Label, row)
-				}
 				note, _ := p.Find(it.Note)
+				var wide float32
+				frame(at.form, false, ui.Preferences{}, func(c *ui.Context) {
+					size, _ := env.TextStyle(c, env.TextBody)
+					wide, _ = c.MeasureText(0, ui.Span{Text: it.Label, Size: size})
+				})
+				if wide <= note.X-row.X {
+					t.Fatalf("%s: %q, %v wide, has room on one line of %+v", at.name, it.Label, wide, row)
+				}
 				if d := note.Y + note.H/2 - row.Y - row.H/2; d < -1 || d > 1 {
 					t.Errorf("%s: the delay is at %+v in %+v", at.name, note, row)
 				}
