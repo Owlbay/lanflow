@@ -511,15 +511,16 @@ func NodeName(c *ui.Context, el ui.Element) ui.Element {
 // FitNodeName is NodeName for a name that is a title, of level l where it fits
 // in room: a longer one gets smaller step by step, down to least, and is cut
 // only then; enlarged text wraps first, into two lines. line is the height of
-// a line for its size: of level l, however small a name on one line is, and of
-// the size it has for one on two.
+// a line for its size, or what its font takes if that is more: of level l,
+// however small a name on one line is, and of the size it has for one on two.
 func FitNodeName(c *ui.Context, l, least TextLevel, room, line float32, name string) ui.Element {
 	size, weight := TextStyle(c, l)
 	low, _ := TextStyle(c, least)
 	high, fits := size*line, false
 	for ; ; size -= TextScale(c) {
 		size = max(size, low)
-		w, _ := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
+		w, h := c.MeasureText(0, ui.Span{Text: name, Size: size, Weight: weight})
+		high = max(high, h)
 		if fits = w <= room; fits || size == low {
 			break
 		}

@@ -551,10 +551,23 @@ func TestTrayPanelSearchEnds(t *testing.T) {
 }
 
 // TestTrayPanelNodeTitle: the room the name of the node is given is what it has
-// beside the switch, and its line is as high at any size.
+// beside the switch, and its line is as high at any size: 30, or what the font
+// takes for the largest.
 func TestTrayPanelNodeTitle(t *testing.T) {
-	var heights []float32
-	for _, name := range []string{"HK", "Tokyo Premium IEPL 03", "Tokyo Premium IEPL Streaming Unlimited Devices 03"} {
+	for _, names := range [][]string{
+		{"HK", "Tokyo Premium IEPL 03", "Tokyo Premium IEPL Streaming Unlimited Devices 03"},
+		{"香港", "香港高级专线流媒体 03", "香港高级专线流媒体解锁不限设备数量超长名称 03"},
+	} {
+		trayTitles(t, names)
+	}
+}
+
+// trayTitles is for names in one script: the last does not fit at any size.
+func trayTitles(t *testing.T, names []string) {
+	t.Helper()
+	line := max(30, linesHeight(t, names[0], 24, 1000))
+	var widths []float32
+	for _, name := range names {
 		_, _, tt, _ := newTrayCalls(t, func(_ *testing.T, a *trayAPI) {
 			a.proxies = func(px *model.ProxySnapshot) {
 				px.Groups[0].All, px.Groups[0].Now = []string{name}, name
@@ -562,12 +575,12 @@ func TestTrayPanelNodeTitle(t *testing.T) {
 			}
 		})
 		b, sw := trayRowAt(t, tt, "当前节点，"+name).Bounds, traySwitch(t, tt, "内核开关").Bounds
-		if b.X+b.W > sw.X-11 || b.H != 30 {
-			t.Errorf("%q is at %+v, the switch at %+v", name, b, sw)
+		if b.X+b.W > sw.X-11 || max(b.H-line, line-b.H) > 0.1 {
+			t.Errorf("%q is at %+v, the switch at %+v, a line %.1f high", name, b, sw, line)
 		}
-		heights = append(heights, b.W)
+		widths = append(widths, b.W)
 	}
-	if room := heights[2]; room < trayNameRoom-20 || room > trayNameRoom+0.5 {
+	if room := widths[2]; room < trayNameRoom-20 || room > trayNameRoom+0.5 {
 		t.Errorf("a name too long is %.0f wide, there is room for %d", room, trayNameRoom)
 	}
 }
@@ -1173,7 +1186,8 @@ func TestTrayPanelRowIsWhole(t *testing.T) {
 }
 
 // TestTrayPanelLongNameLarge: with larger text a long name has two lines at most,
-// as close as their size asks, and two whole rows of the list show under it.
+// as close as their size asks and the font lets them, and two whole rows of the
+// list show under it.
 func TestTrayPanelLongNameLarge(t *testing.T) {
 	const long = "🇯🇵 日本 Tokyo IEPL 专线 Premium Unlimited Streaming 流媒体解锁 03"
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
@@ -1192,12 +1206,17 @@ func TestTrayPanelLongNameLarge(t *testing.T) {
 			}
 		}
 		tt := sh.open(t, false)
-		head, want := trayRowAt(t, tt, i18n.Tf("当前节点，%s", long)).Bounds, float32(30)
+		head := trayRowAt(t, tt, i18n.Tf("当前节点，%s", long)).Bounds
+		// The lines of a font can be higher than asked: those of Noto Sans CJK
+		// are 1.45 of its size.
+		least, most := float32(30), max(30, linesHeight(t, long, 24, 5000))
 		if scale > 1 {
-			want = 2 * 17 * scale * trayNameLine
+			size := 17 * scale
+			least = 2 * size * trayNameLine
+			most = max(least, 2*linesHeight(t, long, size, 5000))
 		}
-		if d := head.H - want; max(d, -d) > 1 {
-			t.Errorf("%s at %v: the name is %.1f high, want %.1f", tc.lang, scale, head.H, want)
+		if head.H < least-1 || head.H > most+1 {
+			t.Errorf("%s at %v: the name is %.1f high, want %.1f to %.1f", tc.lang, scale, head.H, least, most)
 		}
 		list, foot, whole := trayListAt(t, tt), trayRowAt(t, tt, i18n.T("打开 Lanflow")).Bounds, 0
 		for _, a := range tt.AccessAll() {
