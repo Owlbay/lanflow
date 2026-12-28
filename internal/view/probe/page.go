@@ -23,6 +23,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
 
@@ -90,15 +91,21 @@ func (p *Page) exits() []string {
 	return targets(snap)
 }
 
-// targets lists the direct connection and every node (not groups) of snap.
+// targets lists the direct connection and every node (not groups) of snap. Of
+// the nodes made for a chain it has the last, which goes through all of it: the
+// chain's group holds that one alone.
 func targets(snap model.ProxySnapshot) []string {
-	groups := map[string]bool{}
+	groups, whole := map[string]bool{}, map[string]bool{}
 	for _, g := range snap.Groups {
 		groups[g.Name] = true
+		if len(g.All) == 1 {
+			whole[g.All[0]] = true
+		}
 	}
 	var names []string
 	for name, px := range snap.Proxies {
-		if groups[name] || model.BuiltinProxy(name) || name == "GLOBAL" || name == "LANFLOW-PROBE" || px.Type == "Selector" || px.Type == "URLTest" || px.Type == "Fallback" || px.Type == "LoadBalance" || px.Type == "Relay" {
+		if groups[name] || model.BuiltinProxy(name) || name == "GLOBAL" || name == "LANFLOW-PROBE" || px.Type == "Selector" || px.Type == "URLTest" || px.Type == "Fallback" || px.Type == "LoadBalance" || px.Type == "Relay" ||
+			profile.IsChainClone(name) && !whole[name] {
 			continue
 		}
 		names = append(names, name)
@@ -161,9 +168,17 @@ func (p *Page) current(snap model.ProxySnapshot, gone func(string) bool, st mode
 	return model.ProbeDirect
 }
 
-func targetLabel(t string) string {
-	if t == model.ProbeDirect {
+// label is what the exit t is called: a chain goes by its own name, not by that
+// of the node made for it.
+func (p *Page) label(t string) string {
+	switch {
+	case t == model.ProbeDirect:
 		return i18n.T("直连（本机）")
+	case profile.IsChainClone(t):
+		if ch, _, _, ok := profile.ChainHopOf(t, p.e.API.ProxyChains()); ok {
+			return ch.Name
+		}
+		return i18n.T("链式代理") // the chain is gone, the core not reloaded yet
 	}
 	return t
 }
@@ -172,8 +187,9 @@ func targetLabel(t string) string {
 type state struct {
 	st      model.Status
 	target  string
-	missing bool // the core has no such node
-	mobile  bool // Env.Mobile
+	label   string // what target is called (Page.label)
+	missing bool   // the core has no such node
+	mobile  bool   // Env.Mobile
 	run     model.ProbeRun
 	set     model.ProbeSettings
 
@@ -200,9 +216,16 @@ func (p *Page) read() state {
 
 func (p *Page) readFor(target string, st model.Status) state {
 	probe := p.e.API.Probe()
-	s := state{st: st, target: target, mobile: p.e.Mobile, run: probe.Run, set: p.e.API.Settings().Probe, leak: p.e.API.LeakCheck(),
+	s := state{st: st, target: target, label: p.label(target), mobile: p.e.Mobile, run: probe.Run, set: p.e.API.Settings().Probe, leak: p.e.API.LeakCheck(),
 		stable: probe.Stability[target], history: p.e.API.ProbeHistory(target), lists: p.e.API.ProbeLists()}
 	s.ip, s.hasIP = probe.IP[target]
+	if len(s.ip.SameExit) > 0 {
+		same := make([]string, len(s.ip.SameExit))
+		for i, n := range s.ip.SameExit {
+			same[i] = p.label(n)
+		}
+		s.ip.SameExit = same
+	}
 	s.unlock, s.hasUnlock = probe.Unlock[target]
 	s.reach, s.hasReach = probe.Reach[target]
 	return s
@@ -219,7 +242,7 @@ func (s state) reachable() bool {
 // unreachable says why the exit is not reachable.
 func (s state) unreachable() string {
 	if s.missing {
-		return i18n.Tf("找不到节点「%s」，它可能已从订阅或代理集合中移除。请选择其他出口。", s.target)
+		return i18n.Tf("找不到节点「%s」，它可能已从订阅或代理集合中移除。请选择其他出口。", s.label)
 	}
 	return i18n.T("内核未启动：启动后再检测，或选择直连。")
 }
@@ -372,7 +395,7 @@ func (p *Page) View(c *ui.Context) {
 
 // exitButton is the header's list of exits, the one chosen on it.
 func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
-	name := targetLabel(target)
+	name := p.label(target)
 	most := float32(220)
 	if l.narrow {
 		most = 180
@@ -397,7 +420,7 @@ func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
 	exits := p.exits()
 	items := make([]env.PickItem, len(exits))
 	for i, o := range exits {
-		items[i] = env.PickItem{Value: o, Label: targetLabel(o)}
+		items[i] = env.PickItem{Value: o, Label: p.label(o)}
 	}
 	b := env.Btn{Label: short, Chevron: true, Pick: &env.PickOptions{Title: i18n.T("出口"), Items: items, Value: &p.picked}}
 	if short != label {

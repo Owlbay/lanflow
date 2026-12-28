@@ -10,6 +10,7 @@ import (
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
 
@@ -181,5 +182,39 @@ func TestProbeProviderNodeBeforeGroups(t *testing.T) {
 	tt.Frame()
 	if s := p.read(); s.target == "GLOBAL" {
 		t.Error("the exit is the group GLOBAL")
+	}
+}
+
+// A chain is an exit under its own name: neither that of the node made for it
+// nor the nodes for its hops before the last show.
+func TestProbeChain(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		api, p, _, tt := openAt(t, phone, node)
+		if _, err := api.SetProxyChains([]model.ProxyChain{{ID: "c1", Name: "家里绕一圈", Enabled: true, Hops: []string{node, provided, "韩国 02"}}}); err != nil {
+			t.Fatal(err)
+		}
+		last, before := profile.ChainCloneName("c1", 3), profile.ChainCloneName("c1", 2)
+		p.e.API = listed{api, func(snap *model.ProxySnapshot, _ *[]model.ProxyProvider) {
+			snap.Proxies[before] = model.Proxy{Name: before, Type: "Vmess"}
+		}}
+		tt.Frame()
+		if exits := p.exits(); !slices.Contains(exits, last) || slices.Contains(exits, before) {
+			t.Errorf("phone %v: %q", phone, exits)
+		}
+		p.choose(last)
+		tt.Frame()
+		want(t, tt, "出口 IP · 家里绕一圈")
+		click(t, tt, "开始检测")
+		if !slices.Equal(api.made, []string{"all " + last + " "}) {
+			t.Errorf("phone %v: asked for %q", phone, api.made)
+		}
+		for _, s := range tt.Texts() {
+			if strings.Contains(s, profile.ChainClonePrefix) {
+				t.Errorf("phone %v: shows %q", phone, s)
+			}
+		}
+		if s := p.read(); !slices.Contains(s.secrets().nodes, "家里绕一圈") {
+			t.Errorf("phone %v: a report for others would tell the chain's name", phone)
+		}
 	}
 }

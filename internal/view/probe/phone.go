@@ -86,7 +86,7 @@ func (p *Page) phoneView(c *ui.Context, l layout, s state) {
 // phoneExitRow shows the exit and pushes the list of them.
 func (p *Page) phoneExitRow(c *ui.Context, target string) {
 	k, z := env.Tokens(c), env.Sizes(c)
-	name, value := i18n.T("出口"), targetLabel(target)
+	name, value := i18n.T("出口"), p.label(target)
 	row := ui.ButtonBase(c.Key("exits")).Row().FillWidth().MinWidth(0).MinHeight(z.SettingRow).Padding(8, z.CardPad).Gap(12).
 		AlignItems(ui.Center).Justify(ui.Start).Label(name).Value(value).Cursor(ui.CursorPointer)
 	if row.Pressed() {
@@ -119,7 +119,7 @@ func (p *Page) phoneExits(c *ui.Context, opts []string, target string) {
 				p.exitList.ScrollTo(0, ui.Start)
 			}
 			finds := env.Finds(p.query)
-			opts = slices.DeleteFunc(opts, func(o string) bool { return !finds(targetLabel(o)) })
+			opts = slices.DeleteFunc(opts, func(o string) bool { return !finds(p.label(o)) })
 		}
 		if len(opts) == 0 {
 			env.Text(c, env.TextBody, i18n.T("没有找到匹配的结果")).TextColor(env.Tokens(c).Muted).TextAlign(ui.Center).Padding(24, 0).Role(ui.RoleStatus)
@@ -134,7 +134,7 @@ func (p *Page) phoneExits(c *ui.Context, opts []string, target string) {
 					if i > 0 {
 						ui.Box(c).FillWidth().Height(1).Shrink(0).Background(env.Tokens(c).Hair)
 					}
-					if p.phoneExit(c, targetLabel(o), o == target) {
+					if p.phoneExit(c, p.label(o), o == target) {
 						p.choosing.Store(false)
 						if o != target {
 							p.choose(o)

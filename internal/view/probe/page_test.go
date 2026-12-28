@@ -1309,7 +1309,7 @@ func pickExit(t *testing.T, tt *ui.Tester, from, name string) {
 	settle(tt)
 	tt.Type(name)
 	settle(tt)
-	if _, ok := tt.AccessByRole(ui.RoleRadio, targetLabel(model.ProbeDirect)); ok {
+	if _, ok := tt.AccessByRole(ui.RoleRadio, i18n.T("直连（本机）")); ok {
 		t.Errorf("the search for %q leaves the direct connection", name)
 	}
 	row, ok := tt.AccessByRole(ui.RoleRadio, name)

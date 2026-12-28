@@ -88,7 +88,7 @@ func TestVerdictRunning(t *testing.T) {
 		t.Errorf("%+v", l)
 	}
 	// Nothing is there yet.
-	s := state{target: node, hasIP: true, st: model.Status{Core: model.CoreRunning}, ip: model.IPReport{Running: true, Sources: []model.SourceFact{
+	s := state{target: node, label: node, hasIP: true, st: model.Status{Core: model.CoreRunning}, ip: model.IPReport{Running: true, Sources: []model.SourceFact{
 		{Source: model.SourceCloudflare, Status: model.SourcePending}, {Source: model.SourceIPPure, Status: model.SourcePending}}}}
 	v = s.verdict()
 	if !v.busy || v.address || v.title != "正在检测 东京 03" || !v.cell("IP 风险").busy || !v.cell("连接耗时").busy {

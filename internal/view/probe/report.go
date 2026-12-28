@@ -33,7 +33,7 @@ func (s state) hasReport() bool {
 // report writes the groups down as Markdown. Unless full it is redacted.
 func (s state) report(full bool) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "# %s\n", i18n.Tf("检测报告 · %s", targetLabel(s.target)))
+	fmt.Fprintf(&b, "# %s\n", i18n.Tf("检测报告 · %s", s.label))
 	for _, g := range s.groups() {
 		writeGroup(&b, g, full)
 	}

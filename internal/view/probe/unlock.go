@@ -88,7 +88,7 @@ func (s state) reachGroup() group {
 // services is the group of the services in rep, or of lines as long as
 // there is no report.
 func (s state) services(id, name string, rep model.UnlockReport, has bool, lines []row) group {
-	g := group{id: id, title: name + " · " + targetLabel(s.target), name: name, summary: i18n.T("未检测"),
+	g := group{id: id, title: name + " · " + s.label, name: name, summary: i18n.T("未检测"),
 		running: rep.Running, blocked: !s.reachable(), checked: has && (rep.Done > 0 || !rep.Running)}
 	if !rep.CheckedAt.IsZero() {
 		g.at = rep.CheckedAt.Format(reportTime)

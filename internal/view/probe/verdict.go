@@ -72,7 +72,7 @@ func (s state) verdict() verdict {
 
 // identity is the left part: the main address, or why there is none.
 func (s state) identity() verdict {
-	name := targetLabel(s.target)
+	name := s.label
 	if len(s.ip.Addresses) > 0 {
 		a := s.ip.Addresses[0]
 		v := verdict{title: a.IP, address: true, sub: join(placeText(a.Place), orgText(a.Local.ASN, a.Local.ISP))}

@@ -31,7 +31,7 @@ type secrets struct {
 func (s state) secrets() secrets {
 	var out secrets
 	if s.target != model.ProbeDirect {
-		out.nodes = append(out.nodes, s.target)
+		out.nodes = append(out.nodes, s.target, s.label)
 	}
 	out.nodes = append(out.nodes, s.ip.SameExit...)
 	exit := func(ip string) {
