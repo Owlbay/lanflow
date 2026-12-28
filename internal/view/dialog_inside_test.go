@@ -200,3 +200,48 @@ func TestFormAboveKeyboard(t *testing.T) {
 		}
 	}
 }
+
+// TestCodeHasRoom: an editor in a dialog has room on its own ground above its
+// first line and under its last, before the line around it.
+func TestCodeHasRoom(t *testing.T) {
+	const room = 8
+	names := map[string]string{"dialog-subs-config": "订阅配置", "dialog-override-editor": "覆写 YAML", "dialog-override-diff": "New text"}
+	for _, d := range checkedDialogs {
+		name, ok := names[d.name]
+		if !ok {
+			continue
+		}
+		delete(names, d.name)
+		t.Run(d.name, func(t *testing.T) {
+			api, s, tt := newTest(t)
+			s.navigate(d.page, d.arg)
+			tt.Frame()
+			if d.prep != nil {
+				d.prep(t, api, s, tt)
+			}
+			settle(tt)
+			a, ok := tt.AccessByRole(ui.RoleTextField, name)
+			if !ok {
+				t.Fatalf("no editor %q: %q", name, tt.Texts())
+			}
+			img, box := tt.Image(), a.Bounds
+			x := int(box.X + box.W/2)
+			ground := img.RGBAAt(int(box.X+box.W)-20, int(box.Y+box.H)-4)
+			for side, way := range map[string]int{"above": -1, "below": 1} {
+				y := int(box.Y)
+				if way > 0 {
+					y = int(box.Y + box.H)
+				}
+				n := 1 // the pixel the edges share
+				for ; n < 2*room && img.RGBAAt(x, y+n*way) == ground; n++ {
+				}
+				if n < room-1 || n > room+2 {
+					t.Errorf("%s the editor at %+v the line is %d away, want %d", side, box, n, room)
+				}
+			}
+		})
+	}
+	if len(names) > 0 {
+		t.Errorf("not among checkedDialogs: %v", names)
+	}
+}

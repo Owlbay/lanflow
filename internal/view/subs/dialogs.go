@@ -159,10 +159,8 @@ func (p *Page) rawView(c *ui.Context) {
 		case d.err != "":
 			body = env.LongText(c, d.err, false).TextColor(k.BadText).Role(ui.RoleAlert)
 		default:
-			// The editor paints its background over its own border, so the
-			// box around it draws the border.
 			d.state.Theme = env.CodeTheme(c)
-			body = env.Frame(c, ui.Column(c)).FillWidth().Clip().Children(func() {
+			body = env.CodeFrame(c, func() {
 				editor.View(c.Key("raw-yaml"), d.state).Grow(1).Basis(0).MinHeight(0).FillWidth()
 			})
 		}

@@ -173,10 +173,9 @@ func (p *Page) overrideFields(c *ui.Context, d *overrideDialog) {
 	})
 }
 
-// codeBox is the frame around an editor h high, which paints its background
-// over a border of its own.
+// codeBox is an editor in its frame, h high.
 func codeBox(c *ui.Context, h float32, editor func()) {
-	env.Frame(c, ui.Column(c)).Height(h).Shrink(0).FillWidth().Clip().Children(editor)
+	env.CodeFrame(c, editor).Height(h).Shrink(0)
 }
 
 func (p *Page) previewOverride() {

@@ -26,6 +26,13 @@ func CodeTheme(c *ui.Context) *editor.Theme {
 	return m.ct
 }
 
+// CodeFrame is the framed box editor is built into, with room over the first
+// line and under the last on the ground of code. An editor paints its ground
+// over a line of its own, so it has none.
+func CodeFrame(c *ui.Context, editor func()) ui.Element {
+	return Frame(c, ui.Column(c)).FillWidth().Padding(8, 0).Background(CodeTheme(c).Background).Clip().Children(editor)
+}
+
 func codeTheme(k *TokenSet, dark bool) *editor.Theme {
 	comment, inserted := k.Nav, k.OkText.Mix(k.Text, fadeInserted)
 	ct := &editor.Theme{
