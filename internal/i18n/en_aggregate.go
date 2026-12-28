@@ -16,7 +16,7 @@ func init() {
 			"引用的订阅已被删除":              "The subscription it reads from was deleted",
 			"不能引用另一个聚合订阅":            "Cannot read from another aggregate subscription",
 			"读取「%s」失败：%v":            "Could not read “%s”: %v",
-			"聚合订阅更新失败：%v。仍在使用上次的配置。": "Aggregate subscription update failed: %v. Still using the previous config.",
+			"聚合订阅更新失败：%v。仍在使用上次的配置。": "Aggregate update failed: %v. Still using the previous config.",
 
 			// internal/profile/aggregate_catalog.go
 			"广告拦截":  "Ad blocking",

@@ -29,7 +29,7 @@ func init() {
 			"问题描述":                 "Description",
 			"例如：开启 TUN 后部分网站打不开，重启内核后恢复": "For example: some sites stop loading with TUN on, restarting the core fixes it",
 			"联系方式":    "Contact",
-			"邮箱等（可选）": "Email, etc. (optional)",
+			"邮箱等（可选）": "Email (optional)",
 			"附带最近的 Lanflow 运行日志（已脱敏）":                        "Include Lanflow's recent run log (redacted)",
 			"最近的错误记录（至多 %d 条）会一并附上":                          "The recent error records (up to %d) are included",
 			"节点地址、密码、订阅链接和令牌会被去除，公网 IP 会被遮盖；不包含连接明细和访问过的域名。": "Node addresses, passwords, subscription links and tokens are removed and public IP addresses masked; connection details and visited domains are not included.",

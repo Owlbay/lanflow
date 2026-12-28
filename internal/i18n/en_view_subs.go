@@ -9,7 +9,7 @@ func init() {
 			"订阅配置":      "Subscription config",
 			"正在读取…":     "Loading…",
 			"订阅链接":      "Subscription link",
-			"留空则用订阅的名称": "Blank for its own name",
+			"留空则用订阅的名称": "Name from provider",
 			"导入后立即使用":   "Use right after import",
 			"通过代理下载":    "Download via proxy",
 			"正在校验…":     "Validating…",

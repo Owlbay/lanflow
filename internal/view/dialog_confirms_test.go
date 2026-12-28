@@ -86,9 +86,10 @@ func TestErrorDetailTitleOnPhone(t *testing.T) {
 				t.Errorf("%s: called %v, want %q", lang, panel, want)
 				continue
 			}
+			line := linesHeight(t, panel.label, 17, 1000) // in the font of its script
 			for _, e := range in {
-				if e.text == panel.label && (e.cut || e.box.H > 2*linesHeight(t, "x", 17, 100)+1) {
-					t.Errorf("%s: %v does not show in two lines", lang, e)
+				if e.text == panel.label && (e.cut || e.box.H > 2*line+1) {
+					t.Errorf("%s: %v does not show in two lines (cut %v)", lang, e, e.cut)
 				}
 			}
 		}
