@@ -262,3 +262,50 @@ func TestFeedbackPlaceholderFits(t *testing.T) {
 		s.Close()
 	}
 }
+
+// TestFeedbackExample: the example of a problem is one a phone or a tablet can
+// have, which has no TUN to turn on, and shows whole in its field, on a small
+// phone with enlarged text too.
+func TestFeedbackExample(t *testing.T) {
+	const desktop, mobile = "例如：开启 TUN 后部分网站打不开，重启内核后恢复", "例如：连接 VPN 后部分网站打不开"
+	for _, x := range []struct {
+		name string
+		opts Options
+		w, h int
+		want string
+	}{
+		{"desktop", Options{Sync: true}, MinWidth, MinHeight, desktop},
+		{"tablet", Options{Mobile: true, Sync: true}, 744, 1100, mobile},
+		{"phone", Options{Mobile: true, Sync: true}, 360, 780, mobile},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			s := New(newUser(t), x.opts)
+			t.Cleanup(s.Close)
+			tt := newSketchTester(t, s.View, x.w, x.h)
+			s.gate.due = false
+			s.OpenFeedback("")
+			settlePhone(tt)
+			if a, ok := tt.AccessByRole(ui.RoleTextField, "问题描述"); !ok || a.Placeholder != x.want {
+				t.Errorf("the field %v shows %q, want %q", ok, a.Placeholder, x.want)
+			}
+		})
+	}
+	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
+	for _, lang := range []string{i18n.ZH, "en", "ja", "ko"} {
+		i18n.SetLang(lang)
+		words := i18n.T(mobile)
+		if strings.Contains(words, "TUN") || !strings.Contains(words, "VPN") {
+			t.Errorf("%s: %q", lang, words)
+		}
+		ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+			size, _ := env.TextStyle(c, env.TextBody)
+			enlarged := ui.Span{Text: words, Size: size * 1.6}
+			_, line := c.MeasureText(0, enlarged)
+			const room = 360 - 2*36 // the field on the narrowest phone, or less
+			_, tall := c.MeasureText(room, enlarged)
+			if line == 0 || tall > 4*line { // its lines
+				t.Errorf("%s: %q is %v tall, more than 4 lines of %v", lang, words, tall, line)
+			}
+		}), 360, 780)
+	}
+}

@@ -28,6 +28,7 @@ func init() {
 			"上次 Lanflow 意外退出（%s）。": "Lanflow quit unexpectedly last time (%s).",
 			"问题描述":                 "Description",
 			"例如：开启 TUN 后部分网站打不开，重启内核后恢复": "For example: some sites stop loading with TUN on, restarting the core fixes it",
+			"例如：连接 VPN 后部分网站打不开":         "For example: some sites stop loading with the VPN on",
 			"联系方式":    "Contact",
 			"邮箱等（可选）": "Email (optional)",
 			"附带最近的 Lanflow 运行日志（已脱敏）":                        "Include Lanflow's recent run log (redacted)",

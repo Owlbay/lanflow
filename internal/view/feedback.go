@@ -200,9 +200,12 @@ func (s *Shell) feedbackDialogs(c *ui.Context) {
 
 func (s *Shell) feedbackCompose(c *ui.Context, info model.FeedbackInfo) {
 	f := &s.fb
+	example := i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")
+	if s.opts.Mobile { // no TUN to turn on there, nor a core to restart
+		example = i18n.T("例如：连接 VPN 后部分网站打不开")
+	}
 	env.RowGroup(c, func() {
-		env.RowInput(c, &f.desc, env.RowInputOptions{Label: i18n.T("问题描述"), Lines: 4,
-			Placeholder: i18n.T("例如：开启 TUN 后部分网站打不开，重启内核后恢复")})
+		env.RowInput(c, &f.desc, env.RowInputOptions{Label: i18n.T("问题描述"), Lines: 4, Placeholder: example})
 		env.RowInput(c, &f.contact, env.RowInputOptions{Label: i18n.T("联系方式"),
 			Placeholder: i18n.T("邮箱等（可选）")})
 	})
