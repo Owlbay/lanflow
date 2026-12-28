@@ -250,6 +250,10 @@ func startKernel(t *testing.T, cfg []byte, mixed int, host string) *kernel {
 		t.Fatal(err)
 	}
 	k.cmd = exec.Command(bin, "-d", dir, "-f", f, "-ext-ctl-unix", k.sock)
+	// The upstreams are on loopback here, so a connection of the agent may come
+	// from the port that one of the kernel has to another of them, and the kernel
+	// would take it for its own and reject it.
+	k.cmd.Env = append(os.Environ(), "DISABLE_LOOPBACK_DETECTOR=1")
 	k.cmd.Stdout = logWriter{k.logMu, k.log}
 	k.cmd.Stderr = logWriter{k.logMu, k.log}
 	if err := k.cmd.Start(); err != nil {
