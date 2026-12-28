@@ -240,7 +240,14 @@ func (p *trayPanel) closeTUNAsk() {
 func (p *trayPanel) captureRow(c *ui.Context, closing bool) {
 	tk := env.Tokens(c)
 	ui.Row(c.Key("capture")).MinHeight(40).Padding(4, 12).Gap(8).AlignItems(ui.Center).Shrink(0).Children(func() {
-		ui.Box(c).TextColor(tk.Warn).Shrink(0).Children(func() { kit{}.Icon(c, "capture", env.Sizes(c).IconInline) })
+		s := env.Sizes(c)
+		if env.TextScale(c) < trayLarge {
+			ui.Row(c).Center().Size(22, 22).Radius(s.FieldRadius).Background(tk.WarnSoft).TextColor(tk.WarnText).Shrink(0).AccessHidden(true).
+				Children(func() { ui.Icon(c, env.Icon("capture")).Size(s.IconInline, s.IconInline) })
+		} else {
+			ui.Box(c).TextColor(tk.Warn).Shrink(0).AccessHidden(true).
+				Children(func() { kit{}.Icon(c, "capture", s.IconInline) })
+		}
 		env.Text(c, env.TextBodyStrong, i18n.T("HTTPS 解密")).Grow(1).Shrink(1).Basis(0).MinWidth(0)
 		state := env.SwitchOn
 		if closing {

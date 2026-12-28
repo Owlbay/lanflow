@@ -9,6 +9,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -17,17 +18,19 @@ import (
 
 // The card of the nodes (specs/tray-panel §2).
 const (
-	trayHeadH    = 44 // the line over the list
-	trayRowsMost = 6
-	trayRowsMin  = 2
-	trayListPad  = 6 // around the list
-	trayRowPad   = 8 // in a row, on the left and right, and between its parts
-	trayRowRoom  = 4 // at least, over and under a row's text
-	trayRowLine  = 1.5
-	trayViaMax   = 120 // the node a group leads to
-	trayDelayMin = 28
-	trayFade     = 40  // at the end of the list, while more lies below
-	trayLarge    = 1.5 // the scale of text from which on a line has room for less
+	trayHeadH      = 44 // the line over the list
+	trayRowsMost   = 6
+	trayRowsMin    = 2
+	trayListPad    = 6 // around the list
+	trayRowPad     = 8 // in a row, on the left and right, and between its parts
+	trayRowRoom    = 4 // at least, over and under a row's text
+	trayRowLine    = 1.5
+	trayViaMax     = 120 // the node a group leads to
+	trayDelayMin   = 28
+	trayFade       = 40  // at the end of the list, while more lies below
+	trayLarge      = 1.5 // the scale of text from which on a line has room for less
+	trayMarkIconSz = 10  // check or pin icon inside the active badge circle
+	trayRowFlagSz  = 16  // circular flag size inside node rows
 )
 
 // trayRow is a node, or a group, in the list.
@@ -37,7 +40,11 @@ type trayRow struct {
 	icon string
 	tip  string // what shows of it as the pointer rests on it
 
-	icons bool // some of the list have one: room for it
+	icons     bool   // some of the list have one: room for it
+	badge     bool   // reserve the flag/kind icon slot so row labels align
+	code      string // ISO country code for a circular flag icon
+	kindIcon  string // fallback icon when no flag exists
+	groupKind bool   // true for nested proxy groups and 自动
 
 	main  bool   // the main group
 	cur   bool   // it is in use
@@ -98,7 +105,7 @@ func (p *trayPanel) nodesCard(c *ui.Context, st model.Status, px model.ProxySnap
 		note := func() ui.Element {
 			return env.Text(c, env.TextCaption, i18n.T("直连时不生效")).TextColor(env.Tokens(c).WarnText).SingleLine()
 		}
-		p.nodesHead(c, g, len(groups) > 1, from, func() {
+		p.nodesHead(c, g, len(groups) > 1, direct, from, func() {
 			if direct && !large {
 				note().Padding(0, 4).Shrink(0) // the name of the group gives way
 			}
@@ -189,7 +196,7 @@ func (p *trayPanel) stay() {
 
 // nodesHead is the line over the list: the group, 测速 and 搜索; the way back
 // from the groups; or the search field. note goes after the name of the group.
-func (p *trayPanel) nodesHead(c *ui.Context, g model.ProxyGroup, several bool, from trayGroups, note func()) {
+func (p *trayPanel) nodesHead(c *ui.Context, g model.ProxyGroup, several, direct bool, from trayGroups, note func()) {
 	tk := env.Tokens(c)
 	find := i18n.T("搜索节点")
 	if p.groupView {
@@ -231,11 +238,21 @@ func (p *trayPanel) nodesHead(c *ui.Context, g model.ProxyGroup, several bool, f
 		switch {
 		case p.groupView:
 			back := i18n.T("返回节点列表")
-			env.Button(c.Key("group"), env.Btn{Kind: env.Plain, Icon: "back", Label: i18n.T("代理组"), Tip: back, OnClick: func() { p.showGroups(false) }}).
-				Label(back).Padding(4, trayRowPad)
+			btn := env.Button(c.Key("group"), env.Btn{Kind: env.Plain, Icon: "back", Label: i18n.T("代理组"), Tip: back, OnClick: func() { p.showGroups(false) }}).
+				Label(back).Padding(4, trayRowPad).Background(tk.Track)
+			if tk.OutlineWidth > 0 {
+				btn.Border(tk.OutlineWidth, tk.Outline)
+			}
 		case several:
-			env.Button(c.Key("group"), env.Btn{Kind: env.Plain, Label: name, Tip: name, Chevron: true, Cut: true, OnClick: func() { p.showGroups(true) }}).
-				Label(i18n.Tf("切换代理组，当前 %s", name)).Padding(4, trayRowPad).Shrink(1).MinWidth(0)
+			icon := ""
+			if !direct && env.TextScale(c) == 1 {
+				icon = "layers"
+			}
+			btn := env.Button(c.Key("group"), env.Btn{Kind: env.Plain, Icon: icon, Label: name, Tip: name, Chevron: true, Cut: true, OnClick: func() { p.showGroups(true) }}).
+				Label(i18n.Tf("切换代理组，当前 %s", name)).Padding(4, trayRowPad).Background(tk.Track).Shrink(1).MinWidth(0)
+			if tk.OutlineWidth > 0 {
+				btn.Border(tk.OutlineWidth, tk.Outline)
+			}
 		default:
 			env.NodeName(c, env.Text(c, env.TextControl, name).SingleLine()).Tooltip(name).Padding(0, trayRowPad).Shrink(1).MinWidth(0)
 		}
@@ -290,14 +307,14 @@ func nodeRows(g model.ProxyGroup, from trayGroups, query string) []trayRow {
 	rows := make([]trayRow, 0, len(names)+1)
 	down := g.CanFix() && g.Fixed != "" && g.Now != "" && g.Now != g.Fixed
 	if g.CanFix() && strings.TrimSpace(query) == "" && len(names) > 0 {
-		auto := trayRow{name: i18n.T("自动"), cur: g.Fixed == ""}
+		auto := trayRow{name: i18n.T("自动"), cur: g.Fixed == "", badge: true, kindIcon: "bolt", groupKind: true}
 		if g.Fixed == "" || down {
 			auto.via = profile.DisplayName(from.leaf(g.Now), from.chains)
 		}
 		rows = append(rows, auto)
 	}
 	for _, n := range names {
-		r := trayRow{name: n, id: n, tip: n}
+		r := trayRow{name: n, id: n, tip: n, badge: true}
 		switch {
 		case g.CanFix():
 			r.pin, r.cur = true, n == g.Fixed
@@ -305,7 +322,25 @@ func nodeRows(g model.ProxyGroup, from trayGroups, query string) []trayRow {
 		case g.Type == model.GroupSelect:
 			r.cur = n == g.Now
 		}
-		_, group := from.byName[n]
+		pg, group := from.byName[n]
+		switch {
+		case group:
+			r.groupKind = true
+			if pg.Type == model.GroupSelect {
+				r.kindIcon = "layers"
+			} else {
+				r.kindIcon = "bolt"
+			}
+		case n == "DIRECT":
+			r.kindIcon = "conns"
+		case n == "REJECT":
+			r.kindIcon = "close"
+		default:
+			if at, ok := geo.FromName(n); ok {
+				r.code = at.Country
+			}
+			r.kindIcon = "proxies"
+		}
 		if meta := trayNodeMeta(n, from.Proxies[n], group); meta != "" {
 			r.tip += "\n" + meta
 		}
@@ -325,6 +360,12 @@ func groupRows(groups []model.ProxyGroup, active string, from trayGroups, query 
 		if g.Name == "GLOBAL" {
 			r.name = i18n.T("全局")
 		}
+		if g.Type == model.GroupSelect {
+			r.kindIcon = "layers"
+		} else {
+			r.kindIcon = "bolt"
+		}
+		r.groupKind = true
 		r.measured(from)
 		if q == "" || strings.Contains(strings.ToLower(r.name+"\n"+r.via), q) {
 			rows = append(rows, r)
@@ -333,6 +374,7 @@ func groupRows(groups []model.ProxyGroup, active string, from trayGroups, query 
 	icons := slices.ContainsFunc(groups, func(g model.ProxyGroup) bool { return strings.TrimSpace(g.Icon) != "" })
 	for i := range rows {
 		rows[i].icons = icons
+		rows[i].badge = !icons
 	}
 	return rows
 }
@@ -538,7 +580,7 @@ func (p *trayPanel) rowList(c *ui.Context, state *ui.ListState, rows []trayRow, 
 // delay is, measures that again.
 func (p *trayPanel) row(c *ui.Context, r *trayRow, choose func(r *trayRow)) ui.Element {
 	tk, s := env.Tokens(c), env.Sizes(c)
-	radius := s.MenuRadius - trayListPad
+	radius := s.NodeRadius - trayListPad
 	el := ui.Row(c.Key("row")).Height(p.rowH).AlignItems(ui.Center)
 	el.Draw(func(pt *ui.Painter, b ui.Rect) {
 		at := p.keysShow && p.keyed && p.keyAt == r.id
@@ -584,22 +626,42 @@ func (p *trayPanel) rowText(c *ui.Context, r *trayRow, row ui.Element, can bool)
 	icon := s.IconInline
 	mark := ui.Box(c.Key("mark")).Size(icon, icon).Shrink(0).AccessHidden(true)
 	mark.Children(func() {
-		name, ink, shown := "check", tk.AccentText, float32(0)
+		name, shown := "check", float32(0)
 		if r.pin {
 			name = "pin"
 		}
-		switch {
-		case r.cur:
-			shown = 1
-		case r.pin && can && row.Hovered():
-			ink = tk.Muted
+		if r.cur {
 			shown = 1
 		}
-		ui.Icon(c, env.Icon(name)).Size(icon, icon).TextColor(ink).Opacity(mark.AnimateTo("shown", shown, env.MotionCheck))
+		op := mark.AnimateTo("shown", shown, env.MotionCheck)
+		if op > 0 {
+			ui.Row(c).Center().Size(icon, icon).Radius(env.RadiusFull).Background(tk.Accent).Opacity(op).Children(func() {
+				ui.Icon(c, env.Icon(name)).Size(trayMarkIconSz, trayMarkIconSz).TextColor(tk.OnAccent)
+			})
+			return
+		}
+		if r.pin && can && row.Hovered() {
+			ui.Icon(c, env.Icon("pin")).Size(icon, icon).TextColor(tk.Muted)
+		}
 	})
 	large := env.TextScale(c) >= trayLarge
-	if r.icons && !large {
+	switch {
+	case r.icons && !large:
 		ui.Row(c).Width(trayGroupIconSz).Shrink(0).Children(func() { p.groupIcon(c, r.icon, tk.Card) })
+	case r.badge && !large:
+		ui.Row(c).Center().Size(trayRowFlagSz, trayRowFlagSz).Shrink(0).AccessHidden(true).Children(func() {
+			if r.code != "" && env.FlagIcon(c, r.code, trayRowFlagSz) {
+				return
+			}
+			ink := tk.Muted
+			switch {
+			case r.cur:
+				ink = tk.AccentText
+			case r.groupKind:
+				ink = tk.Nav
+			}
+			ui.Icon(c, env.Icon(r.kindIcon)).Size(icon, icon).TextColor(ink)
+		})
 	}
 	title := ui.Row(c).Shrink(1).MinWidth(0).Gap(6).AlignItems(ui.Center)
 	if !large || r.via == "" {

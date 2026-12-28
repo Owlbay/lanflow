@@ -357,9 +357,8 @@ func TestTrayPanelPlatforms(t *testing.T) {
 		if b, _ := tt.AccessByRole(ui.RoleButton, "打开 Lanflow"); b.Description != tc.open {
 			t.Errorf("%q: the tip of 打开 Lanflow is %q", tc.os, b.Description)
 		}
-		trayClick(t, tt, "更多")
-		if !tt.HasText(tc.quit) {
-			t.Errorf("%q: no %s in the menu: %q", tc.os, tc.quit, tt.Texts())
+		if b, _ := tt.AccessByRole(ui.RoleButton, "退出"); b.Description != tc.quit {
+			t.Errorf("%q: the tip of 退出 is %q", tc.os, b.Description)
 		}
 	}
 }
@@ -373,7 +372,7 @@ func TestTrayPanelNoSubscription(t *testing.T) {
 	if !tt.HasText("还没有订阅") {
 		t.Errorf("%q", tt.Texts())
 	}
-	if got, want := trayButtons(tt), []string{"导入订阅", "打开 Lanflow"}; !slices.Equal(got, want) {
+	if got, want := trayButtons(tt), []string{"导入订阅", "打开 Lanflow", "退出"}; !slices.Equal(got, want) {
 		t.Errorf("buttons %q, want %q", got, want)
 	}
 	for _, e := range tt.AccessAll() {
