@@ -674,12 +674,12 @@ func TestWebDAVPasswordNoLongerDue(t *testing.T) {
 				t.Fatal(err)
 			}
 			reopenAs(t, b)
+			if pw, _ := b.s.loadPassword(); pw != c.want { // step does not wait for it to be read
+				t.Errorf("B has %q", pw)
+			}
 			for range 2 {
 				step(b)
 				markDirty(b)
-			}
-			if pw, _ := b.s.loadPassword(); pw != c.want {
-				t.Errorf("B has %q", pw)
 			}
 			if pw := filePassword(t, b, dir); pw != c.want {
 				t.Errorf("the file has %q", pw)
