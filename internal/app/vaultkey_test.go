@@ -258,6 +258,25 @@ func TestKeyRefused(t *testing.T) {
 	}
 }
 
+// TestKeychainTextWithoutSubs: with no subscription left that waits for the
+// key, the notice does not say that the updates are paused.
+func TestKeychainTextWithoutSubs(t *testing.T) {
+	l := newLockedData(t, nil)
+	s, _ := l.openWithSecrets(l.allowing())
+	if _, detail := s.permissionText(perm.Keychain); detail != "订阅暂停更新。" {
+		t.Errorf("with locked subscriptions: %q", detail)
+	}
+	s.mu.Lock()
+	s.state.unreadable.Links, s.state.unreadable.Aggregates = nil, nil
+	s.mu.Unlock()
+	if u := s.Unreadable(); len(u.Nodes) == 0 {
+		t.Fatalf("unreadable = %+v", u)
+	}
+	if title, detail := s.permissionText(perm.Keychain); title == "" || detail != "" {
+		t.Errorf("with a locked node alone: %q, %q", title, detail)
+	}
+}
+
 // TestKeyWaitsOnce: updates, sync and backups in the background wait, and that
 // is one thing the user finds, not failures.
 func TestKeyWaitsOnce(t *testing.T) {
@@ -277,7 +296,7 @@ func TestKeyWaitsOnce(t *testing.T) {
 		s.webdavTick()
 		feat2(s).lastAttempt = time.Time{}
 	}
-	if n := s.TakeNotices(); len(n) != 1 || n[0].Event != EvAuthNeeded || n[0].System {
+	if n := s.TakeNotices(); len(n) != 1 || n[0].Event != EvAuthNeeded || n[0].System || n[0].Detail != "订阅暂停更新。" {
 		t.Errorf("notices = %+v", n)
 	}
 	if ks.asked() != 0 {

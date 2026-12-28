@@ -100,6 +100,9 @@ func (e *Env) permissionNote(u PermissionUse, st app.PermissionStatus) Permissio
 			if st.ID == perm.Shortcuts && (st.State == perm.Denied || st.State == perm.Blocked) {
 				n.Text = i18n.T("没有启用") // detail is what the desktop will ask
 			}
+			if st.ID == perm.Keychain && !e.API.Unreadable().HoldsUpdates() {
+				n.Text = "" // no subscription waits for it
+			}
 		}
 		if st.State == perm.Blocked && st.ID == perm.Keychain && e.Mac {
 			n.Text = i18n.T("macOS 暂时不再询问。请注销这台 Mac 再登录，然后重试。")

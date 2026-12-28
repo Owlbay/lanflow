@@ -240,6 +240,34 @@ func TestPermissionsStaleHelper(t *testing.T) {
 	}
 }
 
+// The keychain's row says that the updates are paused where a subscription waits
+// for it, and not where only something else does, or nothing.
+func TestKeychainSaysWhatWaits(t *testing.T) {
+	const paused = "订阅暂停更新"
+	item := []model.UnreadableItem{{ID: "s1", Name: "机场"}}
+	for _, form := range forms {
+		for _, x := range []struct {
+			name string
+			u    model.Unreadable
+			want bool
+		}{
+			{"nothing", model.Unreadable{}, false},
+			{"a node", model.Unreadable{Reason: model.UnreadableWaiting, Nodes: item}, false},
+			{"a password", model.Unreadable{Reason: model.UnreadableWaiting, Passwords: []string{model.UnreadableWebDAV}}, false},
+			{"a link", model.Unreadable{Reason: model.UnreadableWaiting, Links: item}, true},
+			{"an aggregate", model.Unreadable{Reason: model.UnreadableWaiting, Aggregates: item}, true},
+		} {
+			api, _, _, tt := permPage(t, form)
+			api.SetUnreadable(x.u, 0)
+			api.SetPermission(perm.Keychain, perm.Denied, false)
+			tt.Frame()
+			if _, ok := tt.AccessByRole(ui.RoleButton, "重试"); !ok || !tt.HasText("钥匙串") || tt.HasText(paused) != x.want {
+				t.Errorf("form %d, %s: 重试 %v, says %q: %v, want %v: %q", form, x.name, ok, paused, tt.HasText(paused), x.want, tt.Texts())
+			}
+		}
+	}
+}
+
 // What was left out in the background has a button that does it, whatever
 // came of what follows it is said, and while the prompt is up a click calls it
 // off.

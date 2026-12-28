@@ -716,13 +716,17 @@ func (s *Service) noteWanted(id Permission, st perm.State) {
 
 // ---- words ----
 
-// permissionText is PermissionText, but that a helper may be there and not fit.
+// permissionText is PermissionText, but that a helper may be there and not fit,
+// and that no subscription may wait for the keychain.
 func (s *Service) permissionText(id Permission) (title, detail string) {
 	title, detail = PermissionText(id)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if id == perm.Helper && s.state.helperStale {
 		title = i18n.T("需要重新安装权限组件")
+	}
+	if id == perm.Keychain && !s.state.unreadable.HoldsUpdates() {
+		detail = ""
 	}
 	return title, detail
 }

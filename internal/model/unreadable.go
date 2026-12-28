@@ -45,6 +45,9 @@ func (u Unreadable) Count() int {
 	return n
 }
 
+// HoldsUpdates reports whether a subscription cannot be updated for it.
+func (u Unreadable) HoldsUpdates() bool { return len(u.Links)+len(u.Aggregates) > 0 }
+
 // ToEnter reports whether the user has to enter the values again.
 func (u Unreadable) ToEnter() bool { return u.Reason != "" && u.Reason != UnreadableWaiting }
 
