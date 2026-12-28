@@ -14,7 +14,9 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
+	"time"
 
 	"lanflow/internal/model"
 	"lanflow/internal/platform/netinfo"
@@ -39,10 +41,21 @@ func nextWiFiRun(t *testing.T, h *harness) {
 func seenFile(t *testing.T, h *harness) []byte {
 	t.Helper()
 	data, err := os.ReadFile(h.s.wifiSeenPath())
+	// Windows does not open a file while it is replaced or deleted.
+	for end := time.Now().Add(5 * time.Second); beingReplaced(err) && time.Now().Before(end); {
+		time.Sleep(time.Millisecond)
+		data, err = os.ReadFile(h.s.wifiSeenPath())
+	}
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
 	}
 	return data
+}
+
+// beingReplaced: ERROR_ACCESS_DENIED or ERROR_SHARING_VIOLATION on Windows.
+func beingReplaced(err error) bool {
+	var e syscall.Errno
+	return runtime.GOOS == "windows" && errors.As(err, &e) && (e == 5 || e == 32)
 }
 
 // TestManualChoiceOutlivesTheRun: another run on the same network is no other

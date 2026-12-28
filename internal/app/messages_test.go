@@ -696,8 +696,12 @@ func TestToldByThePreviousRun(t *testing.T) {
 		h, clock := keeping(t)
 		h.s.Raise(NewNotice(EvRecovery, "上次的系统代理没有关闭", ""))
 		clock.pass(time.Hour)
+		must(t, h.s.msgs.Flush())
+		asked := OpenMessages(h.dir).Standing()[0] // the next run withdraws it from the file
 		s := restart(t, h, clock)
-		s.notes.live[noticeID{key: "recovery", event: EvRecovery}] = OpenMessages(h.dir).Standing()[0] // still asked
+		s.notes.mu.Lock()
+		s.notes.live[noticeID{key: "recovery", event: EvRecovery}] = asked // still asked
+		s.notes.mu.Unlock()
 		s.Raise(NewNotice(EvRecovery, "上次的系统代理没有关闭", ""))
 		if ns := toldNow(s); len(ns) != 1 {
 			t.Fatalf("not asked: %+v", ns)
