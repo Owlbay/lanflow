@@ -428,8 +428,9 @@ func TestLanguageSettingAppliesAtOnce(t *testing.T) {
 	}
 }
 
-// scrollTo scrolls the panel under text until text is well inside the
-// window (a panel's footer covers its bottom).
+// scrollTo scrolls the panel under text until text is well inside the window
+// and shows whole (a panel's footer covers its bottom, more of it the higher
+// the font's lines are).
 func scrollTo(t *testing.T, tt *ui.Tester, text string) {
 	t.Helper()
 	_, end := windowSize(tt)
@@ -438,7 +439,8 @@ func scrollTo(t *testing.T, tt *ui.Tester, text string) {
 		if !ok {
 			t.Fatalf("find %q", text)
 		}
-		if r.Y >= 120 && r.Y+r.H <= end-120 {
+		whole := slices.ContainsFunc(layoutOf(tt), func(e *laidOut) bool { return e.text == text && r.H >= e.box.H-0.5 })
+		if r.Y >= 120 && r.Y+r.H <= end-120 && whole {
 			return
 		}
 		dy := float32(200)
