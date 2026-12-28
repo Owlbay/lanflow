@@ -44,6 +44,9 @@ type customFilterCache struct {
 
 // Page holds page-local UI state.
 type Page struct {
+	low    bool       // both kinds of rules have no room: the page scrolls
+	window [4]float32 // its size, and the top and the bottom of its safe area, as last built
+
 	e *env.Env
 
 	query        string
@@ -491,22 +494,56 @@ func (p *Page) View(c *ui.Context) {
 // content is the page under its header. It does not scroll
 // (docs/design.md §4): the subscription's rules take the height left and
 // scroll inside their card, as a long list of custom rules does in its own.
+// Where both have no room for the least of theirs, as over the keyboard of a
+// tablet on its side, they have that and the page scrolls.
 func (p *Page) content(c *ui.Context, rules []model.Rule) {
 	s := env.Sizes(c)
 	p.loadCustomRules() // for the count of those disabled: what is being deleted is not
-	ui.Column(c).Grow(1).Basis(0).MinHeight(0).Padding(0, s.PagePad, s.PagePad, s.PagePad).Gap(16).Clip().Children(func() {
-		if p.filter == showSets {
-			p.providers(c)
-			return
+	box := ui.Column(c).Grow(1).Basis(0).MinHeight(0)
+	w, h := c.Size()
+	top, _, bottom, _ := c.SafeArea()
+	if at := [4]float32{w, h, top, bottom}; at != p.window {
+		p.window = at
+		c.Invalidate() // the height is that of the frame before
+	}
+	room := box.LayoutBounds().H
+	p.low = p.filter == showAll && room > 0 && room < p.leastHeight(c, rules)
+	box.Children(func() {
+		page := ui.Column(c)
+		if p.low {
+			page = ui.Scroll(c.Key("low"))
 		}
-		if p.filter != showSub {
-			p.customSection(c, rules)
-		}
-		if p.filter != showCustom {
-			p.subSection(c, rules)
-		}
-		p.disabledNote(c, p.countDisabledRules(rules))
+		page.Grow(1).Basis(0).MinHeight(0).Padding(0, s.PagePad, s.PagePad, s.PagePad).Gap(16).Clip()
+		page.Children(func() { p.sections(c, rules) })
 	})
+}
+
+// leastHeight is what the page with both kinds of rules needs.
+func (p *Page) leastHeight(c *ui.Context, rules []model.Rule) float32 {
+	size, _ := env.TextStyle(c, env.TextSection)
+	_, title := c.MeasureText(0, ui.Span{Text: i18n.T("自定义规则"), Size: size})
+	custom, _ := p.customRows(rules)
+	return title + sectionGap + p.leastCustom(c, len(custom)) + pageGap + leastSub + env.Sizes(c).PagePad
+}
+
+// leastCustom is the least height of the card with n custom rules.
+func (p *Page) leastCustom(c *ui.Context, n int) float32 {
+	rowHeight := env.Sizes(c).TableRow * env.TextScale(c)
+	return headHeight(c) + 1 + float32(min(max(n, 1), leastRows))*rowHeight
+}
+
+func (p *Page) sections(c *ui.Context, rules []model.Rule) {
+	if p.filter == showSets {
+		p.providers(c)
+		return
+	}
+	if p.filter != showSub {
+		p.customSection(c, rules)
+	}
+	if p.filter != showCustom {
+		p.subSection(c, rules)
+	}
+	p.disabledNote(c, p.countDisabledRules(rules))
 }
 
 // stopped is the page while the core does not run.
@@ -697,7 +734,7 @@ func containsFold(s, lowerQuery string) bool {
 // section is a part of the page: while both kinds of rules show, its title
 // with a note, over its body.
 func (p *Page) section(c *ui.Context, title, note string, body func()) ui.Element {
-	return ui.Column(c.Key(title)).Gap(10).Shrink(1).MinHeight(0).Children(func() {
+	return ui.Column(c.Key(title)).Gap(sectionGap).Shrink(1).MinHeight(0).Children(func() {
 		if p.filter == showAll {
 			sectionTitle(c, title, note)
 		}
@@ -725,8 +762,12 @@ func emptyCard(c *ui.Context, msg string) {
 	})
 }
 
-// The least of a list that shows beside another: its header and two rows.
-const leastRows = 2
+const (
+	leastRows  = 2   // the least of a list that shows beside another: its header and two rows
+	leastSub   = 200 // the least height of the subscription's rules
+	sectionGap = 10  // between a section's title and its body
+	pageGap    = 16  // between the sections
+)
 
 func (p *Page) customSection(c *ui.Context, rules []model.Rule) {
 	list, hits := p.customRows(rules)
@@ -737,9 +778,15 @@ func (p *Page) customSection(c *ui.Context, rules []model.Rule) {
 		}
 		p.customList.Key = func(i int) any { return list[i].ID }
 		t := p.ruleTable(c, "custom", &p.customList, len(list), i18n.T("自定义规则"), func(i int) row { return p.customRow(list[i], hits) })
-		t.MinHeight(headHeight(c) + 1 + float32(min(len(list), leastRows))*p.customList.RowHeight)
+		t.MinHeight(p.leastCustom(c, len(list)))
+		if p.low {
+			t.Height(p.leastCustom(c, len(list)))
+		}
 	})
-	if p.filter == showAll {
+	switch {
+	case p.low:
+		sec.Shrink(0)
+	case p.filter == showAll:
 		// Beside the subscription's rules they take what their rows need,
 		// up to a share of the page, and scroll inside.
 		sec.MaxHeightPercent(40)
@@ -759,14 +806,19 @@ func (p *Page) noCustom() string {
 
 func (p *Page) subSection(c *ui.Context, rules []model.Rule) {
 	rows := p.subRows(rules)
-	p.section(c, i18n.T("订阅规则"), p.loadSubName(), func() {
+	sec := p.section(c, i18n.T("订阅规则"), p.loadSubName(), func() {
 		if len(rows) == 0 {
 			emptyCard(c, p.noSub())
 			return
 		}
 		p.table.Key = func(i int) any { return rules[rows[i]].Index }
 		p.ruleTable(c, "sub", &p.table, len(rows), i18n.T("订阅规则"), func(i int) row { return p.subRow(rules[rows[i]]) })
-	}).Grow(1).Basis(0).MinHeight(200)
+	})
+	if p.low {
+		sec.Shrink(0).Height(leastSub)
+		return
+	}
+	sec.Grow(1).Basis(0).MinHeight(leastSub)
 }
 
 // noSub says why no rule of the subscription shows.

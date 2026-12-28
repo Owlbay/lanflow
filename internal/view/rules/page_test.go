@@ -1559,3 +1559,55 @@ func TestTestButtonIcon(t *testing.T) {
 		t.Errorf("icon %q", b.Icon)
 	}
 }
+
+// TestLowPage: over the keyboard of a tablet on its side both kinds of rules
+// have their least height, one under the other, and the page scrolls. With the
+// keyboard gone nothing scrolls but the lists.
+func TestLowPage(t *testing.T) {
+	e, _ := testEnv(fake.NewInstant())
+	e.Mobile, e.Touch = true, true
+	p := New(e)
+	tt := ui.NewTester(envtest.Themed(env.FormTablet, p.View), 1210, 834)
+	settle := func() {
+		for range 4 {
+			tt.Frame()
+			tt.Advance(100 * time.Millisecond)
+		}
+	}
+	// tables are the bounds of the custom rules' and of the subscription's.
+	tables := func() (custom, sub ui.Rect) {
+		t.Helper()
+		for _, a := range tt.AccessAll() {
+			if a.Role == ui.RoleTable && a.Name == i18n.T("自定义规则") {
+				custom = a.Bounds
+			} else if a.Role == ui.RoleTable && a.Name == i18n.T("订阅规则") {
+				sub = a.Bounds
+			}
+		}
+		if custom.H == 0 || sub.H == 0 {
+			t.Fatalf("custom rules %+v, the subscription's %+v: %+v", custom, sub, tt.AccessAll())
+		}
+		return custom, sub
+	}
+	settle()
+	custom, sub := tables()
+	for _, keys := range []float32{426, 500} {
+		tt.SetInsets(24, 0, keys, 0)
+		settle()
+		c, s := tables()
+		if two := float32(tableHeadTouch + 1 + 2*48); c.H < two || s.Y < c.Y+c.H+sectionGap || s.H < 100 {
+			t.Errorf("over %v of keyboard: custom rules %+v, the subscription's %+v", keys, c, s)
+		}
+		tt.Scroll(600, c.Y+20, 0, 2000)
+		settle()
+		if _, s := tables(); s.Y+s.H > 834-keys+1 {
+			t.Errorf("over %v of keyboard: scrolled to its end the subscription's rules are at %+v", keys, s)
+		}
+		tt.Scroll(600, c.Y+20, 0, -2000)
+	}
+	tt.SetInsets(24, 0, 20, 0)
+	settle()
+	if c, s := tables(); !p.low && c.H != custom.H || p.low || s.H > sub.H {
+		t.Errorf("the keyboard gone: %+v and %+v, before %+v and %+v", c, s, custom, sub)
+	}
+}
