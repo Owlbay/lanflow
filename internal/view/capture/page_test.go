@@ -517,3 +517,17 @@ func TestRowButtonName(t *testing.T) {
 		t.Errorf("%d named 更多, %d 更多操作", page, rows)
 	}
 }
+
+// TestALPNOfNone: a client that offers no protocol leaves no empty brackets.
+func TestALPNOfNone(t *testing.T) {
+	arg := ""
+	e, _ := testEnv(fake.NewInstant(), &arg)
+	p := New(e)
+	for offered, want := range map[string]string{"": "h2", "h2 http/1.1": "h2（客户端提供 h2, http/1.1）"} {
+		d := model.CaptureFlowDetail{TLS: model.CaptureTLS{Version: "TLS 1.3", ALPN: "h2", ClientALPN: strings.Fields(offered)}}
+		tt := ui.NewTester(func(c *ui.Context) { p.summary(c, d) }, 800, 600)
+		if !slices.Contains(tt.Texts(), want) {
+			t.Errorf("offered %q: no %q in %q", offered, want, tt.Texts())
+		}
+	}
+}

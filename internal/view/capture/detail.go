@@ -232,7 +232,11 @@ func (p *Page) summary(c *ui.Context, d model.CaptureFlowDetail) {
 	}
 	if d.TLS.Version != "" {
 		kv(c, "TLS", d.TLS.Version+" · "+d.TLS.Cipher)
-		kv(c, "ALPN", i18n.Tf("%s（客户端提供 %s）", env.Dash(d.TLS.ALPN), strings.Join(d.TLS.ClientALPN, ", ")))
+		alpn := env.Dash(d.TLS.ALPN)
+		if len(d.TLS.ClientALPN) > 0 {
+			alpn = i18n.Tf("%s（客户端提供 %s）", alpn, strings.Join(d.TLS.ClientALPN, ", "))
+		}
+		kv(c, "ALPN", alpn)
 		kv(c, "SNI", d.TLS.SNI)
 		if d.TLS.ECH {
 			kv(c, "ECH", i18n.T("ClientHello 带 ECH 扩展（GREASE）"))
