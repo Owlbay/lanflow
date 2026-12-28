@@ -2,9 +2,12 @@ package profile
 
 import (
 	"errors"
+	"fmt"
+	"io"
 	"net"
 	"net/url"
 	"os"
+	"strings"
 	"syscall"
 	"testing"
 
@@ -26,6 +29,39 @@ func TestTransportErrorKeepsUnreachable(t *testing.T) {
 		}
 		if name == "timeout" && !errors.Is(err, ErrTimeout) {
 			t.Errorf("%s: %v is no longer ErrTimeout", name, err)
+		}
+	}
+}
+
+// A connection that failed is told with the reason and what to do; what the
+// library said is kept beside it, without the link.
+func TestTransportErrorWords(t *testing.T) {
+	const (
+		cut  = "下载失败：sub.example.com 中断了连接，请检查网络后重试"
+		lost = "下载失败：无法连接到 sub.example.com，请检查网络或链接"
+	)
+	u, _ := url.Parse("https://sub.example.com/sub?token=secret")
+	for _, c := range []struct {
+		err  error
+		want string
+	}{
+		{io.EOF, cut},
+		{io.ErrUnexpectedEOF, cut},
+		{&net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, cut},
+		{errors.New("wsarecv: An existing connection was forcibly closed by the remote host."), cut},
+		{&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}, lost},
+		{fmt.Errorf("odd answer to %s", u), lost},
+	} {
+		err := transportError(&url.Error{Op: "Get", URL: u.String(), Err: c.err}, u)
+		if err.Error() != c.want {
+			t.Errorf("%v: %q, want %q", c.err, err, c.want)
+		}
+		var o interface{ Original() string }
+		if !errors.As(err, &o) || o.Original() == "" || strings.Contains(o.Original(), "secret") {
+			t.Errorf("%v: the original text is %v", c.err, o)
+		}
+		if !errors.Is(err, c.err) {
+			t.Errorf("%v: not in the chain of %v", c.err, err)
 		}
 	}
 }

@@ -1248,7 +1248,7 @@ func (f *Fake) ImportSubscriptionURL(url, name, ua string, viaProxy, use bool) (
 			return errors.New(i18n.T("订阅链接无效。请输入以 http:// 或 https:// 开头的完整链接。"))
 		}
 		if strings.Contains(url, "fail") {
-			return errors.New(i18n.Tf("下载订阅失败：%v", "HTTP 403"))
+			return errors.New(i18n.Tf("下载失败：HTTP %d。%s", 403, i18n.T("链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接")))
 		}
 		return nil
 	})

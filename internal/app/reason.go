@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"errors"
+	"io"
 	"net"
 	"regexp"
 	"strings"
@@ -51,6 +52,8 @@ func Reason(err error) string {
 		return i18n.T("服务器拒绝了连接。")
 	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETDOWN):
 		return i18n.T("现在没有可用的网络。")
+	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.ErrUnexpectedEOF):
+		return i18n.T("连接被中断。")
 	case errors.As(err, &unknown), errors.As(err, &host), errors.As(err, &invalid), errors.As(err, &verify):
 		return i18n.T("服务器的证书无效。")
 	}

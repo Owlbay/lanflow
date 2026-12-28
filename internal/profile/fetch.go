@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -207,7 +208,40 @@ func transportWords(err error, u *url.URL) error {
 	case strings.Contains(msg, "certificate") || strings.Contains(msg, "x509") || strings.Contains(msg, "tls:"):
 		return fmt.Errorf(i18n.T("下载失败：%s 的 TLS 证书无效（%s）"), u.Host, msg)
 	}
-	return fmt.Errorf(i18n.T("下载失败：无法连接到 %s（%s）"), u.Host, msg)
+	said := i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", u.Host)
+	if cutOff(err) {
+		said = i18n.Tf("下载失败：%s 中断了连接，请检查网络后重试", u.Host)
+	}
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		err = ue.Err // the link stays out
+	}
+	return &downloadError{said: said, raw: msg, err: err}
+}
+
+// downloadError is a failed download in the words for the user, which leave out
+// what the library said of it.
+type downloadError struct {
+	said string
+	raw  string // what it said, without the link
+	err  error
+}
+
+func (e *downloadError) Error() string { return e.said }
+func (e *downloadError) Unwrap() error { return e.err }
+
+// Original is what failed in the words of the library, for the log and the
+// details.
+func (e *downloadError) Original() string { return e.raw }
+
+// cutOff reports whether err is of a connection that ended before the answer was
+// all there.
+func cutOff(err error) bool {
+	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "connection reset") || strings.Contains(msg, "forcibly closed") // the second is Windows
 }
 
 func statusError(code int) error {

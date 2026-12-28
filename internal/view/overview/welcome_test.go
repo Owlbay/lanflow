@@ -219,7 +219,7 @@ func TestWelcome(t *testing.T) {
 				_, _, r, tt := firstRunPage(api, form)
 				tt.SetClipboard("https://example.com/fail")
 				press(t, tt, "从剪贴板导入")
-				why := "下载订阅失败：HTTP 403"
+				why := "下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接"
 				if !tt.HasText(why) || !tt.HasText("从剪贴板导入") || len(r.toasts) != 0 {
 					t.Fatalf("toasts %q, texts %q", r.toasts, tt.Texts())
 				}
@@ -362,7 +362,7 @@ func TestWelcomeWhileImporting(t *testing.T) {
 			away = false
 			tt.Frame()
 			failed := strings.HasSuffix(tc.url, "fail")
-			if tt.HasText("从剪贴板导入") != failed || tt.HasText("下载订阅失败：HTTP 403") != failed {
+			if tt.HasText("从剪贴板导入") != failed || tt.HasText("下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接") != failed {
 				t.Errorf("after it: %q", tt.Texts())
 			}
 		})

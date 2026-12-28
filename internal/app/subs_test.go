@@ -2,6 +2,8 @@ package app
 
 import (
 	"errors"
+	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -154,6 +156,47 @@ func TestFirstImportRefusedByRunningCore(t *testing.T) {
 	}
 	if st := h.s.Status(); len(h.store.List()) != 0 || st.CurrentSubscription != "" || st.Core != model.CoreRunning {
 		t.Fatalf("%d subscriptions, current %q, core %v", len(h.store.List()), st.CurrentSubscription, st.Core)
+	}
+}
+
+// TestImportFailureWords: a failed import says once that the download failed,
+// why, and what to do. What the library said is in the log, and in the details
+// of an update that failed, which says it once too.
+func TestImportFailureWords(t *testing.T) {
+	for _, c := range []struct {
+		err            error
+		want, raw, why string
+	}{
+		{io.EOF, "下载失败：example.com 中断了连接，请检查网络后重试", "EOF", ""},
+		{io.ErrUnexpectedEOF, "下载失败：example.com 中断了连接，请检查网络后重试", "unexpected EOF", "连接被中断。"},
+		{noRoute(), "下载失败：无法连接到 example.com，请检查网络或链接", "no route to host", "现在没有可用的网络。"},
+	} {
+		h := newHarness(t, nil)
+		h.s.d.prof = downloadProf{h.prof, roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, c.err })}
+		_, err := h.s.ImportSubscriptionURL("https://example.com/b?token=abc", "", "", false, false)
+		if err == nil || err.Error() != c.want {
+			t.Errorf("import: %v, want %q", err, c.want)
+		}
+		if got := Reason(err); got != c.why {
+			t.Errorf("%v: the reason is %q, want %q", c.err, got, c.why)
+		}
+		sub, _ := h.store.Put(model.Subscription{Name: "机场", Source: "url", URL: "https://example.com/c?token=abc"})
+		err = h.s.UpdateSubscription(sub.ID)
+		if err == nil || !strings.Contains(err.Error(), c.want) || strings.Contains(err.Error(), c.raw) || !strings.Contains(errorText(err), c.raw) {
+			t.Errorf("update: %v, details %q", err, errorText(err))
+		}
+		n := 0
+		for _, e := range h.s.AppLogs() {
+			if strings.Contains(e.Payload, "failed: ") && strings.Contains(e.Payload, c.raw) {
+				n++
+			}
+			if strings.Contains(e.Payload, "token=abc") {
+				t.Errorf("the link is in the log: %s", e.Payload)
+			}
+		}
+		if n != 2 {
+			t.Errorf("%q is in the log %d times, want the import's and the update's: %+v", c.raw, n, h.s.AppLogs())
+		}
 	}
 }
 

@@ -38,6 +38,10 @@ func (s *Service) logOp(what string, err error) {
 		s.alog.Infof("%s: waits for the user: %v", what, err)
 		return
 	}
+	if raw := originalText(err); raw != "" {
+		s.alog.Errorf("%s: failed: %v (%s)", what, err, raw)
+		return
+	}
 	if err != nil {
 		s.alog.Errorf("%s: failed: %v", what, err)
 		return

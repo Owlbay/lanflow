@@ -34,6 +34,9 @@ func (e *LocalNetworkError) Error() string {
 	return i18n.Tf("连不上 %s。如果系统问过「本地网络」，请确认允许了 Lanflow。", e.Host)
 }
 
+// Original is what failed, for the log and the details.
+func (e *LocalNetworkError) Original() string { return e.cause }
+
 func (e *LocalNetworkError) Is(target error) bool { return target == ErrLocalNetwork }
 
 // LocalNetworkHost finds the host of a LocalNetworkError in err, here and in
@@ -158,11 +161,24 @@ func failedAt(err error, rawURL string) *url.URL {
 
 // causeText is err without the link net/http puts before it.
 func causeText(err error) string {
+	if raw := originalText(err); raw != "" {
+		return raw
+	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
 		return ue.Err.Error()
 	}
 	return err.Error()
+}
+
+// originalText is what failed under the words err has for the user, "" where
+// these say it.
+func originalText(err error) string {
+	var e interface{ Original() string }
+	if errors.As(err, &e) {
+		return e.Original()
+	}
+	return ""
 }
 
 // dialOnce connects to the server of at, and closes: nil when it answered.
@@ -186,9 +202,8 @@ func (s *Service) dialOnce(at *url.URL) error {
 // errorText is err as a notice's details keep it: what the user read, then,
 // where that does not say it, what failed.
 func errorText(err error) string {
-	var e *LocalNetworkError
-	if errors.As(err, &e) && e.cause != "" {
-		return err.Error() + "\n" + e.cause
+	if raw := originalText(err); raw != "" {
+		return err.Error() + "\n" + raw
 	}
 	return err.Error()
 }

@@ -339,7 +339,7 @@ func (s *Service) ImportSubscriptionURL(rawURL, name, userAgent string, viaProxy
 		if lan := s.localNetwork(err, rawURL, viaProxy && s.running()); lan != err {
 			return model.Subscription{}, lan
 		}
-		return model.Subscription{}, fmt.Errorf(i18n.T("下载订阅失败：%v"), s.timeoutAdvice(err, viaProxy))
+		return model.Subscription{}, s.timeoutAdvice(err, viaProxy) // already says 下载失败 / 下载超时
 	}
 	s.setImportPhase(model.ImportValidating)
 	if err := s.d.prof.CheckYAML(f.Data); err != nil {
@@ -671,7 +671,7 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 			if !sub.ViaProxy && s.running() {
 				hint += i18n.T("，或在编辑中开启“通过代理更新”")
 			}
-			return fail(fmt.Errorf(i18n.T("订阅更新失败：%v。仍在使用上次的配置。%s。"), err, hint))
+			return fail(fmt.Errorf(i18n.T("订阅更新失败：%w。仍在使用上次的配置。%s。"), err, hint))
 		}
 		now := s.d.now()
 		if f.NotModified {

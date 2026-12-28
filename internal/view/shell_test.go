@@ -223,7 +223,7 @@ func TestSubscriptionImportDialog(t *testing.T) {
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type("https://example.com/fail")
 	pressDialog(t, tt, "导入")
-	if !tt.HasText("下载订阅失败：HTTP 403") {
+	if !tt.HasText("下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接") {
 		t.Fatalf("download error missing: %q", tt.Texts())
 	}
 	// A good link imports and closes the dialog; 导入后立即使用 is off by
@@ -349,7 +349,7 @@ func TestDragRegionsTakeNoClick(t *testing.T) {
 // (docs/design.md §6.5).
 func TestErrorToastDetail(t *testing.T) {
 	_, s, tt := newSketch(t)
-	long := "下载订阅失败：Get \"https://example.com/sub\": dial tcp: lookup example.com: no such host。请检查链接是否正确，或稍后再试。"
+	long := "下载失败：Get \"https://example.com/sub\": dial tcp: lookup example.com: no such host。请检查链接是否正确，或稍后再试。"
 	s.run(func() error { return errors.New(long) }, "")
 	tt.Frame()
 	if tt.HasText(long) {

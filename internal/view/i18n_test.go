@@ -345,7 +345,9 @@ func uiHasNoChinese(t *testing.T, lang string) {
 	s.AskQuit(func() {})
 	c.frame("quit confirmation", tt)
 	click(t, tt, i18n.T("取消"))
-	s.run(func() error { return errors.New(i18n.T("下载订阅失败：%v")) }, "")
+	s.run(func() error {
+		return errors.New(i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", "a.example"))
+	}, "")
 	c.frame("error toast", tt)
 	click(t, tt, i18n.T("查看详情"))
 	c.frame("error detail", tt)

@@ -139,7 +139,7 @@ func TestErrorDetailTitleOnPhone(t *testing.T) {
 		for _, text := range []string{
 			i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", i18n.T("超时")),
 			i18n.Tf("以下订阅更新失败：%s。详情见订阅列表。", "a, b, c"),
-			i18n.Tf("下载订阅失败：%v", "Get https://a.example/sub: context deadline exceeded"),
+			i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", "sub.example.com"),
 		} {
 			s.showDetail("", text)
 			settlePhone(tt)

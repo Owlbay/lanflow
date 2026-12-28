@@ -72,7 +72,7 @@ func TestImportErrors(t *testing.T) {
 		link      bool // it is about the link
 	}{
 		{"abc", notLink, true},
-		{"https://example.com/fail", "下载订阅失败：HTTP 403", false},
+		{"https://example.com/fail", "下载失败：HTTP 403。链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接", false},
 	} {
 		for _, form := range []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone} {
 			t.Run(fmt.Sprintf("%q/%v", tc.url, form), func(t *testing.T) {
