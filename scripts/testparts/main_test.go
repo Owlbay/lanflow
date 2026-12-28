@@ -24,7 +24,7 @@ func some() []pkgTests {
 // TestSplit: every test is in one part, whether costs.txt names it or not, and
 // the slow ones are apart.
 func TestSplit(t *testing.T) {
-	c := costs{"m/app": 60, "m/view Test03": 90, "m/view Test04": 80, "m/view TestGone": 70}
+	c := costs{"m/app": {race: 60}, "m/view Test03": {race: 90}, "m/view Test04": {race: 80}, "m/view TestGone": {race: 70}}
 	for n := 1; n <= 7; n++ {
 		var got []string
 		for i, p := range split(some(), c, n, 0) {
@@ -48,7 +48,7 @@ func TestSplit(t *testing.T) {
 // with a test too many they do not.
 func TestCheck(t *testing.T) {
 	recs := func() (out []record) {
-		for i, p := range split(some(), costs{"m/view Test03": 9}, 3, 0) {
+		for i, p := range split(some(), costs{"m/view Test03": {race: 9}}, 3, 0) {
 			out = append(out, record{Part: i + 1, Of: 3, All: allTests(some()), Ran: p.tests()})
 		}
 		return out
@@ -164,7 +164,7 @@ func TestReport(t *testing.T) {
 // TestJobs: the processes of a part have its tests once, a package it has whole
 // in one of them, and the costliest comes first.
 func TestJobs(t *testing.T) {
-	c := costs{"m/app": 90, "m/view": 80, "m/view Test03": 100}
+	c := costs{"m/app": {race: 90}, "m/view": {race: 80}, "m/view Test03": {race: 100}}
 	for i, p := range split(some(), c, 2, 0) {
 		var got []string
 		jobs := p.jobs(c)
@@ -188,12 +188,12 @@ func TestJobs(t *testing.T) {
 
 // TestLess: the first part gets fewer tests, and none is lost.
 func TestLess(t *testing.T) {
-	parts := split(some(), costs{"m/view Test03": 1}, 3, 9)
+	parts := split(some(), costs{"m/view Test03": {race: 1}}, 3, 9)
 	var got []string
 	cost := make([]float64, 3)
 	for i, p := range parts {
 		got = append(got, p.tests()...)
-		for _, j := range p.jobs(costs{"m/view Test03": 1}) {
+		for _, j := range p.jobs(costs{"m/view Test03": {race: 1}}) {
 			cost[i] += j.cost
 		}
 	}
@@ -205,27 +205,59 @@ func TestLess(t *testing.T) {
 	}
 }
 
-// TestPlain: a package and those below it are marked, not one whose name only
-// begins the same, and cost less.
+// TestPlain: the packages asked for and those below them are marked, not one
+// whose name only begins the same, and cost less; all are where nothing runs
+// with the race detector.
 func TestPlain(t *testing.T) {
-	pkgs := []pkgTests{{path: "m/view", tests: []string{"TestA"}}, {path: "m/view/env", tests: []string{"TestA"}}, {path: "m/viewer", tests: []string{"TestA"}}}
-	if err := makePlain(pkgs, "m/view"); err != nil {
+	list := func() []pkgTests {
+		var out []pkgTests
+		for _, path := range []string{"m/app", "m/app/remote", "m/view", "m/view/env", "m/viewer"} {
+			out = append(out, pkgTests{path: path, tests: []string{"TestA"}})
+		}
+		return out
+	}
+	race := []string{"-race", "-shuffle=on"}
+	for _, tc := range []struct {
+		roots string
+		flags []string
+		want  []bool
+	}{
+		{"", race, []bool{false, false, false, false, false}},
+		{"m/view", race, []bool{false, false, true, true, false}},
+		{"m/view,m/app", race, []bool{true, true, true, true, false}},
+		{"m/view", []string{"-shuffle=on"}, []bool{true, true, true, true, true}},
+		{"", []string{"-race=false"}, []bool{true, true, true, true, true}},
+	} {
+		pkgs := list()
+		if err := makePlain(pkgs, tc.roots, tc.flags); err != nil {
+			t.Fatal(err)
+		}
+		for i, pkg := range pkgs {
+			if pkg.plain != tc.want[i] {
+				t.Errorf("%q, %q: %s is marked %v", tc.roots, tc.flags, pkg.path, pkg.plain)
+			}
+		}
+	}
+
+	pkgs := list()
+	if err := makePlain(pkgs, "m/view,m/gone", race); err == nil {
+		t.Error("takes a package that is not there")
+	}
+	pkgs = list()
+	if err := makePlain(pkgs, "m/view,m/app", race); err != nil {
 		t.Fatal(err)
 	}
-	c := costs{"m/view TestA": 50, "m/view/env": 50, "m/viewer": 50}
-	if !pkgs[0].plain || !pkgs[1].plain || pkgs[2].plain {
-		t.Errorf("marked %v", pkgs)
+	c, err := parseCosts("50 m/view TestA\n50/20 m/view/env\n50/20 m/viewer\n0/20 m/app TestA\n")
+	if err != nil {
+		t.Fatal(err)
 	}
-	if a, b, w := c.ofTests(pkgs[0])["TestA"], c.ofWhole(pkgs[1]), c.ofWhole(pkgs[2]); a != 5 || b != 5 || w != 50 {
-		t.Errorf("cost %v, %v and %v", a, b, w)
+	if a, b, w, p := c.ofTests(pkgs[2])["TestA"], c.ofWhole(pkgs[3]), c.ofWhole(pkgs[4]), c.ofTests(pkgs[0])["TestA"]; a != 50*plainCost || b != 20 || w != 50 || p != 20 {
+		t.Errorf("cost %v, %v, %v and %v", a, b, w, p)
 	}
 	for _, j := range split(pkgs, c, 1, 0)[0].jobs(c) {
 		if j.plain != (j.path != "m/viewer") {
 			t.Errorf("%s runs with plain %v", j.path, j.plain)
 		}
-	}
-	if err := makePlain(pkgs, "m/gone"); err == nil {
-		t.Error("takes a package that is not there")
 	}
 }
 
@@ -244,7 +276,9 @@ func TestCosts(t *testing.T) {
 	if _, err := parseCosts(costsFile); err != nil {
 		t.Error(err)
 	}
-	if _, err := parseCosts("TestX 3\n"); err == nil {
-		t.Error("takes a line the wrong way round")
+	for _, line := range []string{"TestX 3\n", "3/ m/a\n", "3 m/a TestX 4\n"} {
+		if _, err := parseCosts(line); err == nil {
+			t.Errorf("takes %q", line)
+		}
 	}
 }

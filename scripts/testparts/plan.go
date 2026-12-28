@@ -103,22 +103,44 @@ func listTests(flags []string) ([]pkgTests, error) {
 	return pkgs, nil
 }
 
-// makePlain marks root and the packages below it to run without the race
-// detector.
-func makePlain(pkgs []pkgTests, root string) error {
-	if root == "" {
-		return nil
-	}
-	found := false
-	for i, pkg := range pkgs {
-		if pkg.path == root || strings.HasPrefix(pkg.path, root+"/") {
-			pkgs[i].plain, found = true, true
+// makePlain marks the packages that run without the race detector: those of
+// roots, separated by commas, and below them, or all where flags do not ask for
+// it.
+func makePlain(pkgs []pkgTests, roots string, flags []string) error {
+	if !raced(flags) {
+		for i := range pkgs {
+			pkgs[i].plain = true
 		}
 	}
-	if !found { // it was moved: they would run with the detector, unnoticed but for the time
-		return fmt.Errorf("-plain %s: no tests there", root)
+	if roots == "" {
+		return nil
+	}
+	for root := range strings.SplitSeq(roots, ",") {
+		found := false
+		for i, pkg := range pkgs {
+			if pkg.path == root || strings.HasPrefix(pkg.path, root+"/") {
+				pkgs[i].plain, found = true, true
+			}
+		}
+		if !found { // it was moved: they would run with the detector, unnoticed but for the time
+			return fmt.Errorf("-plain %s: no tests there", root)
+		}
 	}
 	return nil
+}
+
+// raced reports whether flags of go test ask for the race detector.
+func raced(flags []string) bool {
+	on := false
+	for _, f := range flags {
+		switch strings.TrimLeft(f, "-") {
+		case "race", "race=true":
+			on = true
+		case "race=false":
+			on = false
+		}
+	}
+	return on
 }
 
 // testsIn are the tests, examples and fuzz tests that go test runs of a file.
@@ -169,7 +191,22 @@ func isTest(name, prefix string) bool {
 
 // costs are about how many seconds packages and tests take ("package" and
 // "package Test"). It only makes the parts take about as long as one another.
-type costs map[string]float64
+type costs map[string]cost
+
+// cost is in seconds, with the race detector and without; plain is 0 where it
+// is not known.
+type cost struct{ race, plain float64 }
+
+// of is the cost of pkg, or of a test of it.
+func (c cost) of(pkg pkgTests) float64 {
+	switch {
+	case !pkg.plain:
+		return c.race
+	case c.plain > 0:
+		return c.plain
+	}
+	return c.race * plainCost
+}
 
 const (
 	usualPackage = 5
@@ -178,8 +215,8 @@ const (
 	jobCost      = 60  // about what one process of a package dealt out by test gets
 )
 
-func parseCosts(s string) (costs, error) {
-	out := costs{}
+func parseCosts(s string) (out costs, err error) {
+	out = costs{}
 	sc := bufio.NewScanner(strings.NewReader(s))
 	for n := 1; sc.Scan(); n++ {
 		line, _, _ := strings.Cut(sc.Text(), "#")
@@ -187,9 +224,14 @@ func parseCosts(s string) (costs, error) {
 		if len(f) == 0 {
 			continue
 		}
-		sec, err := strconv.ParseFloat(f[0], 64)
+		var sec cost
+		race, plain, both := strings.Cut(f[0], "/")
+		sec.race, err = strconv.ParseFloat(race, 64)
+		if err == nil && both {
+			sec.plain, err = strconv.ParseFloat(plain, 64)
+		}
 		if err != nil || len(f) > 3 || len(f) < 2 {
-			return nil, fmt.Errorf("costs.txt:%d: not \"seconds package [test]\": %s", n, sc.Text())
+			return nil, fmt.Errorf("costs.txt:%d: not \"seconds[/seconds] package [test]\": %s", n, sc.Text())
 		}
 		out[strings.Join(f[1:], " ")] = sec
 	}
@@ -214,22 +256,17 @@ func (c costs) ofTests(pkg pkgTests) map[string]float64 {
 	var others []string
 	for _, t := range uniq(pkg.tests) {
 		if sec, ok := c[pkg.path+" "+t]; ok {
-			out[t] = sec
+			out[t] = sec.of(pkg)
 		} else {
 			others = append(others, t)
 		}
 	}
-	each := float64(usualTest)
+	each := cost{race: usualTest}.of(pkg)
 	if sec, ok := c[pkg.path]; ok {
-		each = sec / float64(max(1, len(others)))
+		each = sec.of(pkg) / float64(max(1, len(others)))
 	}
 	for _, t := range others {
 		out[t] = each
-	}
-	if pkg.plain {
-		for t := range out {
-			out[t] *= plainCost
-		}
 	}
 	return out
 }
@@ -238,12 +275,9 @@ func (c costs) ofTests(pkg pkgTests) map[string]float64 {
 func (c costs) ofWhole(pkg pkgTests) float64 {
 	sec, ok := c[pkg.path]
 	if !ok {
-		sec = usualPackage
+		sec.race = usualPackage
 	}
-	if pkg.plain {
-		sec *= plainCost
-	}
-	return sec
+	return sec.of(pkg)
 }
 
 // split deals pkgs out to n parts: the packages of which c has tests test by

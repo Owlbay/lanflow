@@ -1,7 +1,7 @@
 // Command testparts runs the tests of the module in parts, for CI to run them
 // at the same time on several machines, and checks that each test ran once:
 //
-//	go run ./scripts/testparts -part 1/4 [-out DIR] [-less SECONDS] [-plain PACKAGE] [flags of go test]
+//	go run ./scripts/testparts -part 1/4 [-out DIR] [-less SECONDS] [-plain PACKAGES] [flags of go test]
 //	go run ./scripts/testparts -check DIR
 //
 // The tests are read from the source files, so a new one is in a part without
@@ -39,11 +39,11 @@ var costsFile string
 func main() {
 	part := flag.String("part", "", "the part to run, as `1/4`")
 	less := flag.Float64("less", 0, "give part 1 this many `seconds` of tests less, for what else its machine does; the same for all parts")
-	plain := flag.String("plain", "", "run the tests of `package` and of those below it without the race detector")
+	plain := flag.String("plain", "", "run the tests of `packages`, separated by commas, and of those below them without the race detector")
 	out := flag.String("out", "", "the `directory` for the output and the record of the part")
 	check := flag.String("check", "", "check the records of all parts in `directory`")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage: testparts -part 1/4 [-out dir] [-less seconds] [-plain package] [flags of go test]\n       testparts -check dir")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage: testparts -part 1/4 [-out dir] [-less seconds] [-plain packages] [flags of go test]\n       testparts -check dir")
 		flag.PrintDefaults()
 	}
 	// What is not a flag of ours is go test's.
@@ -96,7 +96,7 @@ func runPart(part, out, plain string, less float64, flags []string) error {
 	if err != nil {
 		return err
 	}
-	if err := makePlain(pkgs, plain); err != nil {
+	if err := makePlain(pkgs, plain, flags); err != nil {
 		return err
 	}
 	mine := split(pkgs, costs, of, less)[n-1]
