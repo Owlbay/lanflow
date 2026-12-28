@@ -331,11 +331,11 @@ func TestNotifyWithoutPermission(t *testing.T) {
 		b.AskAgentConsent(AgentConsent{Client: "ctl", Kind: "danger"}, func(string) {})
 		b.failed(env.Note{Title: "失败了"})
 
-		_, s, tt := newSketch(t) // the only process
+		_, s, _ := newSketch(t) // the only process
 		s.Close()
 		s = New(api, Options{Mac: true, Sync: true})
 		t.Cleanup(s.Close)
-		tt = newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
+		tt := newSketchTester(t, s.View, DefaultWidth, DefaultHeight)
 		live(tt)
 		own := spySystem(s.sys)
 		s.navigate(env.Logs, "")
@@ -868,7 +868,7 @@ func TestOpeningWindow(t *testing.T) {
 					api := fake.NewInstant()
 					api.SetPermission(perm.Notifications, perm.Allowed, false)
 					clock, x := &timers{now: time.Now()}, &sysSpy{}
-					raise := func(string) {}
+					var raise func(at string)
 					var s *Shell
 					if launch.start != nil {
 						b := NewBackground(api, BackgroundOptions{})

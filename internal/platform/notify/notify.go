@@ -69,9 +69,6 @@ func LinkKey(link string) (key string, ok bool) {
 	return key, key != "" && len(key) <= maxKey && utf8.ValidString(key)
 }
 
-// group is what the notifications are filed under, beside their tag.
-const group = "lanflow"
-
 // tag is key as Windows takes it: 16 characters are all there may be before
 // Windows 10 1703.
 func tag(key string) string {

@@ -1,8 +1,6 @@
 package view
 
 import (
-	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -42,10 +40,6 @@ func newStale(t *testing.T, tun bool, before func(*fake.Fake)) (*fake.Fake, *She
 
 func pushReinstall(f *fake.Fake) {
 	f.PushNotice(app.NewNotice(app.EvHelperReinstall, "TUN 模式未开启", helperQuestion))
-}
-
-func says(tt *ui.Tester, part string) bool {
-	return slices.ContainsFunc(tt.Texts(), func(s string) bool { return strings.Contains(s, part) })
 }
 
 // TestHelperReinstallBanner: TUN that is off for its helper is said by a banner

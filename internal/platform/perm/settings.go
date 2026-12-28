@@ -16,9 +16,6 @@ func (s settingsItem) Request(ctx context.Context) (State, error) { return s.que
 
 func (s settingsItem) OpenSettings(ctx context.Context) error { return s.open(ctx) }
 
-// untold is the state of what the system says nothing of.
-func untold(context.Context) State { return Unknown }
-
 // installState is how installing apps stands on Android, by
 // PackageManager.canRequestPackageInstalls and the error of asking it.
 func installState(may bool, err error) State {

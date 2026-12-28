@@ -251,7 +251,7 @@ func TestLooksOvertake(t *testing.T) {
 	}
 
 	// The same with the answer to a prompt.
-	h, f = permHarness(t, perm.NotAsked)
+	h, _ = permHarness(t, perm.NotAsked)
 	it = slowLook(h, perm.VPN)
 	c = later(func() error { return h.s.Authorize(OnSchedule, perm.VPN, Work{}) })
 	<-it.in

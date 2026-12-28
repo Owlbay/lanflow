@@ -39,6 +39,12 @@ var vpnEndCases = []vpnEndCase{
 	{"failed, told", toldAlready(errExit), EvVPNDown, "意外停止，网络恢复直连。", false, true},
 }
 
+// operationDone waits for the operation under way, if any.
+func operationDone(h *harness) {
+	h.s.opMu.Lock()
+	defer h.s.opMu.Unlock()
+}
+
 // checkVPNEnd checks the one notice there is to be of the connection.
 func checkVPNEnd(t *testing.T, h *harness, event EventID, detail string, system bool) {
 	t.Helper()
@@ -321,8 +327,7 @@ func TestVPNEndedAway(t *testing.T) {
 				if !waitFor(func() bool { return asked() > 0 }) {
 					t.Fatal("nobody asked how it ended")
 				}
-				h.s.opMu.Lock() // it is through
-				h.s.opMu.Unlock()
+				operationDone(h)
 				checkVPNEnd(t, h, c.event, c.detail, c.system)
 				if mgrStarts(h) != starts || h.s.Status().Core != model.CoreStopped {
 					t.Errorf("%d starts, status %s", mgrStarts(h)-starts, h.s.Status().Core)
@@ -398,8 +403,7 @@ func TestVPNEndedAway(t *testing.T) {
 		h.s.wish.Store(wishOff)
 		close(goOn)
 		waitFor(func() bool { return asked() > 0 })
-		h.s.opMu.Lock()
-		h.s.opMu.Unlock()
+		operationDone(h)
 		checkVPNEnd(t, h, "", "", false)
 	})
 }

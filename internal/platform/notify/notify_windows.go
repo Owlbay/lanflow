@@ -46,6 +46,9 @@ const (
 // appID is the application ID, nil until the shortcut has it (Use).
 var appID atomic.Pointer[string]
 
+// group is what the notifications are filed under, beside their tag.
+const group = "lanflow"
+
 const notFound = windows.Errno(0x80070490) // ERROR_NOT_FOUND as an HRESULT
 
 // errOff is the error of one the user or the administrator does not want.

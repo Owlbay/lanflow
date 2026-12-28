@@ -72,7 +72,7 @@ func TestKeptIsStillToWrite(t *testing.T) {
 				stepsOf(t, b, 1)
 				must(t, b.s.SetConfigSyncAuto(mode != "by hand"))
 				listens(t, b)
-				has := func() bool { return true }
+				var has func() bool
 				switch what {
 				case "manualNodes":
 					addNode(t, b, "mine", model.ProxyTypeTrojan)

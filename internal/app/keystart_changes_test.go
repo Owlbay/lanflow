@@ -320,7 +320,7 @@ func TestKeychainDeniedChangesTakenBack(t *testing.T) {
 // is told.
 func TestKeychainDeniedSubscriptionUpdate(t *testing.T) {
 	l := newHeldData(t, nil)
-	s, store := l.open(l.ks)
+	s, _ := l.open(l.ks)
 	must(t, second(s.mergeSub(l.subID, func(cur *model.Subscription) {
 		cur.AutoUpdateHours, cur.UpdatedAt = 12, time.Now().Add(-24*time.Hour)
 	})))
@@ -329,7 +329,7 @@ func TestKeychainDeniedSubscriptionUpdate(t *testing.T) {
 	l.h.prof.fetched = profile.Fetched{Data: []byte("proxies: []\nrules: []\n"), ETag: "new", Total: 9 << 30}
 	// The link can be read: it was sealed with a key of its own, say.
 	ks := newLockedKeychain(l.ks.m)
-	s, store = l.open(ks)
+	s, store := l.open(ks)
 	must(t, second(s.mergeSub(l.subID, func(cur *model.Subscription) { cur.URL = lockedURL })))
 	s.bootstrap()
 	s.TakeNotices()

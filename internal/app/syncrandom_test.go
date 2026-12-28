@@ -310,7 +310,8 @@ func (r *randomSync) edit(d *randomDevice) {
 			}
 		}
 	}
-	what, do := "", func() {}
+	var what string
+	var do func()
 	switch x := pick(""); r.rng.Intn(8) {
 	case 0:
 		what, do = "adds a rule", func() {

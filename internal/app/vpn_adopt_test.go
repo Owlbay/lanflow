@@ -651,8 +651,7 @@ func TestFoundVPNOnItsWay(t *testing.T) {
 		if !waitFor(func() bool { return h.s.running() && did().reloads == 1 }) {
 			t.Fatalf("running %v, %+v", h.s.running(), did())
 		}
-		h.s.opMu.Lock()
-		h.s.opMu.Unlock() //nolint:staticcheck // it has ended
+		operationDone(h) // it has ended
 		x.matches(t)
 		over(t, h)
 	})
@@ -682,8 +681,7 @@ func TestFoundVPNOnItsWay(t *testing.T) {
 		h, x, _ := begin(t, "connecting")
 		for range 20 {
 			begun := time.Now()
-			h.s.opMu.Lock()
-			h.s.opMu.Unlock() //nolint:staticcheck // how long it takes
+			operationDone(h) // how long it takes
 			if d := time.Since(begun); d > time.Second {
 				t.Fatalf("waited for %v", d)
 			}

@@ -37,7 +37,6 @@ type pickTest struct {
 	rows    int // before the row in the dialog
 	url     string
 	unsaved bool
-	asked   int
 }
 
 // pickKept is where the page has what Value and Values point to.

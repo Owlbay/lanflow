@@ -233,12 +233,12 @@ func TestNewRootSaysPassword(t *testing.T) {
 				t.Errorf("%+v, %s: %q, want %q", x.opts, title, all, want)
 			}
 		}
-		api, s, tt := certShell(t, x.opts)
+		_, s, tt := certShell(t, x.opts)
 		headerMenu("重新生成根证书…")(t, nil, s, tt)
 		tt.Frame()
 		says(tt, "重新生成根证书？", x.renew)
 
-		api, s, tt = certShell(t, x.opts)
+		api, _, tt := certShell(t, x.opts)
 		api.SetCaptureCA(model.CANone, time.Time{}, time.Time{})
 		settle(tt)
 		if x.install == "" {
