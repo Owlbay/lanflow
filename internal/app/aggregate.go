@@ -259,7 +259,7 @@ func (s *Service) buildAggregate(sub model.Subscription) ([]byte, model.Aggregat
 	inputs := s.gatherAggregate(sub, spec)
 	pv, data, err := profile.BuildAggregate(spec, inputs, i18n.Tf)
 	if err != nil {
-		return nil, pv, withLocalSource(err, inputs)
+		return nil, pv, withSource(err, inputs)
 	}
 	return data, pv, nil
 }
@@ -356,6 +356,11 @@ func (s *Service) gatherAggregate(sub model.Subscription, spec model.AggregateSp
 		}
 	}
 	wg.Wait()
+	for _, in := range out { // one that is left out is told without its original text
+		if raw := originalText(in.Err); raw != "" {
+			s.alog.Warnf("source %q of an aggregate subscription: %v (%s)", in.Source.Name, in.Err, raw)
+		}
+	}
 	return out
 }
 

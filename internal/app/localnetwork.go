@@ -115,8 +115,8 @@ func (s *Service) coreRunsAsRoot() bool {
 	return s.state.tunRunner && !onPhone()
 }
 
-// aggregateFailure is the failure of a whole build, for a source on the local
-// network where err says it is: err's text alone does not tell the kind.
+// aggregateFailure is the failure of a whole build, which err tells as text
+// alone, with that of the source it came from.
 type aggregateFailure struct {
 	error
 	source error
@@ -124,11 +124,11 @@ type aggregateFailure struct {
 
 func (e *aggregateFailure) Unwrap() []error { return []error{e.error, e.source} }
 
-// withLocalSource is err, of building from inputs, with the LocalNetworkError
-// it came from.
-func withLocalSource(err error, inputs []profile.AggregateInput) error {
+// withSource is err, of building from inputs, with the failure of the source it
+// came from, for its kind and its original text.
+func withSource(err error, inputs []profile.AggregateInput) error {
 	for _, in := range inputs {
-		if errors.Is(in.Err, ErrLocalNetwork) && strings.Contains(err.Error(), in.Err.Error()) {
+		if in.Err != nil && strings.Contains(err.Error(), in.Err.Error()) {
 			return &aggregateFailure{err, in.Err}
 		}
 	}

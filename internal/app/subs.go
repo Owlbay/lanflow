@@ -713,10 +713,7 @@ func (s *Service) updateOne(sub model.Subscription, by subAsker) error {
 		d, pv, err := s.buildAggregate(sub)
 		if err != nil {
 			said := errors.New(i18n.Tf("聚合订阅更新失败：%v。仍在使用上次的配置。", noStop(err.Error())))
-			if lan := (*LocalNetworkError)(nil); errors.As(err, &lan) {
-				return fail(&aggregateFailure{said, lan})
-			}
-			return fail(said)
+			return fail(&aggregateFailure{said, err})
 		}
 		data = d
 		hash := contentSHA256(d)
