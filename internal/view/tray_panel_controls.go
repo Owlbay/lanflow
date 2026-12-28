@@ -150,7 +150,7 @@ func (p *trayPanel) tunCell(c *ui.Context, st model.Status, busy bool) env.Permi
 	}
 	dim := busy && !turning && !n.Waiting
 	switchCell(c, "tun", i18n.T("TUN 模式"), under, dim || held || n.Restricted, func(c *ui.Context) ui.Element {
-		tip := i18n.T("接管系统全部流量")
+		tip, said := i18n.T("接管系统全部流量"), "" // said is what el has for its description already
 		var el ui.Element
 		switch {
 		case turning && !held && !n.Waiting:
@@ -160,10 +160,22 @@ func (p *trayPanel) tunCell(c *ui.Context, st model.Status, busy bool) env.Permi
 		default:
 			el = env.PermissionSwitch(c, env.SwitchRow, on, i18n.T("TUN 模式"), n, tap).Disabled(dim || held || n.Restricted)
 			tip = cmp.Or(n.Text, tip)
+			if !n.Waiting {
+				said = n.Text
+			}
 		}
-		if p.focusTUN {
+		focus := p.focusTUN
+		if focus {
 			p.focusTUN = false
 			el.Focus()
+		}
+		// Escape is the question's, not a tooltip's: none shows while it is
+		// open, nor after it until the pointer and the focus have left.
+		if p.tunQuiet = p.tunAsk != nil || focus || p.tunQuiet && (el.Hovered() || el.FocusVisible()); p.tunQuiet {
+			if said == "" {
+				el.Description(tip)
+			}
+			return el
 		}
 		return el.Tooltip(tip)
 	})

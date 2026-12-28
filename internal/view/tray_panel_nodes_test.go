@@ -1,6 +1,7 @@
 package view
 
 import (
+	"cmp"
 	"errors"
 	"fmt"
 	"slices"
@@ -323,7 +324,6 @@ func TestTrayPanelFits(t *testing.T) {
 						t.Errorf("%d rows, each %.0f high, show in a window %.0f high", n, p.rowH, h)
 					}
 					if name == "tun-install" && !groups {
-						tt.Move(1, 1) // Escape closes the tooltip of the switch first
 						tt.Key(0, ui.KeyEscape)
 						win := trayFlyout(tt)
 						win.run(time.Second, nil)
@@ -333,6 +333,53 @@ func TestTrayPanelFits(t *testing.T) {
 					}
 				})
 			}
+		}
+	}
+}
+
+// TestTrayPanelTUNAskNoTooltip: with the pointer still on the switch that opened
+// the question about TUN no tooltip comes up over it, and one Escape closes the
+// question. The tooltip is back once the pointer has left the switch.
+func TestTrayPanelTUNAskNoTooltip(t *testing.T) {
+	for _, os := range []string{"", "windows"} {
+		for _, core := range []model.CoreState{model.CoreRunning, model.CoreStopped} {
+			t.Run(fmt.Sprintf("%s-%v", cmp.Or(os, "mac"), core), func(t *testing.T) {
+				sh := trayState("tun-install")
+				sh.os = os
+				sh.set = func(_ *testing.T, a *trayAPI) {
+					a.edit = func(st *model.Status) { st.Core = core }
+				}
+				p, tt := sh.sketch(t)
+				win := trayFlyout(tt)
+				tip := func(when string, want bool) {
+					t.Helper()
+					win.run(2*time.Second, nil)
+					got := slices.ContainsFunc(tt.AccessAll(), func(a ui.AccessInfo) bool { return a.Role == ui.RoleTooltip })
+					if got != want {
+						t.Errorf("%s: a tooltip shows: %v", when, got)
+					}
+				}
+				if p.tunAsk == nil {
+					t.Fatalf("nothing is asked: %q", tt.Texts())
+				}
+				tip("asked", false)
+				said := traySwitch(t, tt, "TUN 模式").Description
+				tt.Key(0, ui.KeyEscape)
+				tt.Frame()
+				if p.tunAsk != nil {
+					t.Error("Escape leaves the question open")
+				}
+				tip("closed", false)
+				tt.Move(1, 1)
+				tt.Key(0, ui.KeyTab) // the focus was back at the switch
+				tip("left", false)
+				b := traySwitch(t, tt, "TUN 模式").Bounds
+				tt.Move(b.X+b.W/2, b.Y+b.H/2)
+				tip("back", true)
+				if d := traySwitch(t, tt, "TUN 模式").Description; d == "" || d != said {
+					t.Errorf("the switch was described as %q, not %q", said, d)
+				}
+			})
 		}
 	}
 }

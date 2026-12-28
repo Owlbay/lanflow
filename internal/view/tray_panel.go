@@ -54,6 +54,7 @@ type trayPanel struct {
 
 	tunAsk   *trayAsk // TUN's helper is asked about
 	focusTUN bool     // the question is over: its switch has the focus again
+	tunQuiet bool     // and shows no tooltip for now
 	moreOpen bool     // the menu of ⋯
 	moreCmds bool     // it lists the terminal commands
 	moreSwap bool     // open it anew, with the other list
