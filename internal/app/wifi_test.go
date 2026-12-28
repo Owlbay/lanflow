@@ -420,6 +420,35 @@ func TestFirstRulesAreForTheNextNetwork(t *testing.T) {
 	}
 }
 
+// TestFirstRulesBesideALook: a look at the network that comes while the first
+// rules are being saved finds them new too, and only notes the network.
+func TestFirstRulesBesideALook(t *testing.T) {
+	h, _ := permHarness(t, perm.Allowed)
+	onWiFi(h, "Office")
+	office, home := officeSub(t, h)
+	looked := make(chan struct{})
+	var once sync.Once
+	off := h.s.OnChange(func(tp Topic) {
+		if tp != TopicSettings { // told as soon as the rules are there
+			return
+		}
+		once.Do(func() {
+			go func() { // it would wait for the save to switch
+				defer close(looked)
+				h.s.wifiCheck()
+			}()
+			noted(t, h, "Office")
+		})
+	})
+	defer off()
+	save(t, h, func(s *model.Settings) { s.SSIDDefaultSub = office })
+	<-looked
+	h.s.recheck()
+	if !using(h, home)() {
+		t.Fatal("switched at once")
+	}
+}
+
 // TestFirstRulesApplyOnceAllowed: without the permission the settings say that
 // the first rules do nothing, though nothing prompts and nothing is 待授权;
 // once it is given they apply to the network the machine is on.
