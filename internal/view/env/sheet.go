@@ -6,6 +6,7 @@ package env
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -455,16 +456,23 @@ func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 		p.Width(width)
 		// A long title in large text would push the buttons out: it scrolls too.
 		whole := stacks(c) || lowOnSide(c)
-		title, body := o.Title, o.Body
+		title, body, parted := o.Title, o.Body, ""
 		if o.Name != "" {
 			name := o.Name
 			if !whole {
 				size, weight := TextStyle(c, TextDialog)
-				_, line := c.MeasureText(0, ui.Span{Text: "A", Size: size, Weight: weight})
-				name = CutMiddle(name, func(n string) bool {
+				_, line := c.MeasureText(0, ui.Span{Text: fmt.Sprintf(o.Title, "A"), Size: size, Weight: weight})
+				fits := func(n string) bool {
 					_, h := c.MeasureText(width-2*s.DialogPad-2, ui.Span{Text: fmt.Sprintf(o.Title, n), Size: size, Weight: weight})
 					return h < 2.5*line
-				})
+				}
+				// A name of parts, as com.example.app, is one word, which takes a
+				// line of its own though it may not need one.
+				if parts := strings.ReplaceAll(name, ".", ".\u200b"); parts != name && !fits(name) && fits(parts) {
+					parted = fmt.Sprintf(o.Title, parts)
+				} else {
+					name = CutMiddle(name, fits)
+				}
 			}
 			title = fmt.Sprintf(o.Title, name)
 			if name != o.Name {
@@ -482,7 +490,7 @@ func Alert(c *ui.Context, open *bool, o AlertOptions) (ok bool) {
 			if whole {
 				top = s.DialogPadTop
 			} else {
-				dialogHead(c, f, headOptions{title: title, tight: true})
+				dialogHead(c, f, headOptions{title: title, parted: parted, tight: true})
 			}
 			if whole || body != "" {
 				dialogScroll(c).Gap(gap).Padding(top, s.DialogPad, dialogEdge, s.DialogPad).Children(func() {

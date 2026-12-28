@@ -5,6 +5,7 @@ package env
 // its end, what lies between, and the buttons at the bottom.
 
 import (
+	"cmp"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -165,6 +166,7 @@ func (b headButton) draw(c *ui.Context) ui.Element {
 // headOptions are what the row of a dialog's title has.
 type headOptions struct {
 	title, sub string
+	parted     string // title with places in it to go on in the next line, where it needs them
 	icon       func()
 	back       func() // an arrow before the title
 	pull       bool   // a sheet's, with a handle
@@ -263,7 +265,10 @@ func dialogHead(c *ui.Context, f *dialogFrame, o headOptions) ui.Element {
 				if o.bare {
 					return
 				}
-				t := Text(c, TextDialog, o.title).Role(ui.RoleHeading).Level(1)
+				t := Text(c, TextDialog, cmp.Or(o.parted, o.title)).Role(ui.RoleHeading).Level(1)
+				if o.parted != "" {
+					t.Label(o.title)
+				}
 				switch {
 				case o.beside != nil:
 					t.SingleLine()

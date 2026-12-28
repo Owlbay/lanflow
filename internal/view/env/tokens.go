@@ -553,7 +553,7 @@ func CutMiddle(s string, fits func(string) bool) string {
 	cut := func(keep int) string {
 		return strings.TrimSpace(string(runes[:at[keep/2]])) + "…" + strings.TrimSpace(string(runes[at[n-(keep+1)/2]:]))
 	}
-	return cut(sort.Search(n, func(i int) bool { return !fits(cut(i + 1)) }))
+	return cut(sort.Search(n-1, func(i int) bool { return !fits(cut(i + 1)) }))
 }
 
 // FitText is the size at which each of pieces, texts asked for at size, is one

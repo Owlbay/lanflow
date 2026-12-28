@@ -254,11 +254,13 @@ func TestNewRootSaysPassword(t *testing.T) {
 	}
 }
 
-// A program's name is whole in the title where that takes two lines at most; else
-// it is cut there, and whole in the body. Enlarged text scrolls the title, which
+// A program's name is whole in the title where that takes two lines at most, of
+// which the first may end after one of its points; else it is cut there, and whole
+// in the body. Enlarged text scrolls the title, which
 // then has it whole.
 func TestAppNameTitle(t *testing.T) {
 	const google = "com.google.android.googlequicksearchbox"
+	const long = "com.example.internationalbusiness.android.enterprisemessaging.notificationservice"
 	for _, x := range []struct {
 		name  string
 		phone bool
@@ -268,9 +270,11 @@ func TestAppNameTitle(t *testing.T) {
 		{"com.apple.WebKit.Networking", false, 1, false},
 		{"Google Chrome Helper (Renderer)", false, 1, false},
 		{google, false, 1, false},
-		{google, true, 1, true},
+		{google, true, 1, false},
+		{long, true, 1, true},
 		{"nsurlsessiond", true, 1, false},
 		{google, true, 2, false},
+		{long, true, 2, false},
 	} {
 		var s *Shell
 		var tt *ui.Tester
@@ -298,10 +302,13 @@ func TestAppNameTitle(t *testing.T) {
 		for _, e := range in {
 			if e.text != "" {
 				texts = append(texts, e.text)
-				if e.text == panel.label && e.cut {
+				if strings.ReplaceAll(e.text, "\u200b", "") == panel.label && e.cut {
 					t.Errorf("%+v: the title is cut off", x)
 				}
 			}
+		}
+		if h, ok := tt.AccessByRole(ui.RoleHeading, panel.label); !ok {
+			t.Errorf("%+v: no title %q for a screen reader: %+v", x, panel.label, h)
 		}
 		whole := panel.label == "解密程序 "+x.name+"？"
 		if whole == x.cut || x.cut && !strings.Contains(panel.label, "…") {

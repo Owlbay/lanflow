@@ -113,6 +113,11 @@ func TestCutMiddle(t *testing.T) {
 			t.Errorf("%q in %d is %q, want %q", x.s, x.n, got, x.want)
 		}
 	}
+	// Where the … alone makes room, as for a line to end after it, it is not put
+	// in for nothing.
+	if got := env.CutMiddle("abc.def", func(s string) bool { return s != "abc.def" }); got != "abc…def" {
+		t.Errorf("nothing is left out of %q", got)
+	}
 	// In any room.
 	for n := 1; n < 13; n++ {
 		got := env.CutMiddle(flags, upTo(n))
