@@ -340,8 +340,9 @@ type phoneTabItem struct {
 	Label, Icon string
 	// Badge is a mark on the icon, and Note what it means, for screen readers.
 	Badge, Note string
-	// Dot is a dot in place of the Badge: red for what waits for the user,
-	// in the accent color for what is new.
+	// Dot is a dot in place of the Badge: orange while HTTPS decryption runs,
+	// as in a tablet's sidebar, red for what waits for the user, in the accent
+	// color for what is new.
 	Dot phoneDot
 }
 
@@ -349,6 +350,7 @@ type phoneDot uint8
 
 const (
 	dotNone phoneDot = iota
+	dotDecrypting
 	dotPending
 	dotUnread
 )
@@ -367,7 +369,7 @@ func (s *Shell) phoneButtons() []phoneTabItem {
 		case s.sbCap.Enabled:
 			// HTTPS decryption runs (docs/capture.md §7.2): the safety notice
 			// goes before a new version's.
-			items[i].Badge, items[i].Note = "•", i18n.T("解密中")
+			items[i].Dot, items[i].Note = dotDecrypting, i18n.T("解密中")
 		case len(msgs.Pending) > 0:
 			items[i].Dot, items[i].Note = dotPending, pendingText(msgs)
 		case v != "":
@@ -446,7 +448,10 @@ func (s *Shell) phoneBottomBar(c *ui.Context) {
 					}
 					if b.Dot != dotNone {
 						color := k.BadFill
-						if b.Dot == dotUnread {
+						switch b.Dot {
+						case dotDecrypting:
+							color = k.Warn
+						case dotUnread:
 							color = k.Accent
 						}
 						ui.Box(c).Size(unreadDot, unreadDot).Absolute().Top(-1).Left(env.TabIcon - 2).Radius(env.RadiusFull).Background(color)

@@ -264,8 +264,11 @@ func TestPhoneBarBadge(t *testing.T) {
 	}
 	tt.Frame()
 	tab, ok := tt.AccessByRole(ui.RoleTab, i18n.T("更多"))
-	r, shown := tt.Find("•")
-	if !ok || !shown || tab.Description != i18n.T("解密中") || r.X < tab.Bounds.X || r.X+r.W > tab.Bounds.X+tab.Bounds.W {
-		t.Fatalf("更多 %+v, its mark %+v %v", tab, r, shown)
+	if !ok || tab.Description != i18n.T("解密中") {
+		t.Fatalf("更多 %+v", tab)
+	}
+	// A round dot, not a letter in a badge.
+	if r := box(tt, tab.Bounds, orange); !near(r.W, unreadDot) || !near(r.H, unreadDot) {
+		t.Errorf("its mark is %+v", r)
 	}
 }
