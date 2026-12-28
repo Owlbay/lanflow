@@ -912,16 +912,27 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	return true
 }
 
-// ProxyProviders returns the proxy-providers with their busy flags.
+// ownProvider reports whether p is none of the user's: the core lists as
+// "Compatible" the configuration itself, under its reserved name, and what
+// Lanflow's hidden group has (docs/exit-map.md §3.2).
+func ownProvider(p model.ProxyProvider) bool {
+	return strings.EqualFold(p.VehicleType, "Compatible") && (p.Name == "default" || p.Name == probeGroup)
+}
+
+// ProxyProviders returns the proxy-providers with their busy flags, without
+// ownProvider's.
 func (s *Service) ProxyProviders() []model.ProxyProvider {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	out := make([]model.ProxyProvider, len(s.state.pprovs))
-	for i, p := range s.state.pprovs {
+	out := make([]model.ProxyProvider, 0, len(s.state.pprovs))
+	for _, p := range s.state.pprovs {
+		if ownProvider(p) {
+			continue
+		}
 		p.Proxies = append([]string(nil), p.Proxies...)
 		p.Updating = s.state.pprovBusy[p.Name] == "update"
 		p.Checking = s.state.pprovBusy[p.Name] == "check"
-		out[i] = p
+		out = append(out, p)
 	}
 	return out
 }

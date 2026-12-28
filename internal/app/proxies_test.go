@@ -177,6 +177,30 @@ func TestProxyProviders(t *testing.T) {
 	}
 }
 
+// TestOwnProvidersHidden: what the core lists as providers for the
+// configuration itself and for Lanflow's hidden group is not among the user's;
+// a group with nodes of its own is (配置内).
+func TestOwnProvidersHidden(t *testing.T) {
+	h := newHarness(t, func(h *harness) {
+		h.ctrl.pprovs = map[string]controller.ProxyProvider{
+			"机场":       {Name: "机场", VehicleType: "HTTP"},
+			"default":  {Name: "default", VehicleType: "Compatible", Proxies: []controller.Proxy{{Name: "香港 01"}}},
+			probeGroup: {Name: probeGroup, VehicleType: "Compatible", Proxies: []controller.Proxy{{Name: "香港 01"}}},
+			"节点选择":     {Name: "节点选择", VehicleType: "Compatible", Proxies: []controller.Proxy{{Name: "香港 01"}}},
+		}
+	})
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, p := range h.s.ProxyProviders() {
+		names = append(names, p.Name)
+	}
+	if want := []string{"机场", "节点选择"}; !slices.Equal(names, want) {
+		t.Errorf("providers %q, want %q", names, want)
+	}
+}
+
 // TestUIStatePersists checks the expanded-group state survives a restart
 // (docs/design.md §5.2 展开状态) without touching the rest of the settings.
 func TestUIStatePersists(t *testing.T) {
