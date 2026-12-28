@@ -46,6 +46,9 @@ func noteControl(c *ui.Context, el ui.Element) ui.Element {
 	if el.FocusVisible() {
 		*noteKeyed(c) = true
 	}
+	if FormOf(c) != FormDesktop {
+		el.KeepFocus() // the keyboard's going would move it from under the finger
+	}
 	return el
 }
 

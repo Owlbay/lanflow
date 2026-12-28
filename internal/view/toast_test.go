@@ -666,6 +666,78 @@ func TestNoteWaits(t *testing.T) {
 	}
 }
 
+// TestNoteKeepsKeyboard: a finger on a notification's button or × leaves the
+// keyboard up: as it went, the notification would move from under the finger.
+func TestNoteKeepsKeyboard(t *testing.T) {
+	for _, tablet := range []bool{false, true} {
+		for _, name := range []string{"重试", i18n.T("关闭"), i18n.T("撤销|删除"), i18n.Tf("另有 %d 条", 1)} {
+			_, s, tt := newPhoneSketch(t)
+			foot, search := float32(336), i18n.T("搜索")
+			if tablet {
+				_, s, tt = newTabletSketch(t, 820, 1180)
+				foot, search = 420, i18n.T("搜索节点")
+			}
+			s.navigate(env.Proxies, "")
+			pass(tt, time.Second)
+			click(t, tt, search)
+			pass(tt, time.Second)
+			typing := func() bool {
+				a, ok := focused(tt)
+				return ok && a.Role == ui.RoleTextField
+			}
+			if !typing() {
+				t.Fatalf("tablet %v: the search does not take the focus: %q", tablet, tt.Texts())
+			}
+			keyboard := func() {
+				if typing() {
+					tt.SetInsets(24, 0, foot, 0)
+				} else {
+					tt.SetInsets(24, 0, 20, 0)
+				}
+				pass(tt, 100*time.Millisecond)
+			}
+			keyboard()
+			retried, opened := false, false
+			s.openMessages = func() { opened = true }
+			n := failure("失败了")
+			n.OnAction = func() { retried = true }
+			showNote(s, tt, failure("先前失败"))
+			showNote(s, tt, n)
+			if name == i18n.T("撤销|删除") {
+				s.env.Undoable(deletionOf("A", nil).Undo)
+				settleToast(tt)
+			}
+			a, ok := tt.AccessByRole(ui.RoleButton, name)
+			if !ok {
+				if !tablet && name == i18n.Tf("另有 %d 条", 1) {
+					continue // a compact card has no room for it
+				}
+				t.Fatalf("tablet %v: no %q: %q", tablet, name, tt.Texts())
+			}
+			x, y := a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2
+			tt.FingerDown(x, y)
+			keyboard()
+			tt.FingerUp(x, y)
+			pass(tt, time.Second)
+			settleToast(tt)
+			done := false
+			switch name {
+			case "重试":
+				done = retried
+			case i18n.T("关闭"):
+				done = !tt.HasText("失败了")
+			case i18n.T("撤销|删除"):
+				done = !tt.HasText("已删除「A」")
+			default:
+				done = opened
+			}
+			if !done {
+				t.Errorf("tablet %v: the first tap on %q does nothing", tablet, name)
+			}
+		}
+	}
+}
+
 // TestNoticeWithdrawn: a notice that holds no longer takes its card along, one
 // that waits as well, and no other.
 func TestNoticeWithdrawn(t *testing.T) {
