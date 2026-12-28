@@ -742,7 +742,7 @@ func TestNoteDesktopDialog(t *testing.T) {
 	_, s, tt := newSketch(t)
 	s.navigate(env.Proxies, "")
 	tell(s, tt, downNotice())
-	s.showDetail("全文")
+	s.showDetail("", "全文")
 	pass(tt, time.Second)
 	if !tt.HasText("连接已中断") {
 		t.Errorf("the card goes as a dialog opens: %q", tt.Texts())
