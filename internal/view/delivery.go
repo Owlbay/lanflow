@@ -13,6 +13,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/platform/notify"
 	"lanflow/internal/platform/perm"
+	"lanflow/internal/view/env"
 )
 
 // Where the service's notices are told (specs/notifications §1): in the window
@@ -478,6 +479,7 @@ func (s *Shell) OpenLink(link string) {
 // iOS the first one asks for the permission when nobody has yet: only delivery
 // calls it, once the permission is given.
 func systemShow(n sysNote) error {
+	n.Title, n.Body = env.Shown(n.Title), env.Shown(n.Body) // its font is the one text has here
 	if done, err := nativeShow(n); done {
 		return err
 	}

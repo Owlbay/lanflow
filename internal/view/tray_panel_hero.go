@@ -24,11 +24,15 @@ const (
 	trayHeroGap     = 8
 )
 
-// trayCountry returns the ISO country code of a node name, or "" for direct,
+// trayCountry returns the ISO country code of the node pr, as the page 代理 has
+// it: where its exit was measured, else what its name says; "" for direct,
 // reject, or unrecognized nodes.
-func trayCountry(name, raw string, direct bool) string {
+func trayCountry(name, raw string, pr model.Proxy, direct bool) string {
 	if direct || raw == "" || raw == "DIRECT" || raw == "REJECT" {
 		return ""
+	}
+	if pr.ExitCountry != "" {
+		return pr.ExitCountry
 	}
 	if at, ok := geo.FromName(name); ok {
 		return at.Country
@@ -129,7 +133,7 @@ func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnaps
 				ui.Row(c).Center().Size(trayHeroFlag, trayHeroFlag).Shrink(0).Radius(env.RadiusFull).Background(tk.Track).AccessHidden(true).
 					Children(func() { ui.Icon(c, env.Icon("conns")).Size(12, 12).TextColor(ink) })
 			}
-		} else if code := trayCountry(name, node, false); env.HasFlag(code) {
+		} else if code := trayCountry(name, node, px.Proxies[node], false); env.HasFlag(code) {
 			room -= trayHeroFlag + trayHeroGap
 			badge = func() {
 				box := ui.Box(c).Size(trayHeroFlag, trayHeroFlag).Shrink(0).AccessHidden(true)
@@ -144,15 +148,15 @@ func (p *trayPanel) heroNode(c *ui.Context, st model.Status, px model.ProxySnaps
 		if badge != nil {
 			ui.Row(c).Gap(trayHeroGap).AlignItems(ui.Center).MaxWidthPercent(100).Children(func() {
 				badge()
-				p.heroName(c, name, room).TextColor(tk.Muted).Tooltip(name)
+				p.heroName(c, name, room).TextColor(tk.Muted).Tooltip(env.Shown(name))
 			})
 			return
 		}
-		p.heroName(c, name, room).TextColor(tk.Muted).Tooltip(name)
+		p.heroName(c, name, room).TextColor(tk.Muted).Tooltip(env.Shown(name))
 		return
 	}
 	el := ui.ButtonBase(c.Key("node")).AlignSelf(ui.Start).MaxWidthPercent(100).Radius(s.FieldRadius).Cursor(ui.CursorPointer).
-		Label(i18n.Tf("当前节点，%s", name)).Tooltip(name)
+		Label(i18n.Tf("当前节点，%s", name)).Tooltip(env.Shown(name))
 	switch d := px.Proxies[node].Delay; {
 	case st.Mode == model.ModeDirect || d == 0:
 	case d < 0:

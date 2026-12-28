@@ -20,3 +20,15 @@ func AsAndroid(on bool, fn func()) {
 	android = on
 	fn()
 }
+
+// WithoutFlags is Shown on a system that draws the flags draws tells.
+func WithoutFlags(s string, draws func(flag string) bool) string { return withoutFlags(s, draws) }
+
+// ShownMost is how many texts Shown keeps at most, ShownKept how many it does.
+const ShownMost = shownMost
+
+func ShownKept() int {
+	shownMu.Lock()
+	defer shownMu.Unlock()
+	return len(shown)
+}

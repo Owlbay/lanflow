@@ -501,3 +501,34 @@ func TestWebDAVCorruptEncryptedBackupRejected(t *testing.T) {
 		t.Fatalf("corrupt .enc: got %v, want ErrBackupCorrupt", err)
 	}
 }
+
+// TestBackupTellsUnlocked: who hears that a backup begins can look at the
+// settings and at the backup at once, while others take the locks of both.
+func TestBackupTellsUnlocked(t *testing.T) {
+	h := newHarness(t, nil)
+	heard := make(chan bool, 1)
+	defer h.s.OnChange(func(tp Topic) {
+		if tp == TopicSettings {
+			st := feat2(h.s)
+			free := st.mu.TryLock()
+			if free {
+				st.mu.Unlock()
+			}
+			select {
+			case heard <- free:
+			default:
+			}
+		}
+	})()
+	end, ok := h.s.webdavBegin()
+	if !ok {
+		t.Fatal("busy")
+	}
+	defer end()
+	if _, again := h.s.webdavBegin(); again {
+		t.Error("two at once")
+	}
+	if !<-heard {
+		t.Error("told with the lock held")
+	}
+}

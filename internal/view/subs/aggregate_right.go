@@ -164,7 +164,7 @@ func (p *Page) aggGraph(c *ui.Context) {
 			}
 			head.Children(func() {
 				ui.Box(c).TextColor(t.Muted).Shrink(0).Rotate(90 * cb.Progress()).Children(func() { k.Icon(c, "chevron", env.Sizes(c).IconInline) })
-				env.OneLine(c, env.Text(c, env.TextBodyStrong, g.Name)).Shrink(1).MinWidth(0).Tooltip(g.Name)
+				env.OneLine(c, env.Text(c, env.TextBodyStrong, g.Name)).Shrink(1).MinWidth(0).Tooltip(env.Shown(g.Name))
 			})
 			about := ui.Column(c).Gap(1).AlignItems(ui.End).Shrink(0)
 			if large { // both lines under the start of the name
@@ -173,7 +173,7 @@ func (p *Page) aggGraph(c *ui.Context) {
 			about.Children(func() {
 				env.OneLine(c, env.Text(c, env.TextCaption, i18n.Tn(g.Members, "%s · %d 成员", typeLabel(g.Type), g.Members)))
 				defText := i18n.Tf("默认：%s", memberLabel(g.Default))
-				def := env.NodeName(c, aggNote(c, defText)).MinWidth(0).Tooltip(defText)
+				def := env.NodeName(c, aggNote(c, defText)).MinWidth(0).Tooltip(env.Shown(defText))
 				if !large {
 					def.MaxWidth(160)
 				}
@@ -322,7 +322,7 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 							}
 						})
 					}
-					env.NodeName(c, env.Text(c, env.TextBody, name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Tooltip(name)
+					env.NodeName(c, env.Text(c, env.TextBody, name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Tooltip(env.Shown(name))
 					if typ != "" {
 						kind := "gray"
 						if m.Kind != model.AggMemberNode {

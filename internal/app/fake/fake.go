@@ -394,6 +394,9 @@ func (f *Fake) Proxies() model.ProxySnapshot {
 	s.Groups = append([]model.ProxyGroup(nil), f.px.Groups...)
 	s.Proxies = make(map[string]model.Proxy, len(f.px.Proxies))
 	for k, v := range f.px.Proxies {
+		if e := exitOf(k); e.Source == model.LocateProbe {
+			v.ExitCountry = e.Place.Country
+		}
 		s.Proxies[k] = v
 	}
 	s.TestDone, s.TestTotal = f.testDone, f.testTotal

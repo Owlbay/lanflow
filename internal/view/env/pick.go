@@ -19,7 +19,7 @@ import (
 type PickItem struct {
 	Value string // what choosing it gives; Label if empty
 	Label string
-	Code  string // a region's code in a tile before it, which a search finds too
+	Code  string // a country's code, for its flag before it, or a tile with the code; a search finds it too
 	Note  string // at its end: a node's delay
 	Tone  string // the color of Note (ToneOf); gray if empty
 }
@@ -636,7 +636,7 @@ func (st *picking) row(c *ui.Context, it *PickItem, i int, float bool) ui.Elemen
 		}
 	})
 	return row.Children(func() {
-		if it.Code != "" {
+		if it.Code != "" && !Flag(c, it.Code, tileSize) {
 			ground := k.FloatTrack
 			if !float {
 				ground = k.SunkTrack

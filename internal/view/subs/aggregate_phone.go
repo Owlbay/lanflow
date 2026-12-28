@@ -229,7 +229,7 @@ func phoneRow(c *ui.Context, label string, value *string, placeholder string) ui
 // name, what fn adds, and the ⋯ with menu.
 func (p *Page) phoneTitleRow(c *ui.Context, title string, on bool, fn func(), menu func(m *ui.Menu)) {
 	env.RowOf(c, "title").Children(func() {
-		name := env.OneLine(c, env.Text(c, env.TextSection, title)).Grow(1).Shrink(1).MinWidth(0).Tooltip(title)
+		name := env.OneLine(c, env.Text(c, env.TextSection, title)).Grow(1).Shrink(1).MinWidth(0).Tooltip(env.Shown(title))
 		if !on {
 			name.TextColor(env.Tokens(c).Muted)
 		}

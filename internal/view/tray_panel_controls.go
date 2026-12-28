@@ -371,7 +371,7 @@ func (p *trayPanel) subscriptionButton(c *ui.Context, subs []model.Subscription,
 		}
 	}
 	btn := env.Button(c.Key("tray-sub"), env.Btn{Kind: env.Plain, Icon: "subs", Label: name, Chevron: true, Cut: true}).
-		Label(i18n.T("切换订阅")).Value(name).Tooltip(name).Shrink(1).MinWidth(0).MaxWidth(170)
+		Label(i18n.T("切换订阅")).Value(name).Tooltip(env.Shown(name)).Shrink(1).MinWidth(0).MaxWidth(170)
 	env.Menu(c, btn, func(m *ui.Menu) {
 		for _, sub := range subs {
 			id, name := sub.ID, sub.Name

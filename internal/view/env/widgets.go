@@ -12,6 +12,7 @@ import (
 	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/platform/emoji"
 )
 
 // Small helpers several pages share.
@@ -25,9 +26,10 @@ func Dash(s string) string {
 }
 
 // FlagPrefix returns the flag of a country code followed by a space, or
-// "" for an unknown code, to put before a place's name.
+// "" for an unknown code or a flag the system has no picture of, to put
+// before a place's name.
 func FlagPrefix(cc string) string {
-	if f := geo.Flag(cc); f != "" {
+	if f := geo.Flag(cc); f != "" && emoji.Draws(f) {
 		return f + " "
 	}
 	return ""
@@ -70,6 +72,7 @@ func ModeName(m model.Mode) string {
 // Highlight draws text in color with the case-insensitive matches of q
 // marked, for the rows a search filters.
 func Highlight(c *ui.Context, text, q string, color ui.Color) ui.Element {
+	text = Shown(text)
 	if q == "" {
 		return ui.Text(c, text).TextColor(color)
 	}

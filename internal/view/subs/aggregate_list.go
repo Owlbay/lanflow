@@ -214,7 +214,7 @@ func (p *Page) aggCardBody(c *ui.Context, s model.Subscription, switching string
 	k := env.Tokens(c)
 	sm := p.aggSum[s.ID] // nothing until it is read
 	p.phoneHead(c, s, switching, func() {
-		env.OneLine(c, env.Text(c, env.TextBodyStrong, s.Name)).MinWidth(0).Tooltip(s.Name)
+		env.OneLine(c, env.Text(c, env.TextBodyStrong, s.Name)).MinWidth(0).Tooltip(env.Shown(s.Name))
 		var parts []string
 		if sm.nodes > 0 {
 			parts = append(parts, i18n.Tf("%d 个节点", sm.nodes))
@@ -253,7 +253,7 @@ func (p *Page) aggCardBody(c *ui.Context, s model.Subscription, switching string
 			}
 		}
 		all := strings.Join(names, i18n.T("、"))
-		env.OneLine(c, env.Text(c, env.TextCaption, all)).TextColor(k.Muted).Grow(1).Shrink(1).MinWidth(0).Tooltip(all)
+		env.OneLine(c, env.Text(c, env.TextCaption, all)).TextColor(k.Muted).Grow(1).Shrink(1).MinWidth(0).Tooltip(env.Shown(all))
 		when := ""
 		if !s.UpdatedAt.IsZero() {
 			when = env.FmtAgo(s.UpdatedAt)

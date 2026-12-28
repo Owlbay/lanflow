@@ -172,7 +172,7 @@ const (
 func NoteText(c *ui.Context, w NoteWords) (cut, cutTitle bool) {
 	k := Tokens(c)
 	ui.Column(c).Grow(1).Shrink(1).MinWidth(0).Gap(NoteTitleGap).Children(func() {
-		spans := []ui.Span{{Text: w.Title}}
+		spans := []ui.Span{{Text: Shown(w.Title)}}
 		if w.Count > 1 {
 			spans = append(spans, ui.Span{Text: " ×" + strconv.Itoa(w.Count), Weight: 400, Color: k.Muted})
 		}

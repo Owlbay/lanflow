@@ -111,7 +111,7 @@ func (p *Page) provider(c *ui.Context, pv model.ProxyProvider, px model.ProxySna
 		ui.Row(c).AlignItems(ui.Center).Children(func() {
 			name := env.OneLine(c, env.Text(c, env.TextBodyStrong, pv.Name)).Grow(1).Shrink(1).MinWidth(0)
 			if name.Truncated() {
-				name.Tooltip(pv.Name)
+				name.Tooltip(env.Shown(pv.Name))
 			}
 			up := env.Button(c.Key("up"), env.Btn{Kind: env.Plain, Icon: "refresh", IconOnly: true, Label: i18n.Tf("更新 %s", pv.Name),
 				Busy: pv.Updating, Disabled: !canUpdate(pv) || pv.Updating,

@@ -674,12 +674,12 @@ func TestWebDAVPasswordNoLongerDue(t *testing.T) {
 				t.Fatal(err)
 			}
 			reopenAs(t, b)
+			if pw, _ := b.s.loadPassword(); pw != c.want { // step does not wait for it to be read
+				t.Errorf("B has %q", pw)
+			}
 			for range 2 {
 				step(b)
 				markDirty(b)
-			}
-			if pw, _ := b.s.loadPassword(); pw != c.want {
-				t.Errorf("B has %q", pw)
 			}
 			if pw := filePassword(t, b, dir); pw != c.want {
 				t.Errorf("the file has %q", pw)
@@ -1364,6 +1364,44 @@ func TestEnteredPasswordKept(t *testing.T) {
 			b.s.WebDAVInfo()
 			everywhere(t, a, b, dir, "dav-entered")
 		})
+	}
+}
+
+// refusedOnce refuses the first read of the WebDAV password, once end is closed.
+type refusedOnce struct {
+	SecretStore
+	begun, end chan struct{}
+	reads      atomic.Int32
+}
+
+func (r *refusedOnce) Get(key string) ([]byte, error) {
+	if key == webdavSecretKey && r.reads.Add(1) == 1 {
+		close(r.begun)
+		<-r.end
+		return nil, errNoSecret
+	}
+	return r.SecretStore.Get(key)
+}
+
+// TestAllowedDuringRead: the keychain is allowed while a read is under way that
+// was refused before. That does not count as a new failure: it is read again.
+func TestAllowedDuringRead(t *testing.T) {
+	t.Parallel()
+	h, ks, _ := syncHarness(t)
+	if err := ks.Set(webdavSecretKey, []byte("dav")); err != nil {
+		t.Fatal(err)
+	}
+	r := &refusedOnce{SecretStore: ks, begun: make(chan struct{}), end: make(chan struct{})}
+	h.s.cs.secrets = r
+	h.s.WebDAVInfo() // reads it in the background
+	<-r.begun
+	h.s.retrySecrets()
+	close(r.end)
+	if pw, err := h.s.loadPassword(); pw != "dav" {
+		t.Errorf("%q, %v", pw, err)
+	}
+	if n := r.reads.Load(); n != 2 {
+		t.Errorf("read %d times", n)
 	}
 }
 

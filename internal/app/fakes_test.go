@@ -732,6 +732,7 @@ type fakeLoc struct {
 	known     map[string]model.EndpointInfo
 	recordErr error
 	note      string // the PathNote of Analyze
+	countries map[string]string
 }
 
 func (l *fakeLoc) Guess(node string) model.ExitInfo {
@@ -740,6 +741,13 @@ func (l *fakeLoc) Guess(node string) model.ExitInfo {
 		return model.ExitInfo{Node: node, Place: &p, Source: model.LocateName}
 	}
 	return model.ExitInfo{Node: node, Source: model.LocateUnknown}
+}
+func (l *fakeLoc) Countries() map[string]string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	out := map[string]string{}
+	maps.Copy(out, l.countries)
+	return out
 }
 func (l *fakeLoc) Probe(ctx context.Context, sel locate.SelectFunc, _ int, node string) (model.ExitInfo, error) {
 	l.mu.Lock()

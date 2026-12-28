@@ -100,7 +100,7 @@ func (p *Page) routeRow(c *ui.Context, rt route, node model.Proxy, name string) 
 			ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 				title := env.NodeName(c, env.Text(c, env.TextBodyStrong, name)).Shrink(1)
 				if name != rt.Node || title.Truncated() {
-					title.Tooltip(rt.Node)
+					title.Tooltip(env.Shown(rt.Node))
 				}
 				ui.Box(c).Size(6, 6).Shrink(0).Radius(env.RadiusFull).Background(routeColor(rt, t))
 				// A measured place is as it should be, and says nothing.

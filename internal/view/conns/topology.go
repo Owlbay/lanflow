@@ -207,10 +207,10 @@ func (p *Page) topology(c *ui.Context, active, closed []model.Connection) {
 					p.showInList(n.Filter)
 				}
 			}
-			m.Tooltip(tip)
+			m.Tooltip(env.Shown(tip))
 		case li >= 0:
 			l := g.Links[li]
-			m.Tooltip(g.Nodes[l.From].Label + " → " + g.Nodes[l.To].Label + " · " + topoStats(l.Count, l.UpSpeed, l.DownSpeed, l.Upload+l.Download))
+			m.Tooltip(env.Shown(g.Nodes[l.From].Label + " → " + g.Nodes[l.To].Label + " · " + topoStats(l.Count, l.UpSpeed, l.DownSpeed, l.Upload+l.Download)))
 		}
 	}
 	// The widths ease in the paint, from the frame's time: an animation
@@ -540,6 +540,7 @@ type elideKey struct {
 // the node names, which stay while their widths change little. A proxy's name
 // loses its middle, any other its end.
 func (tp *topology) elided(pt *ui.Painter, s string, maxW, size float32, weight int, middle bool) string {
+	s = env.Shown(s)
 	key := elideKey{s, int(maxW), int(size), weight, middle}
 	if v, ok := tp.elide[key]; ok {
 		return v

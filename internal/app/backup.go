@@ -706,12 +706,13 @@ var errWebDAVUnconfirmed = i18n.Error("WebDAV 服务器地址是通过配置同�
 func (s *Service) webdavBegin() (func(), bool) {
 	st := feat2(s)
 	st.mu.Lock()
-	defer st.mu.Unlock()
-	if st.busy {
+	was := st.busy
+	st.busy = true
+	st.mu.Unlock()
+	if was {
 		return nil, false
 	}
-	st.busy = true
-	s.em.emit(TopicSettings)
+	s.em.emit(TopicSettings) // with mu free: who hears of it looks at the state
 	return func() {
 		st.mu.Lock()
 		st.busy = false

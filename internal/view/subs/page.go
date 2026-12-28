@@ -495,7 +495,7 @@ func (p *Page) currentMark(c *ui.Context, s model.Subscription, switching string
 // names is a subscription's name, over where it is from when not a link.
 func names(c *ui.Context, s model.Subscription) {
 	ui.Column(c).Gap(2).Shrink(1).MinWidth(0).Children(func() {
-		env.OneLine(c, env.Text(c, env.TextBodyStrong, s.Name)).MinWidth(0).Tooltip(s.Name)
+		env.OneLine(c, env.Text(c, env.TextBodyStrong, s.Name)).MinWidth(0).Tooltip(env.Shown(s.Name))
 		from := ""
 		switch s.Source {
 		case "file":

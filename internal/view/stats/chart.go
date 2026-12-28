@@ -358,7 +358,7 @@ func (p *Page) legend(c *ui.Context, pal *routePalette, series []model.StatsPoin
 		if total > 0 {
 			share = float64(val) / float64(total)
 		}
-		item := ui.Row(c.Key(seg.key)).Gap(6).AlignItems(ui.Center).MinWidth(0).Tooltip(name + " · " + value)
+		item := ui.Row(c.Key(seg.key)).Gap(6).AlignItems(ui.Center).MinWidth(0).Tooltip(env.Shown(name + " · " + value))
 		item.Children(func() {
 			dot := ui.Box(c).Size(8, 8).Shrink(0).Radius(env.RadiusFull).Background(seg.color)
 			if val <= 0 {

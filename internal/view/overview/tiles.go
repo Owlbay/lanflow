@@ -431,7 +431,7 @@ func (p *Page) subscriptionCard(c *ui.Context) {
 			ui.Row(c).Gap(6).GapY(2).Wrap().AlignItems(ui.Center).Children(func() {
 				name := env.Text(c, env.TextBodyStrong, cur.Name).SingleLine().Shrink(1).MinWidth(0)
 				if name.Truncated() {
-					name.Tooltip(cur.Name)
+					name.Tooltip(env.Shown(cur.Name))
 				}
 				if cur.LastError != "" {
 					env.Tag(c, i18n.T("更新失败"), "orange").Tooltip(cur.LastError)

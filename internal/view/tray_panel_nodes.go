@@ -9,7 +9,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -254,7 +253,7 @@ func (p *trayPanel) nodesHead(c *ui.Context, g model.ProxyGroup, several, direct
 				btn.Border(tk.OutlineWidth, tk.Outline)
 			}
 		default:
-			env.NodeName(c, env.Text(c, env.TextControl, name).SingleLine()).Tooltip(name).Padding(0, trayRowPad).Shrink(1).MinWidth(0)
+			env.NodeName(c, env.Text(c, env.TextControl, name).SingleLine()).Tooltip(env.Shown(name)).Padding(0, trayRowPad).Shrink(1).MinWidth(0)
 		}
 		note()
 		ui.Spacer(c)
@@ -336,9 +335,7 @@ func nodeRows(g model.ProxyGroup, from trayGroups, query string) []trayRow {
 		case n == "REJECT":
 			r.kindIcon = "close"
 		default:
-			if at, ok := geo.FromName(n); ok {
-				r.code = at.Country
-			}
+			r.code = trayCountry(n, n, from.Proxies[n], false)
 			r.kindIcon = "proxies"
 		}
 		if meta := trayNodeMeta(n, from.Proxies[n], group); meta != "" {
@@ -607,7 +604,7 @@ func (p *trayPanel) row(c *ui.Context, r *trayRow, choose func(r *trayRow)) ui.E
 			right = trayRowPad + 2 // as far in as the delays
 		}
 		main.Row().Grow(1).Shrink(1).Basis(0).MinWidth(0).FillHeight().Padding(0, right, 0, trayRowPad).Gap(trayRowPad).
-			Justify(ui.Start).AlignItems(ui.Center).Label(r.name).Value(r.says()).Tooltip(r.tip)
+			Justify(ui.Start).AlignItems(ui.Center).Label(r.name).Value(r.says()).Tooltip(env.Shown(r.tip))
 		main.Children(func() { p.rowText(c, r, el, choose != nil) })
 		if choose != nil && main.Clicked() {
 			p.keyed = false

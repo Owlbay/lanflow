@@ -6,8 +6,9 @@ import (
 )
 
 // feat2State is the in-memory state of the Wi-Fi rules and the WebDAV
-// backup (the Service's f2 field). Its mutex is independent of Service.mu
-// and, but for wifiMu, is never held across I/O.
+// backup (the Service's f2 field). Its mutex may be taken with Service.mu
+// held, never the other way round, and, but for wifiMu, is never held across
+// I/O.
 type feat2State struct {
 	mu sync.Mutex
 

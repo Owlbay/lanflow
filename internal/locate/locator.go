@@ -106,6 +106,19 @@ func (l *locator) cached(node string) (cacheEntry, bool) {
 	return e, true
 }
 
+func (l *locator) countries() map[string]string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.loadLocked()
+	out := make(map[string]string, len(l.cache))
+	for node, e := range l.cache {
+		if e.Place != nil && l.valid(e) {
+			out[node] = e.Place.Country
+		}
+	}
+	return out
+}
+
 func (l *locator) valid(e cacheEntry) bool {
 	if e.MeasuredAt.IsZero() {
 		return false

@@ -129,15 +129,12 @@ func (s *Service) wifiRulesSaved(old, in model.Settings) {
 	if old.SSIDDefaultSub == in.SSIDDefaultSub && reflect.DeepEqual(old.SSIDRules, in.SSIDRules) {
 		return
 	}
-	switch {
-	case !wifiRules(in):
-		s.keepWiFiSeen() // no longer
-	case !wifiRules(old):
-		s.setWiFiFirst(true)
+	if wifiRules(in) != wifiRules(old) {
+		s.keepWiFiSeen() // no longer, or that they are new (storeSettings)
 	}
 	s.goBackground(func() {
 		if wifiRules(in) && s.needPermission(perm.Location) != nil {
-			s.setWiFiFirst(false)
+			s.endWiFiFirst()
 		} else {
 			s.wifiCheck()
 		}
@@ -145,17 +142,21 @@ func (s *Service) wifiRulesSaved(old, in model.Settings) {
 	})
 }
 
-// setWiFiFirst has the rules, which are new, begin with the network after the
+// firstWiFi has the rules, which are new, begin with the network after the
 // one that is read next. Off again, they begin with that one: they waited for a
 // permission, or there is no network now.
-func (s *Service) setWiFiFirst(on bool) {
-	st := feat2(s)
+func (st *feat2State) firstWiFi(on bool) {
 	st.mu.Lock()
+	defer st.mu.Unlock()
 	if on {
 		st.wifiInit, st.lastSSID, st.wifiFormer = false, "", nil
 	}
 	st.wifiFirst = on
-	st.mu.Unlock()
+}
+
+// endWiFiFirst has rules that are new begin with the network that is read next.
+func (s *Service) endWiFiFirst() {
+	feat2(s).firstWiFi(false)
 	s.keepWiFiSeen()
 }
 
@@ -197,7 +198,7 @@ func (s *Service) wifiCheck() {
 		return
 	}
 	if needsVPN {
-		s.setWiFiFirst(false)
+		s.endWiFiFirst()
 		return
 	}
 	if err := s.Authorize(OnSchedule, perm.Location, Work{Name: "wifi"}); err != nil {
@@ -221,7 +222,7 @@ func (s *Service) wifiCheck() {
 		forget()
 		s.alog.Debugf("wifi: %v; subscription rules skipped", err)
 		if errors.Is(err, netinfo.ErrNoNetwork) && !s.wifiFirstFormer() {
-			s.setWiFiFirst(false)
+			s.endWiFiFirst()
 		}
 		return
 	}

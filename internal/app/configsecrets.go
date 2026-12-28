@@ -65,6 +65,7 @@ type secretSlot struct {
 	reading  chan struct{} // closed when the read in flight ends, nil when none
 	err      error         // why the last read failed
 	failedAt time.Time
+	again    bool // retrySecrets came during the read: a failure of that is out of date
 	lost     bool // value is "" because the key it was sealed with is gone (localsecrets.go)
 }
 
@@ -195,7 +196,7 @@ func (s *Service) readSecret(sl *secretSlot, retry bool) (string, error) {
 			return "", err
 		}
 		ch := make(chan struct{})
-		sl.reading = ch
+		sl.reading, sl.again = ch, false
 		sl.mu.Unlock()
 
 		value, kind, err := s.fetchSecret(sl)
@@ -205,7 +206,13 @@ func (s *Service) readSecret(sl *secretSlot, retry bool) (string, error) {
 		}
 
 		sl.mu.Lock()
-		sl.reading, sl.lost = nil, lost
+		sl.reading = nil
+		if sl.again && (err != nil || lost) {
+			sl.mu.Unlock()
+			close(ch)
+			continue
+		}
+		sl.lost = lost
 		if err == nil {
 			sl.value, sl.kind, sl.loaded, sl.err = value, kind, true, nil
 		} else {

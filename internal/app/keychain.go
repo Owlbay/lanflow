@@ -313,6 +313,7 @@ func (s *Service) sealStored(context.Context) error {
 func (s *Service) retrySecrets() {
 	for _, sl := range []*secretSlot{s.webdavSlot(), s.webdavBackupKeySlot(), s.tokenSlot(), s.tsKeySlot()} {
 		sl.mu.Lock()
+		sl.again = sl.reading != nil
 		if sl.err != nil || sl.lost {
 			sl.err, sl.asked, sl.lost, sl.loaded = nil, false, false, false
 		}

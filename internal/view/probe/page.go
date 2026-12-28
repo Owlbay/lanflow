@@ -395,7 +395,7 @@ func (p *Page) View(c *ui.Context) {
 
 // exitButton is the header's list of exits, the one chosen on it.
 func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
-	name := p.label(target)
+	name := env.Shown(p.label(target))
 	most := float32(220)
 	if l.narrow {
 		most = 180

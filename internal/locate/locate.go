@@ -33,6 +33,10 @@ func New(cachePath, mmdbPath, asnPath string) *Locator {
 // node-name guess (Source LocateName), else LocateUnknown.
 func (l *Locator) Guess(node string) model.ExitInfo { return l.l.guess(node) }
 
+// Countries are the ISO codes of the countries that the nodes probed within
+// 24 h exit in, by node.
+func (l *Locator) Countries() map[string]string { return l.l.countries() }
+
 // Probe measures node: selects it in LANFLOW-PROBE via sel, fetches
 // TraceURL through 127.0.0.1:probePort (netx.ViaPort), parses ip/loc/colo,
 // looks the IP up, caches and returns. One probe at a time (serialized).

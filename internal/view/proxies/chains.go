@@ -8,7 +8,6 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
-	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -33,7 +32,7 @@ type chainsDialog struct {
 	shown   string     // the list's error drawn last (env.DialogError)
 	orig    chainDraft // draft as the editor opened
 	saving  bool
-	codes   map[string]string // the regions of the nodes to choose from, by name
+	codes   map[string]string // the countries that the names of the nodes to choose from say
 }
 
 // chainDraft is the chain being edited.
@@ -310,7 +309,7 @@ func (p *Page) chainRow(c *ui.Context, ch model.ProxyChain, px model.ProxySnapsh
 				cut = append(cut, path)
 			}
 			if len(cut) > 0 {
-				edit.Tooltip(strings.Join(cut, "\n"))
+				edit.Tooltip(env.Shown(strings.Join(cut, "\n")))
 			}
 		})
 		env.Switch(c.Key("on"), env.SwitchRow, env.SwitchOf(ch.Enabled), i18n.Tf("启用 %s", ch.Name), func() {
@@ -484,15 +483,16 @@ func (d *chainsDialog) hopItems(names []string, px model.ProxySnapshot, groups m
 		if groups[n] {
 			it.Note = i18n.T("代理组|类型")
 		} else {
-			code, known := d.codes[n]
-			if !known {
-				if at, ok := geo.FromName(n); ok {
-					code = at.Country
+			code := px.Proxies[n].ExitCountry
+			if code == "" { // what its name says stays, a measured one may come
+				known := false
+				if code, known = d.codes[n]; !known {
+					code = nodeCountry(n, px)
+					if d.codes == nil {
+						d.codes = map[string]string{}
+					}
+					d.codes[n] = code
 				}
-				if d.codes == nil {
-					d.codes = map[string]string{}
-				}
-				d.codes[n] = code
 			}
 			if code != "" {
 				it.Code = code
@@ -681,7 +681,11 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 		if fold {
 			body, weight := env.TextStyle(c, env.TextBody)
 			caption, _ := env.TextStyle(c, env.TextCaption)
-			names, _ := c.MeasureText(0, ui.Span{Text: strings.Join(ch.Hops, ""), Size: body, Weight: weight})
+			var all strings.Builder
+			for _, h := range ch.Hops {
+				all.WriteString(env.Shown(h))
+			}
+			names, _ := c.MeasureText(0, ui.Span{Text: all.String(), Size: body, Weight: weight})
 			arrow, _ := c.MeasureText(0, ui.Span{Text: "→", Size: caption})
 			n := float32(len(ch.Hops))
 			path.Wrap().GapY(4).Basis(names + n*2*hopPad + (n-1)*(arrow+2*hopGap) + 1)
@@ -699,7 +703,7 @@ func (p *Page) chainGroupPanel(c *ui.Context, g model.ProxyGroup, ch model.Proxy
 					role = i18n.T("落地")
 				}
 				ui.Box(c).Padding(2, hopPad).Radius(env.RadiusFull).Background(k.Track).Shrink(1).Children(func() {
-					env.NodeName(c, env.Text(c, env.TextBody, h)).Tooltip(role + " · " + h)
+					env.NodeName(c, env.Text(c, env.TextBody, h)).Tooltip(env.Shown(role + " · " + h))
 				})
 			}
 		})

@@ -313,6 +313,9 @@ func (s *Service) storeSettings(old, in model.Settings, running bool) error {
 	// saving the snapshot it opened with must not roll back a sort order or
 	// view picked on another page since.
 	in.UI = s.state.settings.UI
+	if !wifiRules(s.state.settings) && wifiRules(in) {
+		feat2(s).firstWiFi(true) // at once: a look that finds the rules finds them new
+	}
 	s.state.settings = copySettings(in)
 	i18n.SetLang(in.Language)
 	if !running {

@@ -456,7 +456,7 @@ func (p *Page) groupRow(c *ui.Context, v *groupView, cur bool, px model.ProxySna
 			p.groupIcon(c, v.Icon, ground)
 			name := env.OneLine(c, env.Text(c, env.TextBodyStrong, v.Name)).Grow(1).Shrink(1).MinWidth(0)
 			if name.Truncated() {
-				row.Tooltip(v.Name)
+				row.Tooltip(env.Shown(v.Name))
 			}
 			if use := p.nodeInUse(v.Name, px); use.Delay != 0 || use.Testing {
 				env.Delay(c, use.Delay, use.Testing)
@@ -486,7 +486,7 @@ func (p *Page) groupTitle(c *ui.Context, v *groupView, px model.ProxySnapshot) {
 		ui.Row(c).Grow(1).Basis(0).MinWidth(0).Wrap().GapX(8).GapY(2).AlignItems(ui.Center).PaddingX(4).Children(func() {
 			name := env.OneLine(c, env.Text(c, env.TextSection, v.Name)).Shrink(1).MinWidth(0).Role(ui.RoleHeading).Level(2)
 			if name.Truncated() {
-				name.Tooltip(v.Name)
+				name.Tooltip(env.Shown(v.Name))
 			}
 			muted := func(s string) ui.Element { return env.Num(c, env.TextCaption, s).TextColor(k.Muted).Shrink(1) }
 			if v.Name == px.MainGroup && !phone { // on a phone its ⋯ tells
@@ -503,7 +503,7 @@ func (p *Page) groupTitle(c *ui.Context, v *groupView, px model.ProxySnapshot) {
 			}
 			switch {
 			case v.fixedDown():
-				env.Tag(c, i18n.T("固定不可用"), "orange").Tooltip(i18n.Tf("已固定节点「%s」不可用，暂回退到「%s」", v.fixed, v.now))
+				env.Tag(c, i18n.T("固定不可用"), "orange").Tooltip(env.Shown(i18n.Tf("已固定节点「%s」不可用，暂回退到「%s」", v.fixed, v.now)))
 			case v.CanFix() && v.fixed != "":
 				env.Tag(c, i18n.T("已固定"), "accent")
 			}
