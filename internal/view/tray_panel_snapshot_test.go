@@ -339,6 +339,18 @@ func trayWait(t *testing.T, tt *ui.Tester, text string) {
 // open is sh in a window that takes the panel's height, as the flyout does.
 func (sh traySnap) open(t *testing.T, dark bool) *ui.Tester {
 	t.Helper()
+	_, tt := sh.show(t, dark, false)
+	return tt
+}
+
+// sketch is open for a test of the layout alone: its window is sketched.
+func (sh traySnap) sketch(t *testing.T) (*trayPanel, *ui.Tester) {
+	t.Helper()
+	return sh.show(t, false, true)
+}
+
+func (sh traySnap) show(t *testing.T, dark, sketched bool) (*trayPanel, *ui.Tester) {
+	t.Helper()
 	a := newTrayAPI(t)
 	speak(t, a.Fake, i18n.Lang())
 	if sh.set != nil {
@@ -357,7 +369,16 @@ func (sh traySnap) open(t *testing.T, dark bool) *ui.Tester {
 	default:
 		p.setOS(sh.os)
 	}
-	tt := ui.NewTesterWith(p.View, trayPanelWidth, trayPanelMaxH, ui.TesterOptions{Dark: dark, Preferences: sh.pref})
+	shown := !sketched // it first shows once it is drawn small, as in newSketchTester
+	tt := ui.NewTesterWith(func(c *ui.Context) {
+		if shown {
+			p.View(c)
+		}
+	}, trayPanelWidth, trayPanelMaxH, ui.TesterOptions{Dark: dark, Preferences: sh.pref})
+	if sketched {
+		sketch(t, tt)
+		shown = true
+	}
 	tt.SetVibrancy(sh.os == "")
 	win := trayFlyout(tt)
 	win.fit(t)
@@ -367,11 +388,11 @@ func (sh traySnap) open(t *testing.T, dark bool) *ui.Tester {
 	win.fit(t)
 	pass(tt, time.Second)
 	win.fit(t)
-	return tt
+	return p, tt
 }
 
 // trayPanelH is how high the window of tt is.
-func trayPanelH(_ *testing.T, tt *ui.Tester) float32 { return float32(tt.Image().Bounds().Dy()) }
+func trayPanelH(_ *testing.T, tt *ui.Tester) float32 { _, h := windowSize(tt); return h }
 
 // TestTrayPanelSnapshots goes through the panel's states in each language:
 // it fits its window, no text is under a control or cut short, and there is no

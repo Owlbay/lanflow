@@ -316,7 +316,7 @@ func TestTrayPanelFits(t *testing.T) {
 							prep(t, h, p, tt)
 						}
 					}
-					tt := sh.open(t, false)
+					_, tt := sh.sketch(t)
 					h, list := trayPanelH(t, tt), trayListAt(t, tt)
 					foot := trayRowAt(t, tt, i18n.T("打开 Lanflow")).Bounds
 					if h > trayPanelMaxH || foot.Y+foot.H > h || foot.H < 31.9 || list.Y+list.H > foot.Y {

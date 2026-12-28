@@ -31,7 +31,8 @@ type trayWindow struct {
 }
 
 func trayFlyout(tt *ui.Tester) *trayWindow {
-	w := &trayWindow{tt: tt, at: tt.Image().Bounds().Dy()}
+	_, h := windowSize(tt)
+	w := &trayWindow{tt: tt, at: int(h)}
 	w.want = w.at
 	f := newFitter(func() (float64, float64) { return trayPanelWidth, trayPanelWidth }, func(_, h float64) {
 		w.want = min(max(int(h+0.999), trayPanelMinH), trayPanelMaxH)
@@ -443,7 +444,7 @@ func TestTrayPanelLargeText(t *testing.T) {
 				t.Run(fmt.Sprintf("%s-%s-%g", sh.name, lang, scale), func(t *testing.T) {
 					i18n.SetLang(lang)
 					sh.pref = ui.Preferences{TextScale: scale}
-					tt := sh.open(t, false)
+					_, tt := sh.sketch(t)
 					h := trayPanelH(t, tt)
 					open, _ := tt.AccessByRole(ui.RoleButton, i18n.T("打开 Lanflow"))
 					foot := open.Bounds.Y
