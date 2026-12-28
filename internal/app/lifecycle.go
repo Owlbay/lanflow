@@ -932,11 +932,13 @@ func (s *Service) tunLogFile() string {
 }
 
 // noteCoreStopped ends the 检测 runs that began while the core was going
-// down (the next one would not know the node they selected), and records
+// down (the next one would not know the node they selected), looks up the
+// public address that the VPN of a phone was in the way of, and records
 // when a helper-run (root) core went away, so the next start waits long
 // enough for its TIME_WAIT sockets (portwait.go).
 func (s *Service) noteCoreStopped() {
 	s.endProbeRunsFor(endedByStop)
+	s.youWithoutVPN()
 	s.mu.Lock()
 	helper := s.state.tunRunner
 	s.mu.Unlock()
@@ -1875,6 +1877,7 @@ func (s *Service) handleExternalStopLocked(cause error) {
 // what pointed the system at it. The caller emits. opMu must be held.
 func (s *Service) coreDownLocked() coreGone {
 	s.endProbeRunsFor(endedByStop)
+	s.youWithoutVPN()
 	s.stopStreams()
 	s.mu.Lock()
 	st := &s.state.st

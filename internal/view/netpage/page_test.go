@@ -660,6 +660,76 @@ func TestMobileSaysNothingOfTUN(t *testing.T) {
 	}
 }
 
+// netAPI has the network information and the user's own endpoint of a phone.
+type netAPI struct {
+	*fake.Fake
+	net model.NetInfo
+	you *model.EndpointInfo
+}
+
+func (a netAPI) NetInfo() model.NetInfo   { return a.net }
+func (a netAPI) You() *model.EndpointInfo { return a.you }
+
+// The direct card shows an address only when it is the user's own for sure, and
+// under a phone's VPN says why there is none: no failure, and nothing retried.
+func TestDirectCard(t *testing.T) {
+	const ip, retries, under = "198.51.100.7", "获取本机公网地址失败，稍后自动重试", "VPN 连接时无法检测"
+	for _, c := range []struct {
+		name string
+		net  model.NetInfo
+		you  *model.EndpointInfo
+		want string // of the three
+	}{
+		{"past the VPN", model.NetInfo{PublicIPStatus: "ok"}, &model.EndpointInfo{IP: ip, PastVPN: true}, ip},
+		{"by the interface", model.NetInfo{PublicIPStatus: "ok"}, &model.EndpointInfo{IP: ip, BoundIface: "en0"}, ip},
+		{"maybe a proxy's", model.NetInfo{PublicIPStatus: "ok"}, &model.EndpointInfo{IP: ip}, ""},
+		{"under the VPN", model.NetInfo{PublicIPStatus: model.PublicIPUnderVPN}, nil, under},
+		{"offline", model.NetInfo{PublicIPStatus: "failed", PublicIPError: "offline"}, nil, retries},
+	} {
+		e, _ := testEnv(fake.NewInstant())
+		e.Mobile = true
+		e.API = netAPI{e.API.(*fake.Fake), c.net, c.you}
+		tt := open(New(e), 1400)
+		for _, s := range []string{ip, retries, under} {
+			if tt.HasText(s) != (s == c.want) {
+				t.Errorf("%s: %q shown is %v: %q", c.name, s, !(s == c.want), tt.Texts())
+			}
+		}
+	}
+}
+
+// 本机网络 on a phone leaves out what the system does not tell: no row of
+// dashes, and no word of an IPv6 address nobody could look for. A desktop has
+// every line.
+func TestLocalNetworkTold(t *testing.T) {
+	all := []string{"网络接口", "局域网 IP", "网关", "系统 DNS", "IPv6"}
+	for _, c := range []struct {
+		name   string
+		mobile bool
+		net    model.NetInfo
+		want   []string
+	}{
+		{"phone, the address alone", true, model.NetInfo{LANIP: "192.168.1.23"}, []string{"局域网 IP"}},
+		{"phone, with the interface", true, model.NetInfo{LANIP: "192.168.1.23", Interface: "en0"}, []string{"网络接口", "局域网 IP", "IPv6"}},
+		{"phone, no network", true, model.NetInfo{}, []string{"局域网 IP"}},
+		{"desktop, no network", false, model.NetInfo{}, all},
+	} {
+		e, _ := testEnv(fake.NewInstant())
+		e.Mobile = c.mobile
+		e.API = netAPI{e.API.(*fake.Fake), c.net, nil}
+		texts := open(New(e), 1400).Texts()
+		var got []string
+		for _, s := range all {
+			if slices.Contains(texts, s) {
+				got = append(got, s)
+			}
+		}
+		if !slices.Equal(got, c.want) {
+			t.Errorf("%s: lines %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
 // exitAPI changes the main route's exit.
 type exitAPI struct {
 	*fake.Fake

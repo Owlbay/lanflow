@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net"
 	"net/http"
@@ -391,6 +392,9 @@ func (realProfile) CheckYAML(data []byte) error { return profile.CheckYAML(data)
 // physical interface.
 func physicalProbe(ctx context.Context, timeout time.Duration) (*http.Client, error) {
 	c, _, err := netx.PhysicalDirect(ctx, timeout)
+	if errors.Is(err, netinfo.ErrNoPhysical) {
+		return nil, errors.New(i18n.T("找不到物理网卡，无法实测本机出口"))
+	}
 	if err != nil {
 		return nil, fmt.Errorf(i18n.T("找不到物理网卡，无法实测本机出口：%v"), err)
 	}

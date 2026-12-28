@@ -41,6 +41,7 @@ type locator struct {
 	// Injection points for tests.
 	proxyClient  func(port int, timeout time.Duration) *http.Client
 	directClient func(ctx context.Context, timeout time.Duration) (*http.Client, string, error)
+	pastVPN      func(ctx context.Context, timeout time.Duration) (*http.Client, error) // MeasurePastVPN; nil on a desktop
 	resolve      func(ip string) model.EndpointInfo
 
 	mu     sync.Mutex // guards cache

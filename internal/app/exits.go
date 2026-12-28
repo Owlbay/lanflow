@@ -244,6 +244,7 @@ func endpointInfoEqual(a, b model.EndpointInfo) bool {
 		a.ISP == b.ISP &&
 		a.ASN == b.ASN &&
 		a.BoundIface == b.BoundIface &&
+		a.PastVPN == b.PastVPN &&
 		placePtrEqual(a.Place, b.Place)
 }
 
@@ -642,6 +643,17 @@ func (s *Service) refreshYou() {
 	s.goBackground(s.fetchYouLoop)
 }
 
+// youWithoutVPN looks the direct public endpoint up that a phone's VPN was in
+// the way of, as that has stopped or may have: the retries come too far apart.
+func (s *Service) youWithoutVPN() {
+	s.mu.Lock()
+	missed := s.state.net.PublicIPStatus == model.PublicIPUnderVPN
+	s.mu.Unlock()
+	if missed {
+		s.refreshYou()
+	}
+}
+
 // forgetYou drops the direct public endpoint: it was another network's. A
 // lookup still going must not write it again. Call it when the network
 // changes, before refreshYou looks the new one up.
@@ -659,7 +671,7 @@ func (s *Service) forgetYou() {
 
 // fetchYouLoop tries the lookup until it succeeds, the service shuts down
 // or a newer loop supersedes it. NetInfo().PublicIPStatus follows along so
-// the 网络 page can show "fetching" / "failed" instead of waiting forever.
+// the 网络 page can say why there is none instead of waiting forever.
 func (s *Service) fetchYouLoop() {
 	if s.rootCtx.Err() != nil {
 		return
@@ -689,6 +701,9 @@ func (s *Service) fetchYouLoop() {
 			return
 		}
 		s.state.net.PublicIPStatus, s.state.net.PublicIPError = "failed", err.Error()
+		if errors.Is(err, errTunnelDirect) {
+			s.state.net.PublicIPStatus, s.state.net.PublicIPError = model.PublicIPUnderVPN, ""
+		}
 		if onAndroid() && s.background.Load() {
 			s.state.youBusy = false
 			s.state.youDone = false

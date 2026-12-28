@@ -16,6 +16,7 @@ func init() {
 			"获取本机公网地址失败，稍后自动重试": "Could not fetch your public address; retrying later",
 			"在地图中查看":          "Show on Map",
 			"直连模式下流量不经过代理":    "In Direct mode traffic bypasses the proxy",
+			"VPN 连接时无法检测":     "Unavailable while the VPN is on",
 			"没有可用的代理组":        "No proxy groups available",
 			"路径":              "Path",
 			"直连落地":            "Direct exit",

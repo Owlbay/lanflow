@@ -98,8 +98,8 @@ func (p *Page) directCard(c *ui.Context, n model.NetInfo) {
 	e := p.e
 	k := env.Tokens(c)
 	you := e.API.You()
-	if you != nil && you.BoundIface == "" {
-		you = nil // not measured over the physical interface: may be a proxy's exit
+	if !you.Own() {
+		you = nil // may be a proxy's exit
 	}
 	fetching := n.PublicIPStatus == "fetching"
 	card(c, i18n.T("直连出口"), func() {
@@ -118,6 +118,8 @@ func (p *Page) directCard(c *ui.Context, n model.NetInfo) {
 				if n.PublicIPError != "" {
 					env.Text(c, env.TextCaption, n.PublicIPError).TextColor(k.Muted).Selectable()
 				}
+			case model.PublicIPUnderVPN:
+				noAddress(c, "—", i18n.T("VPN 连接时无法检测"), k.Muted)
 			default:
 				noAddress(c, "—", i18n.T("正在获取…"), k.Muted)
 			}

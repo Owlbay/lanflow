@@ -8,6 +8,7 @@ import (
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/locate"
 	"lanflow/internal/netx"
 	"lanflow/internal/platform/helper"
 	"lanflow/internal/platform/sysproxy"
@@ -47,6 +48,9 @@ func phoneDeps(d deps, t tunnel.Tunnel) deps {
 	d.fileIcon = nil
 	d.directProbe = phoneProbe(t)
 	d.directNet = nil // the gateway is not known
+	if l, ok := d.loc.(*locate.Locator); ok && l != nil {
+		l.MeasurePastVPN(d.directProbe)
+	}
 	if ah, ok := t.(tunnel.AndroidHost); ok {
 		d.android = ah
 	}

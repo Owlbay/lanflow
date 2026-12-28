@@ -330,15 +330,13 @@ func (s *Service) AndroidResumed() {
 		s.pushAndroidNotification(true)
 		s.pushAndroidExternalState()
 	}
-	if s.running() {
-		if !s.d.mgr.Running() {
-			s.goBackground(func() {
-				s.handleCrash(errors.New(i18n.T("核心进程已退出")))
-			})
-		} else {
-			s.goBackground(s.fetchYou)
-		}
+	if s.running() && !s.d.mgr.Running() {
+		s.goBackground(func() {
+			s.handleCrash(errors.New(i18n.T("核心进程已退出")))
+		})
+		return
 	}
+	s.goBackground(s.fetchYou) // it gave up in the background
 }
 
 func (s *Service) pushAndroidExternalState() {

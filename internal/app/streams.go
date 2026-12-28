@@ -303,6 +303,7 @@ func (s *Service) SetBackground(background bool) {
 		if onPhone() {
 			s.goBackground(s.wifiCheck) // iOS tells of no change it slept through
 			s.goBackground(s.lookAtVPNEnd)
+			s.goBackground(s.youWithoutVPN)
 		}
 		if onAndroid() {
 			s.em.emit(TopicStatus, TopicTraffic, TopicMetrics, TopicConns, TopicStats, TopicLogs)

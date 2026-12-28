@@ -80,6 +80,44 @@ func TestMapDrawsRoutes(t *testing.T) {
 	}
 }
 
+// ownAPI has the user's own endpoint, and how the lookup of it went.
+type ownAPI struct {
+	app.API
+	you    *model.EndpointInfo
+	status string
+}
+
+func (a ownAPI) You() *model.EndpointInfo { return a.you }
+func (a ownAPI) NetInfo() model.NetInfo   { return model.NetInfo{PublicIPStatus: a.status} }
+
+// The 「你」 of the map is where the user's own endpoint is, a phone's too, and
+// a guess where that may be a proxy's exit or the VPN kept it from being known.
+func TestYouOnMap(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		you     model.EndpointInfo
+		status  string
+		guessed bool
+	}{
+		{"past the VPN", model.EndpointInfo{PastVPN: true}, "ok", false},
+		{"maybe a proxy's", model.EndpointInfo{}, "ok", true},
+		{"under the VPN", model.EndpointInfo{}, model.PublicIPUnderVPN, true},
+	} {
+		e, _ := testEnv(fake.NewInstant())
+		tc.you.Place = &model.Place{City: "拉萨", Country: "CN", Lat: 29.65, Lon: 91.1}
+		e.API = ownAPI{e.API, &tc.you, tc.status}
+		p := New(e)
+		tt := ui.NewTester(p.View, 960, 640)
+		tt.Frame()
+		if pl, guessed := p.youPlace(); guessed != tc.guessed || !guessed && pl.City != "拉萨" {
+			t.Errorf("%s: %+v, guessed %v", tc.name, pl, guessed)
+		}
+		if said := tt.HasText("你的位置：未知"); said != (tc.status == model.PublicIPUnderVPN) {
+			t.Errorf("%s: said to be unknown: %v", tc.name, said)
+		}
+	}
+}
+
 // noTotal is the fake API with the subscriptions' total traffic unknown.
 type noTotal struct{ app.API }
 

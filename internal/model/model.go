@@ -422,10 +422,16 @@ type EndpointInfo struct {
 	ASN   string // e.g. "AS4812"
 	// BoundIface is the physical interface (e.g. "en0") the user's own
 	// endpoint was measured over, the socket bound to it so a TUN could not
-	// capture the request. Empty for anything not measured that way: only
-	// then is the endpoint "your location".
+	// capture the request. Empty for anything not measured that way (Own).
 	BoundIface string `json:",omitempty"`
+	// PastVPN says the same of a phone, where nothing can be bound: the
+	// system's VPN did not take the request.
+	PastVPN bool `json:",omitempty"`
 }
+
+// Own reports whether e was measured as the user's own endpoint, which no
+// VPN's exit can be taken for.
+func (e *EndpointInfo) Own() bool { return e != nil && (e.BoundIface != "" || e.PastVPN) }
 
 // ExitInfo is where a node really exits.
 type ExitInfo struct {
@@ -451,6 +457,10 @@ type ExitRoute struct {
 	Main        bool // the main group
 }
 
+// PublicIPUnderVPN is NetInfo.PublicIPStatus while the VPN of a phone takes
+// Lanflow's own requests, or may: only without it can they tell the address.
+const PublicIPUnderVPN = "vpn"
+
 // NetInfo is local network information.
 type NetInfo struct {
 	Interface string // "Wi-Fi (en0)"
@@ -460,7 +470,8 @@ type NetInfo struct {
 	DNS       []string
 	IPv6      string // public IPv6 or "" if none
 	// PublicIPStatus is the state of the direct public endpoint lookup that
-	// fills You(): "fetching", "ok" or "failed" ("" before the first try).
+	// fills You(): "fetching", "ok", "failed" or PublicIPUnderVPN ("" before
+	// the first try).
 	PublicIPStatus string
 	PublicIPError  string // why the last lookup failed, for PublicIPStatus == "failed"
 	// WiFiNeedsVPN: iOS does not tell the name of the Wi-Fi network before the
