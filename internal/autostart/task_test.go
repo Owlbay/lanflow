@@ -36,6 +36,16 @@ func taskXML(exe, trigger string) string {
 // Chinese of its path (客户端) as that writes it.
 var gbkTask = []byte(strings.Replace(taskXML(`C:\Lanflow @\Lanflow.exe`, "true"), "@", "\xbf\xcd\xbb\xa7\xb6\xcb", 1))
 
+// convertOEM has f in place of the system's conversion: Windows converts the
+// bytes of any code page to some text, so what is read of gbkTask is up to it.
+func convertOEM(t *testing.T, f func([]byte) string) {
+	was := oemText
+	t.Cleanup(func() { oemText = was })
+	oemText = f
+}
+
+func asIs(b []byte) string { return string(b) }
+
 func TestParseTaskCommand(t *testing.T) {
 	const exe = `C:\Users\Alice\Lanflow 客户端\Lanflow.exe`
 	u16 := []byte{0xFF, 0xFE}
@@ -50,12 +60,11 @@ func TestParseTaskCommand(t *testing.T) {
 	if have, ok := parseTaskCommand([]byte(taskXML(exe, "false"))); !ok || have != "" {
 		t.Fatalf("a disabled trigger starts nothing: %q %v", have, ok)
 	}
+	convertOEM(t, asIs)
 	if _, ok := parseTaskCommand(gbkTask); ok {
 		t.Fatal("read bytes of a code page as if they were UTF-8")
 	}
-	utf8Of := oemText
-	t.Cleanup(func() { oemText = utf8Of })
-	oemText = func(b []byte) string { return strings.Replace(string(b), "\xbf\xcd\xbb\xa7\xb6\xcb", "客户端", 1) }
+	convertOEM(t, func(b []byte) string { return strings.Replace(string(b), "\xbf\xcd\xbb\xa7\xb6\xcb", "客户端", 1) })
 	if have, ok := parseTaskCommand(gbkTask); !ok || have != `C:\Lanflow 客户端\Lanflow.exe` {
 		t.Fatalf("command %q %v", have, ok)
 	}
@@ -64,6 +73,7 @@ func TestParseTaskCommand(t *testing.T) {
 // The task of the versions that started as administrator goes, and the
 // login starts Lanflow the ordinary way.
 func TestApplyWindowsAutostart(t *testing.T) {
+	convertOEM(t, asIs)
 	const (
 		exe = `C:\Program Files\Lanflow\Lanflow.exe`
 		cmd = `"` + exe + `" --service --login`
