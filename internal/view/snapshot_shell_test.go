@@ -37,7 +37,7 @@ var shellSnapshots = []snapshot{
 	// The shell's own dialogs with long content: they must grow with the
 	// window and scroll rather than run off it.
 	{name: "dialog-error-detail-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
-		s.showDetail(longText(i18n.T("更新失败")+": Get \"https://sub.example.com/api/v1/client/subscribe?token=***\": dial tcp 203.0.113.7:443: i/o timeout", 60))
+		s.showDetail("", longText(i18n.T("更新失败")+": Get \"https://sub.example.com/api/v1/client/subscribe?token=***\": dial tcp 203.0.113.7:443: i/o timeout", 60))
 	}},
 	{name: "dialog-invalid-long", page: env.Overview, prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 		s.handleNotice(nil, invalidNotice(longText("line 42: proxy-groups[1]: proxy 'xx' not found; rules[17]: unknown rule type RULE-SET-XYZ", 40)))

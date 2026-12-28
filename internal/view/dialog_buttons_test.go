@@ -35,7 +35,9 @@ var checkedDialogs = []checkedDialog{
 	{title: "系统代理未恢复", snapshot: snapshot{name: "shell_dialogs: recovery", page: env.Overview, desktop: true,
 		prep: func(_ *testing.T, api *fake.Fake, _ *Shell, _ *ui.Tester) { api.SetPendingRecovery(true) }}},
 	{title: "更新失败", snapshot: snapshot{name: "shell_dialogs: error detail", page: env.Overview,
-		prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) { s.showDetail("更新失败\ni/o timeout") }}},
+		prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
+			s.showDetail("", "更新失败\ni/o timeout")
+		}}},
 	{title: "的新内容无法使用", snapshot: snapshot{name: "shell_dialogs: invalid config", page: env.Overview,
 		prep: func(_ *testing.T, _ *fake.Fake, s *Shell, _ *ui.Tester) {
 			s.handleNotice(nil, invalidNotice("line 42: proxy 'xx' not found"))

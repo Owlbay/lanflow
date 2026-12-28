@@ -1,6 +1,8 @@
 package view
 
 import (
+	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -8,6 +10,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/mobile"
 
+	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -37,7 +40,7 @@ func TestErrorDetailTitle(t *testing.T) {
 			"这个订阅在最近二十四小时里连续多次没有能够完成更新操作：超时"},
 	} {
 		_, s, tt := newSketch(t)
-		s.showDetail(x.text)
+		s.showDetail("", x.text)
 		tt.Frame()
 		panel, in := panelOf(tt)
 		if panel == nil || panel.label != x.title {
@@ -64,6 +67,65 @@ func TestErrorDetailTitle(t *testing.T) {
 	}
 }
 
+// The details of a notification and of a message are called what that is, and
+// have what it explains and the original text under it, never as the title. A
+// title that does not fit is whole there too.
+func TestDetailOfNoteTitle(t *testing.T) {
+	const raw = "Config: IPC failed"
+	long := strings.Repeat("这个标题很长", 10)
+	for _, x := range []struct {
+		name              string
+		note              env.Note
+		title, body, copy string
+	}{
+		{"original text alone", env.Note{Title: "没能连接", Raw: raw}, "没能连接", raw, "没能连接\n" + raw},
+		{"explained", env.Note{Title: "TUN 没有开启", Detail: "连接超时。", Raw: raw}, "TUN 没有开启", "连接超时。\n" + raw, "TUN 没有开启\n连接超时。\n" + raw},
+		{"a long title", env.Note{Title: long, Detail: "连接超时。"}, long, long + "\n连接超时。", long + "\n连接超时。"},
+		{"nothing but a long title", env.Note{Title: long}, long, long, long},
+	} {
+		t.Run(x.name, func(t *testing.T) {
+			_, s, tt := newPhoneSketch(t)
+			x.note.Level = env.Attention
+			showNote(s, tt, x.note)
+			click(t, tt, "查看详情")
+			settlePhone(tt)
+			checkDetail(t, tt, x.title, x.body, x.copy)
+		})
+	}
+	t.Run("message", func(t *testing.T) {
+		api, s, tt := newTest(t)
+		api.PushNotice(app.NewNotice(app.EvRollback, "新配置没有生效", "已恢复之前的配置。").Because(errors.New(raw)))
+		told(s)
+		clickBell(t, tt)
+		click(t, tt, "查看原因")
+		settle(tt)
+		checkDetail(t, tt, "新配置没有生效", "已恢复之前的配置。\n"+raw, "新配置没有生效\n已恢复之前的配置。\n"+raw)
+	})
+}
+
+// checkDetail has the detail dialog called title, with body under it, and 复制
+// copy all of copied.
+func checkDetail(t *testing.T, tt *ui.Tester, title, body, copied string) {
+	t.Helper()
+	panel, in := panelOf(tt)
+	if panel == nil || panel.label != title {
+		t.Fatalf("called %v, want %q: %q", panel, title, tt.Texts())
+	}
+	var texts []string
+	for _, e := range in {
+		if e.text != "" {
+			texts = append(texts, e.text)
+		}
+	}
+	if want := []string{title, body}; !slices.Equal(texts, want) {
+		t.Errorf("it reads %q, want %q", texts, want)
+	}
+	click(t, tt, "复制")
+	if got := tt.Clipboard(); got != copied {
+		t.Errorf("copied %q, want %q", got, copied)
+	}
+}
+
 // The narrowest phone has the title of a failed update whole, in two lines, in
 // each language.
 func TestErrorDetailTitleOnPhone(t *testing.T) {
@@ -79,7 +141,7 @@ func TestErrorDetailTitleOnPhone(t *testing.T) {
 			i18n.Tf("以下订阅更新失败：%s。详情见订阅列表。", "a, b, c"),
 			i18n.Tf("下载订阅失败：%v", "Get https://a.example/sub: context deadline exceeded"),
 		} {
-			s.showDetail(text)
+			s.showDetail("", text)
 			settlePhone(tt)
 			panel, in := panelOf(tt)
 			if want := beforeColon(text); panel == nil || want == "" || panel.label != want {
@@ -101,7 +163,7 @@ func TestErrorDetailTitleOnPhone(t *testing.T) {
 func TestErrorDetailTitleLargeText(t *testing.T) {
 	const text = "订阅没有能够完成更新，请稍后再试一次"
 	_, s, tt := newSketch(t)
-	s.showDetail(text)
+	s.showDetail("", text)
 	for _, x := range []struct {
 		scale float32
 		times int

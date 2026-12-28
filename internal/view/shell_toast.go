@@ -456,7 +456,7 @@ func (s *Shell) noteButtons(c *ui.Context, m *shownNote) []env.Btn {
 			c.Invalidate()
 		}}
 	}
-	details := func() { s.showDetail(m.whole()) }
+	details := func() { s.showDetail(m.Title, m.about()) }
 	var btns []env.Btn
 	opens := false // a button of its own shows the details
 	if m.Second != "" && m.OnSecond != nil {
@@ -481,14 +481,11 @@ func (s *Shell) noteButtons(c *ui.Context, m *shownNote) []env.Btn {
 	return btns
 }
 
-// whole is all there is to read about m.
-func (m *shownNote) whole() string {
+// about is all there is to read about m under its title.
+func (m *shownNote) about() string {
 	var lines []string
-	if m.cutTitle || m.Detail == "" && m.Raw == "" {
-		lines = append(lines, m.Title)
-	}
 	for _, l := range []string{m.Detail, m.Raw} {
-		if l != "" && !slices.Contains(lines, l) {
+		if l != "" && l != m.Title && !slices.Contains(lines, l) {
 			lines = append(lines, l)
 		}
 	}

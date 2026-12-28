@@ -238,7 +238,7 @@ func TestNoteLongText(t *testing.T) {
 	}
 	click(t, tt, i18n.T("查看详情"))
 	pass(tt, time.Second)
-	if shownText(tt, "标题") != nil || !strings.Contains(strings.Join(tt.Texts(), ""), long) {
+	if panel, _ := panelOf(tt); panel == nil || panel.label != "标题" || !strings.Contains(strings.Join(tt.Texts(), ""), long) {
 		t.Errorf("the details: %q", tt.Texts())
 	}
 	// Short, it has no such button.
@@ -504,7 +504,7 @@ func TestNoteKeys(t *testing.T) {
 func TestNoteUnderDialog(t *testing.T) {
 	_, s, tt := newSketch(t)
 	showNote(s, tt, failure("失败了"))
-	s.showDetail("全文")
+	s.showDetail("", "全文")
 	pass(tt, time.Second)
 	tt.Key(0, ui.KeyEscape)
 	pass(tt, time.Second)
@@ -633,7 +633,7 @@ func TestNoteHaptics(t *testing.T) {
 func TestNoteWaits(t *testing.T) {
 	_, s, tt := newPhoneSketch(t)
 	s.navigate(env.Proxies, "") // 概览 says that the connection is down
-	s.showDetail("全文")
+	s.showDetail("", "全文")
 	pass(tt, time.Second)
 	tell(s, tt, downNotice())
 	showNote(s, tt, env.Note{Title: "好了"})

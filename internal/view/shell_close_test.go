@@ -193,7 +193,7 @@ func TestCloseOverOtherDialogs(t *testing.T) {
 	for name, open := range map[string]func(s *Shell){
 		"question": func(s *Shell) { s.ask("放弃修改？", "一", "放弃", true, func() { t.Error("answered") }) },
 		"feedback": func(s *Shell) { s.OpenFeedback(typed) },
-		"detail":   func(s *Shell) { s.showDetail("更新失败\ni/o timeout") },
+		"detail":   func(s *Shell) { s.showDetail("", "更新失败\ni/o timeout") },
 		"invalid":  func(s *Shell) { s.invalid, s.invalidOpen = &app.Notice{Title: "配置未通过校验", Raw: "x"}, true },
 		"update": func(s *Shell) {
 			withUpdate(s, &fakeAppUpdate{version: "0.2.0", notes: "修复"}, func() {}).CheckAppUpdate(true, nil)

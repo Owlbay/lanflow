@@ -34,9 +34,27 @@ type confirmReq struct {
 // onceQuit is confirmReq.once of AskQuit.
 const onceQuit = "quit"
 
-// detailReq is the full text behind an error toast's 「查看详情」.
+// detailReq is the full text behind a notification's 「查看详情」, or a message's.
 type detailReq struct {
-	text string
+	title string // what happened; "" = the text itself has it (detailParts)
+	text  string
+}
+
+// parts is d's title and what it shows under it, a title of its own whole there
+// where it does not fit in room.
+func (d *detailReq) parts(room int) (title, body string) {
+	switch {
+	case d.title == "":
+		return detailParts(d.text, room)
+	case titleWidth(d.title) > room:
+		return d.title, d.whole()
+	}
+	return d.title, d.text
+}
+
+// whole is all that d says.
+func (d *detailReq) whole() string {
+	return strings.Trim(d.title+"\n"+d.text, "\n")
 }
 
 // ask is Env.Confirm; safe from any goroutine (the quit question of the
@@ -184,7 +202,7 @@ func (s *Shell) errorToast(msg, detail string) {
 	if detail != "" {
 		full = strings.TrimSpace(msg + "\n\n" + detail)
 	}
-	s.toast(env.Note{Level: env.Attention, Title: short, Action: i18n.T("查看详情"), OnAction: func() { s.showDetail(full) }})
+	s.toast(env.Note{Level: env.Attention, Title: short, Action: i18n.T("查看详情"), OnAction: func() { s.showDetail("", full) }})
 }
 
 // splitError returns the toast line of an error message and the full text:
@@ -277,10 +295,11 @@ func (s *Shell) dialogFooter(c *ui.Context, buttons func()) {
 	ui.Row(c).Gap(8).Wrap().Justify(ui.End).AlignItems(ui.Center).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(buttons)
 }
 
-// showDetail opens the detail dialog; safe from any goroutine.
-func (s *Shell) showDetail(text string) {
+// showDetail opens the detail dialog, called title, or, without one, what text
+// begins with; safe from any goroutine.
+func (s *Shell) showDetail(title, text string) {
 	s.post(func() {
-		s.detail = &detailReq{text: text}
+		s.detail = &detailReq{title: title, text: text}
 		s.detailOpen = true
 	})
 }
@@ -294,11 +313,11 @@ func (s *Shell) dialogs(c *ui.Context, st model.Status) {
 	// Both are to look at: a × closes them, and 复制 is an icon beside it.
 	if s.detail != nil {
 		d := s.detail
-		title, body := detailParts(d.text, int(detailTitleRoom/env.TextScale(c)))
+		title, body := d.parts(int(detailTitleRoom / env.TextScale(c)))
 		env.Dialog(c, &s.detailOpen, env.DialogOptions{
 			Title: title, Width: env.DialogWideWidth, Expanded: &s.detailBig,
 			Icon: func() { ui.Box(c).TextColor(tk.Bad).Children(func() { k.Icon(c, "warn", 18) }) },
-			Copy: func() string { return d.text },
+			Copy: d.whole,
 		}, func() {
 			if body != "" {
 				env.LongText(c, body, false).Grow(1)

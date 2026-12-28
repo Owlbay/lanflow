@@ -614,7 +614,7 @@ func (s *Shell) messageButtons(c *ui.Context, n app.Notice, look messageLook) {
 		b := button{act: a, label: n.Label(a)}
 		if a == app.ActDetails {
 			if text := noticeText(n); text != "" {
-				b.do = func() { s.showDetail(text) }
+				b.do = func() { s.showDetail(n.Title, text) }
 			}
 		} else {
 			b.do = s.noticeAction(n, a)
