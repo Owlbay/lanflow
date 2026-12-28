@@ -64,6 +64,7 @@ func officeRule(t *testing.T, h *harness) (office, home string) {
 	save(t, h, func(s *model.Settings) {
 		s.SSIDRules = []model.SSIDRule{{SSID: "Office", SubscriptionID: office}}
 	})
+	h.s.wg.Wait() // the look at the network that follows, before the test changes it
 	return office, home
 }
 

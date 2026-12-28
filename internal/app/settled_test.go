@@ -565,6 +565,7 @@ var settledCases = map[EventID]func(t *testing.T){
 			save(t, h, func(s *model.Settings) {
 				s.SSIDRules = []model.SSIDRule{{SSID: "Office", SubscriptionID: office.ID}}
 			})
+			noted(t, h, "")
 			join := func(ssid string) {
 				w.join(ssid)
 				h.s.wifiCheck()
