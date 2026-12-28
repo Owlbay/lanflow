@@ -153,14 +153,16 @@ func TestFitNodeName(t *testing.T) {
 		var most, least float32
 		for n := 4; n < 40; n++ {
 			name := strings.Repeat("n", n)
-			var want, wide float32
+			var want, wide, high float32
 			plain, _ := draw(func(c *ui.Context) ui.Element {
 				size, weight := env.TextStyle(c, env.TextHero)
 				low, _ := env.TextStyle(c, env.TextDialog)
 				most, least = size, low
 				for want = size; ; want -= scale { // the largest it fits at
 					want = max(want, low)
-					wide, _ = c.MeasureText(0, ui.Span{Text: name, Size: want, Weight: weight})
+					var h float32
+					wide, h = c.MeasureText(0, ui.Span{Text: name, Size: want, Weight: weight})
+					high = max(high, h) // what the font takes, at the size it begins with
 					if wide <= room || want == low {
 						break
 					}
@@ -169,7 +171,7 @@ func TestFitNodeName(t *testing.T) {
 				if scale > 1 && wide > room {
 					return el.LineHeight(line).MaxLines(2)
 				}
-				return el.FixedLineHeight(size * line)
+				return el.FixedLineHeight(max(size*line, high))
 			})
 			sizes[want] = true
 			got, cut := draw(func(c *ui.Context) ui.Element {

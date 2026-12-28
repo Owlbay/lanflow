@@ -1501,18 +1501,20 @@ func TestRowInputLongBesideButton(t *testing.T) {
 // where its first line would be.
 func TestRowInputLinesUnderLabel(t *testing.T) {
 	for _, form := range []env.Form{env.FormTablet, env.FormPhone} {
-		text, bad := "", ""
+		text, bad, line := "", "", float32(0)
 		d := rowDialog(form, 1, env.Btn{OnClick: func() { bad = "不能为空" }}, func(c *ui.Context) {
 			env.RowGroup(c, func() {
 				env.RowInput(c, &text, env.RowInputOptions{Label: "说明", Lines: 3, Err: bad})
 				env.RowSwitch(c, "启用", "", new(bool))
 			})
-			env.Text(c, env.TextCaption, "一行小字")
+			// The label's line, which its font may draw a little lower.
+			size, _ := env.TextStyle(c, env.TextCaption)
+			_, line = c.MeasureText(0, ui.Span{Text: "说明", Size: size})
 		})
 		in := d.at(t, ui.RoleTextField, "说明")
 		d.press(in.X+20, in.Y+10)
 		first, _ := d.TextCaret()
-		if gap := in.Y - d.text(t, "说明").Y - 10 - d.text(t, "一行小字").H; !about(gap, 4) {
+		if gap := in.Y - d.text(t, "说明").Y - 10 - line; !about(gap, 4) {
 			t.Errorf("form %v: the lines are %v under the label", form, gap)
 		}
 		d.click(t, "保存")

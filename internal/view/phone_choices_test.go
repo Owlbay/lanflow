@@ -105,7 +105,8 @@ func (p *choicesTest) search(text string, finds ...string) {
 	settlePhone(p.Tester)
 	p.Type(text)
 	settlePhone(p.Tester)
-	if now, _ := p.field(); max(now.Bounds.Y-f.Bounds.Y, f.Bounds.Y-now.Bounds.Y) > 0.01 || !now.Focused || now.Value != text {
+	// Letters of two fonts may be a fraction of a point apart in height.
+	if now, _ := p.field(); max(now.Bounds.Y-f.Bounds.Y, f.Bounds.Y-now.Bounds.Y) > 0.1 || !now.Focused || now.Value != text {
 		p.t.Errorf("%q: the search went from %v to %+v", text, f.Bounds.Y, now)
 	}
 	if got := p.rows(); !slices.Equal(got, finds) {
