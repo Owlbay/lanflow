@@ -13,6 +13,7 @@ import (
 
 	"lanflow/internal/core"
 	"lanflow/internal/i18n"
+	"lanflow/internal/netx"
 )
 
 // What the user reads of an error (specs/notifications/spec.md §11): the
@@ -51,11 +52,11 @@ func Reason(err error) string {
 		return i18n.T("找不到服务器，请检查网络和地址。")
 	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &ne) && ne.Timeout():
 		return i18n.T("连接超时。")
-	case errors.Is(err, syscall.ECONNREFUSED):
+	case netx.Refused(err):
 		return i18n.T("服务器拒绝了连接。")
 	case errors.Is(err, syscall.ENETUNREACH), errors.Is(err, syscall.EHOSTUNREACH), errors.Is(err, syscall.ENETDOWN):
 		return i18n.T("现在没有可用的网络。")
-	case errors.Is(err, syscall.ECONNRESET), errors.Is(err, io.ErrUnexpectedEOF):
+	case netx.Reset(err), errors.Is(err, io.ErrUnexpectedEOF):
 		return i18n.T("连接被中断。")
 	case errors.As(err, &unknown), errors.As(err, &host), errors.As(err, &invalid), errors.As(err, &verify):
 		return i18n.T("服务器的证书无效。")
@@ -77,11 +78,11 @@ func Reason(err error) string {
 		return i18n.T("找不到服务器，请检查网络和地址。")
 	case has("i/o timeout", "deadline exceeded", "timeout exceeded", "handshake timeout", "operation timed out"):
 		return i18n.T("连接超时。")
-	case has("connection refused"):
+	case has("connection refused", "actively refused"):
 		return i18n.T("服务器拒绝了连接。")
 	case has("network is unreachable", "no route to host", "network is down"):
 		return i18n.T("现在没有可用的网络。")
-	case has("connection reset", "unexpected eof"):
+	case has("connection reset", "unexpected eof", "forcibly closed"):
 		return i18n.T("连接被中断。")
 	case has("x509:", "tls: failed to verify"):
 		return i18n.T("服务器的证书无效。")

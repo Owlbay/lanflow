@@ -467,6 +467,16 @@ func TestResumeNotices(t *testing.T) {
 	})
 }
 
+// winsock is an error of a connection on Windows: its number, and the system's
+// text of it.
+type winsock struct {
+	errno syscall.Errno
+	text  string
+}
+
+func (e winsock) Error() string { return "wsarecv: " + e.text }
+func (e winsock) Unwrap() error { return e.errno }
+
 func TestReason(t *testing.T) {
 	defer i18n.SetLang(i18n.Lang())
 	i18n.SetLang(i18n.ZH)
@@ -475,6 +485,7 @@ func TestReason(t *testing.T) {
 		timeout = "连接超时。"
 		refused = "服务器拒绝了连接。"
 		noNet   = "现在没有可用的网络。"
+		cut     = "连接被中断。"
 		cert    = "服务器的证书无效。"
 	)
 	for _, c := range []struct {
@@ -487,9 +498,16 @@ func TestReason(t *testing.T) {
 		{timeoutErr{}, timeout},
 		{fmt.Errorf("dial: %w", syscall.ECONNREFUSED), refused},
 		{fmt.Errorf("dial: %w", syscall.ENETUNREACH), noNet},
+		{fmt.Errorf("read: %w", syscall.ECONNRESET), cut},
+		// Windows, whose text may be in the system's language
+		{winsock{10061, "由于目标计算机积极拒绝，无法连接。"}, refused},
+		{winsock{10054, "远程主机强迫关闭了一个现有的连接。"}, cut},
+		{winsock{10053, "你的主机中的软件中止了一个已建立的连接。"}, cut},
+		{errors.New("connectex: No connection could be made because the target machine actively refused it."), refused},
+		{errors.New("wsarecv: An existing connection was forcibly closed by the remote host."), cut},
 		{errors.New(`Get "https://a.example": dial tcp: lookup a.example: no such host`), noHost},
 		{errors.New("dial tcp 203.0.113.1:443: i/o timeout"), timeout},
-		{errors.New("read: connection reset by peer"), "连接被中断。"},
+		{errors.New("read: connection reset by peer"), cut},
 		{errors.New("tls: failed to verify certificate: x509: certificate has expired"), cert},
 		{errors.New("下载失败：HTTP 502"), "服务器返回了错误（HTTP 502）。"},
 		{errors.New("HTTP/1.1 404 Not Found"), "服务器返回了错误（HTTP 404）。"},

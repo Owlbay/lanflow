@@ -33,12 +33,23 @@ func TestTransportErrorKeepsUnreachable(t *testing.T) {
 	}
 }
 
+// winsock is an error of a connection on a Windows of another language: its
+// number, and the system's text of it.
+type winsock struct {
+	errno syscall.Errno
+	text  string
+}
+
+func (e winsock) Error() string { return "wsarecv: " + e.text }
+func (e winsock) Unwrap() error { return e.errno }
+
 // A connection that failed is told with the reason and what to do; what the
 // library said is kept beside it, without the link.
 func TestTransportErrorWords(t *testing.T) {
 	const (
-		cut  = "下载失败：sub.example.com 中断了连接，请检查网络后重试"
-		lost = "下载失败：无法连接到 sub.example.com，请检查网络或链接"
+		cut     = "下载失败：sub.example.com 中断了连接，请检查网络后重试"
+		lost    = "下载失败：无法连接到 sub.example.com，请检查网络或链接"
+		refused = "下载失败：sub.example.com 拒绝连接，请稍后重试"
 	)
 	u, _ := url.Parse("https://sub.example.com/sub?token=secret")
 	for _, c := range []struct {
@@ -49,6 +60,10 @@ func TestTransportErrorWords(t *testing.T) {
 		{io.ErrUnexpectedEOF, cut},
 		{&net.OpError{Op: "read", Err: os.NewSyscallError("read", syscall.ECONNRESET)}, cut},
 		{errors.New("wsarecv: An existing connection was forcibly closed by the remote host."), cut},
+		{winsock{10054, "远程主机强迫关闭了一个现有的连接。"}, cut},
+		{winsock{10053, "你的主机中的软件中止了一个已建立的连接。"}, cut},
+		{winsock{10061, "由于目标计算机积极拒绝，无法连接。"}, refused},
+		{&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ECONNREFUSED)}, refused},
 		{&net.OpError{Op: "dial", Err: os.NewSyscallError("connect", syscall.ENETUNREACH)}, lost},
 		{fmt.Errorf("odd answer to %s", u), lost},
 	} {

@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"syscall"
 	"testing"
 
 	"lanflow/internal/model"
@@ -170,6 +171,9 @@ func TestImportFailureWords(t *testing.T) {
 		{io.EOF, "下载失败：example.com 中断了连接，请检查网络后重试", "EOF", ""},
 		{io.ErrUnexpectedEOF, "下载失败：example.com 中断了连接，请检查网络后重试", "unexpected EOF", "连接被中断。"},
 		{noRoute(), "下载失败：无法连接到 example.com，请检查网络或链接", "no route to host", "现在没有可用的网络。"},
+		{syscall.ECONNREFUSED, "下载失败：example.com 拒绝连接，请稍后重试", "connection refused", "服务器拒绝了连接。"},
+		{winsock{10061, "由于目标计算机积极拒绝，无法连接。"}, "下载失败：example.com 拒绝连接，请稍后重试", "积极拒绝", "服务器拒绝了连接。"},
+		{winsock{10054, "远程主机强迫关闭了一个现有的连接。"}, "下载失败：example.com 中断了连接，请检查网络后重试", "强迫关闭", "连接被中断。"},
 	} {
 		h := newHarness(t, nil)
 		h.s.d.prof = downloadProf{h.prof, roundTripFunc(func(*http.Request) (*http.Response, error) { return nil, c.err })}

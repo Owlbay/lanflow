@@ -14,7 +14,6 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"gopkg.in/yaml.v3"
@@ -200,17 +199,18 @@ func transportWords(err error, u *url.URL) error {
 		return ErrTimeout
 	}
 	msg := sanitizeErr(err, u)
+	var said string
 	switch {
 	case strings.Contains(msg, "no such host"):
 		return fmt.Errorf(i18n.T("下载失败：无法解析域名 %s，请检查订阅链接或网络"), u.Hostname())
-	case strings.Contains(msg, "connection refused"):
-		return fmt.Errorf(i18n.T("下载失败：%s 拒绝连接，请稍后重试"), u.Host)
+	case netx.Refused(err) || strings.Contains(msg, "connection refused"):
+		said = i18n.Tf("下载失败：%s 拒绝连接，请稍后重试", u.Host)
 	case strings.Contains(msg, "certificate") || strings.Contains(msg, "x509") || strings.Contains(msg, "tls:"):
 		return fmt.Errorf(i18n.T("下载失败：%s 的 TLS 证书无效（%s）"), u.Host, msg)
-	}
-	said := i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", u.Host)
-	if cutOff(err) {
+	case cutOff(err):
 		said = i18n.Tf("下载失败：%s 中断了连接，请检查网络后重试", u.Host)
+	default:
+		said = i18n.Tf("下载失败：无法连接到 %s，请检查网络或链接", u.Host)
 	}
 	var ue *url.Error
 	if errors.As(err, &ue) {
@@ -237,7 +237,7 @@ func (e *downloadError) Original() string { return e.raw }
 // cutOff reports whether err is of a connection that ended before the answer was
 // all there.
 func cutOff(err error) bool {
-	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) || errors.Is(err, syscall.ECONNRESET) || errors.Is(err, syscall.EPIPE) {
+	if netx.CutOff(err) {
 		return true
 	}
 	msg := err.Error()

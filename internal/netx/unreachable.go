@@ -28,6 +28,18 @@ func isAny(err error, errs ...error) bool {
 	return slices.ContainsFunc(errs, func(e error) bool { return errors.Is(err, e) })
 }
 
+// Refused reports whether err is of a server that refused the connection.
+func Refused(err error) bool { return isAny(err, syscall.ECONNREFUSED, wsaConnRefused) }
+
+// Reset reports whether err is of a connection that was broken off.
+func Reset(err error) bool { return isAny(err, syscall.ECONNRESET, wsaConnReset, wsaConnAborted) }
+
+// CutOff reports whether err is of a connection that ended before the answer
+// was all there: broken off, or closed.
+func CutOff(err error) bool {
+	return Reset(err) || isAny(err, io.EOF, io.ErrUnexpectedEOF, syscall.EPIPE)
+}
+
 // Unreachable reports whether err is of a connection that nothing answered:
 // the name could not be looked up, or the address not be dialed. A refusal or
 // a reset is an answer.
@@ -61,8 +73,7 @@ func ProxyFailed(err error) bool {
 		return true
 	case err == nil, errors.Is(err, context.Canceled):
 		return false
-	case isAny(err, io.EOF, io.ErrUnexpectedEOF,
-		syscall.ECONNRESET, syscall.EPIPE, wsaConnReset, wsaConnAborted):
+	case CutOff(err):
 		return true
 	}
 	var ue *url.Error // net/http has the status line of a CONNECT as text

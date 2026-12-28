@@ -42,6 +42,34 @@ func TestUnreachable(t *testing.T) {
 	}
 }
 
+// The three are told by number: on Windows the numbers are Winsock's, and the
+// text may be in the system's language.
+func TestHowAConnectionEnded(t *testing.T) {
+	for name, c := range map[string]struct {
+		err                    error
+		refused, reset, cutOff bool
+	}{
+		"refused":                     {syscall.ECONNREFUSED, true, false, false},
+		"refused, as Windows says it": {syscall.Errno(10061), true, false, false},
+		"reset":                       {syscall.ECONNRESET, false, true, true},
+		"reset, as Windows says it":   {syscall.Errno(10054), false, true, true},
+		"aborted, as Windows says it": {syscall.Errno(10053), false, true, true},
+		"broken pipe":                 {syscall.EPIPE, false, false, true},
+		"closed":                      {io.EOF, false, false, true},
+		"closed halfway":              {io.ErrUnexpectedEOF, false, false, true},
+		"no route":                    {syscall.EHOSTUNREACH, false, false, false},
+		"none":                        {nil, false, false, false},
+	} {
+		err := c.err
+		if err != nil {
+			err = fmt.Errorf("x: %w", err)
+		}
+		if Refused(err) != c.refused || Reset(err) != c.reset || CutOff(err) != c.cutOff {
+			t.Errorf("%s: refused %v, reset %v, cut off %v", name, Refused(err), Reset(err), CutOff(err))
+		}
+	}
+}
+
 func TestProxyFailed(t *testing.T) {
 	connect := func(status string) error {
 		return &url.Error{Op: "Get", URL: "https://192.168.1.20/", Err: errors.New(status)}
