@@ -124,6 +124,31 @@ func TestNotifySwitches(t *testing.T) {
 	}
 }
 
+// TestCaptureNotUnderNotify: 抓包, a card without a title, comes right after the
+// first one, which has none either, and not under the title of 系统通知.
+func TestCaptureNotUnderNotify(t *testing.T) {
+	for _, f := range notifyForms {
+		t.Run(f.name, func(t *testing.T) {
+			n := newNotifyPage(t, f.form, f.mobile, f.look, perm.Allowed)
+			want := []string{"语言", "抓包（HTTPS 解密）", "系统通知", "菜单栏显示", "全局快捷键", "数据"}
+			if f.mobile {
+				want = []string{"语言", "抓包（HTTPS 解密）", "系统通知", "数据"}
+			}
+			if f.look == mobile.Material { // no 抓包 there
+				want = []string{"语言", "电池管理", "系统通知", "数据"}
+			}
+			top := float32(-1)
+			for _, text := range want {
+				r, ok := n.tt.Find(text)
+				if !ok || r.Y <= top {
+					t.Fatalf("%q at %+v (%v), want %q from the top: %q", text, r, ok, want, n.tt.Texts())
+				}
+				top = r.Y
+			}
+		})
+	}
+}
+
 // TestNotifySwitchAsks: a click on one asks the system, and turns on that one
 // alone once it is allowed. A refusal leaves all of them off, with the way out
 // there is; what was clicked is on once that led to it.

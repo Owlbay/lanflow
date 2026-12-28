@@ -27,12 +27,12 @@ func (p *Page) general(c *ui.Context, t *ui.Theme, s model.Settings) {
 		}
 		p.languageRows(c, s)
 	})
-	p.notifySection(c, s)
 	if env.PhoneUI && e.Mobile && env.Material() { // no 抓包 on Android; the battery instead
 		p.phoneAndroidBattery(c, s)
 	} else {
-		p.captureSection(c, s)
+		p.captureSection(c, s) // without a title: not under that of another
 	}
+	p.notifySection(c, s)
 	if e.Mac {
 		p.menuBarSection(c, t, s)
 	}
