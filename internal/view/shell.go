@@ -1033,14 +1033,26 @@ func (s *Shell) View(c *ui.Context) {
 		s.dropOverlay(c)
 	}
 	s.shortcuts(c)
-	// Android's back, as on a phone (phoneView): on 概览 it is left to the
-	// system, which leaves the app.
-	if s.opts.Mobile && s.page != env.Overview && c.Shortcut(0, ui.KeyBack) {
-		s.tabletBack()
-	}
 	s.dialogs(c, st)
 	s.paletteDialog(c)
+	// Android's back, as on a phone (phoneView): on 概览 it is left to the
+	// system, which leaves the app.
+	if env.BackShortcut(c, s.opts.Mobile && s.tabletCanBack()) {
+		s.tabletBack()
+	}
 	s.toastView(c)
+}
+
+// tabletCanBack reports whether tabletBack can go back inside the app.
+func (s *Shell) tabletCanBack() bool {
+	if s.page == env.Conns || s.page == env.Aggregate {
+		if st, ok := s.pageIfCreated(s.page).(env.PhoneStack); ok {
+			if _, _, open := st.PhoneSub(); open {
+				return true
+			}
+		}
+	}
+	return s.page != env.Overview
 }
 
 // tabletBack goes back one step on a tablet: from what the page opened over

@@ -7,6 +7,10 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
     <application>
+        <provider
+            android:name="lanflow.internal.platform.tunnel.android.LanflowInitProvider"
+            android:authorities="${applicationId}.lanflow.init"
+            android:exported="false" />
         <service
             android:name="lanflow.internal.platform.tunnel.android.LanflowVpnService"
             android:exported="false"
