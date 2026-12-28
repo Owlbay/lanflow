@@ -872,7 +872,8 @@ func (s *Service) TestAllDelays() error {
 // ---- proxy providers (代理集合) ----
 
 // refreshProxyProvidersCtx reloads GET /providers/proxies, bounded by
-// parent (nil = rootCtx); it emits only when the providers changed.
+// parent (nil = rootCtx); it emits only when the providers changed, or
+// whether they could be read (ProxySnapshot.ProvidersRead).
 // 返回值用于确认本轮成员清单是否可用于判定固定节点已从订阅中消失。
 func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	if !s.running() {
@@ -883,8 +884,12 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	cancel()
 	if err != nil {
 		s.mu.Lock()
+		changed := s.state.pprovsOK
 		s.state.pprovsOK = false
 		s.mu.Unlock()
+		if changed {
+			s.em.emit(TopicProxies)
+		}
 		return false
 	}
 	provs := make([]model.ProxyProvider, 0, len(raw))
@@ -903,7 +908,7 @@ func (s *Service) refreshProxyProvidersCtx(parent context.Context) bool {
 	}
 	sort.Slice(provs, func(i, j int) bool { return provs[i].Name < provs[j].Name })
 	s.mu.Lock()
-	changed := !proxyProvidersEqual(provs, s.state.pprovs)
+	changed := !s.state.pprovsOK || !proxyProvidersEqual(provs, s.state.pprovs)
 	s.state.pprovs, s.state.pprovsOK = provs, true
 	s.mu.Unlock()
 	if changed {

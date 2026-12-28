@@ -166,6 +166,10 @@ type ProxySnapshot struct {
 	// (TestGroupDelay, TestProxyDelay, TestAllDelays), added up while several
 	// run: both are 0 when none does.
 	TestDone, TestTotal int
+	// ProvidersRead reports that API.ProxyProviders is what the core has: its
+	// last read succeeded. Without it a node missing from both lists may exist
+	// all the same; no provider at all does not tell.
+	ProvidersRead bool
 }
 
 // Subscription is one imported profile.

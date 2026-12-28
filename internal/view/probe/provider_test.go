@@ -141,13 +141,31 @@ func TestProbeProviderNodeMissing(t *testing.T) {
 	}
 }
 
+// A configuration without groups and providers has none of the latter to show:
+// they are read all the same, and a node that is gone is said to be missing.
+func TestProbeProviderNodeNoProviders(t *testing.T) {
+	for _, phone := range []bool{false, true} {
+		api, p, _, tt := openAt(t, phone, node)
+		p.choose(provided)
+		p.e.API = listed{api, func(_ *model.ProxySnapshot, provs *[]model.ProxyProvider) { *provs = nil }}
+		tt.Frame()
+		tt.Frame()
+		want(t, tt, "出口 IP · "+provided, "找不到节点「"+provided+"」，它可能已从订阅或代理集合中移除。请选择其他出口。")
+		if a, ok := tt.Access("开始检测"); !ok || !a.Disabled {
+			t.Errorf("phone %v: the button: %v %+v", phone, ok, a)
+		}
+	}
+}
+
 // Before the providers were read, or with the core stopped, a node is not
 // said to be missing, and the page stays with it.
 func TestProbeProviderNodeUnknown(t *testing.T) {
 	for _, stopped := range []bool{false, true} {
 		api, p, _, tt := openAt(t, false, node)
 		p.choose(provided)
-		p.e.API = listed{api, func(_ *model.ProxySnapshot, provs *[]model.ProxyProvider) { *provs = nil }}
+		p.e.API = listed{api, func(snap *model.ProxySnapshot, provs *[]model.ProxyProvider) {
+			snap.ProvidersRead, *provs = stopped, nil // each keeps it from being told by itself
+		}}
 		if stopped {
 			if err := api.StopCore(); err != nil {
 				t.Fatal(err)

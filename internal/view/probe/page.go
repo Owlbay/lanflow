@@ -74,10 +74,10 @@ func New(e *env.Env) *Page {
 // nodes is what the core lists: the proxies, those that only its proxy
 // providers have included. gone reports of a name that it is not there; it
 // does not while that cannot be told, as with the core not running or a list
-// not read yet (the core has a provider of its own in any case).
+// not read yet.
 func (p *Page) nodes(st model.Status) (snap model.ProxySnapshot, gone func(name string) bool) {
 	proxies, provs := p.e.API.Proxies(), p.e.API.ProxyProviders()
-	complete := st.Core == model.CoreRunning && len(proxies.Proxies) > 0 && len(provs) > 0
+	complete := st.Core == model.CoreRunning && len(proxies.Proxies) > 0 && proxies.ProvidersRead
 	snap = proxies.WithProviderNodes(provs)
 	return snap, func(name string) bool {
 		_, listed := snap.Proxies[name]

@@ -397,6 +397,7 @@ func (f *Fake) Proxies() model.ProxySnapshot {
 		s.Proxies[k] = v
 	}
 	s.TestDone, s.TestTotal = f.testDone, f.testTotal
+	s.ProvidersRead = true
 	s.ApplyGroupDelays()
 	return s
 }

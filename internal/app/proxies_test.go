@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -198,6 +199,43 @@ func TestOwnProvidersHidden(t *testing.T) {
 	}
 	if want := []string{"机场", "节点选择"}; !slices.Equal(names, want) {
 		t.Errorf("providers %q, want %q", names, want)
+	}
+}
+
+// TestProvidersRead: the snapshot tells whether the providers could be read,
+// also where none of them is the user's, and a change of that is announced.
+func TestProvidersRead(t *testing.T) {
+	h := newHarness(t, func(h *harness) {
+		h.ctrl.pprovs = map[string]controller.ProxyProvider{
+			"default":  {Name: "default", VehicleType: "Compatible", Proxies: []controller.Proxy{{Name: "香港 01"}}},
+			probeGroup: {Name: probeGroup, VehicleType: "Compatible", Proxies: []controller.Proxy{{Name: "香港 01"}}},
+		}
+	})
+	if h.s.Proxies().ProvidersRead {
+		t.Error("read before the core ran")
+	}
+	startCore(t, h)
+	if n := len(h.s.ProxyProviders()); n != 0 || !h.s.Proxies().ProvidersRead {
+		t.Errorf("%d providers, read: %v", n, h.s.Proxies().ProvidersRead)
+	}
+	for _, c := range []struct {
+		err  error
+		says bool
+	}{{errors.New("no answer"), true}, {errors.New("no answer"), false}, {nil, true}, {nil, false}} {
+		time.Sleep(2 * coalesceWindow) // what was announced before has gone out
+		h.ctrl.hook(func(f *fakeCtrl) { f.pprovErr = c.err })
+		var said atomic.Bool
+		off := h.s.OnChange(func(tp Topic) {
+			if tp == TopicProxies {
+				said.Store(true)
+			}
+		})
+		h.s.refreshProxyProvidersCtx(nil)
+		time.Sleep(2 * coalesceWindow)
+		off()
+		if read := h.s.Proxies().ProvidersRead; read != (c.err == nil) || said.Load() != c.says {
+			t.Errorf("error %v: read %v, announced %v, want %v", c.err, read, said.Load(), c.says)
+		}
 	}
 }
 

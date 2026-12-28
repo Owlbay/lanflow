@@ -1353,6 +1353,7 @@ func (s *Service) Proxies() model.ProxySnapshot {
 	if t := s.state.delayTests; t != nil {
 		out.TestDone, out.TestTotal = t.done, t.total
 	}
+	out.ProvidersRead = s.state.pprovsOK
 	return out
 }
 
