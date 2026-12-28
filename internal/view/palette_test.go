@@ -1,6 +1,7 @@
 package view
 
 import (
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -8,8 +9,10 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
 	"lanflow/internal/view/settings"
@@ -443,5 +446,43 @@ func TestPaletteClearLogs(t *testing.T) {
 	tt.Frame()
 	if len(api.Logs()) != 0 {
 		t.Fatalf("%d lines are left", len(api.Logs()))
+	}
+}
+
+// oldChain is the fake whose core still has the group and the node of a chain
+// that is off the list.
+type oldChain struct{ *fake.Fake }
+
+func (a oldChain) Proxies() model.ProxySnapshot {
+	px := a.Fake.Proxies()
+	node := profile.ChainCloneName("gone", 2)
+	px.Proxies = maps.Clone(px.Proxies)
+	px.Proxies[node] = model.Proxy{Name: node, Type: "Trojan"}
+	px.Groups = append(slices.Clone(px.Groups), model.ProxyGroup{Name: "旧链路", Type: model.GroupSelect, Now: node, All: []string{node}})
+	return px
+}
+
+// TestPaletteChainNames: a chain's group says its path, as in 代理, and no
+// node made of a chain (profile.ChainClonePrefix) is named.
+func TestPaletteChainNames(t *testing.T) {
+	api := oldChain{fake.NewInstant()}
+	if _, err := api.SetProxyChains([]model.ProxyChain{{Name: "公司出口", Enabled: true, Hops: []string{"香港 01", "东京 03"}}}); err != nil {
+		t.Fatal(err)
+	}
+	s := New(api, Options{Mac: true})
+	t.Cleanup(s.Close)
+	subs := map[string]string{}
+	for _, it := range s.palItems(ui.Services{}) {
+		if strings.Contains(strings.ToUpper(it.title+it.sub+it.match), profile.ChainClonePrefix) {
+			t.Errorf("an internal name in %q %q", it.title, it.sub)
+		}
+		if it.group == palGroups {
+			subs[it.title] = it.sub
+		}
+	}
+	for group, want := range map[string]string{"公司出口": "选择 · 香港 01 → 东京 03", "旧链路": "选择 · 1 个节点"} {
+		if subs[group] != want {
+			t.Errorf("%s: %q, want %q", group, subs[group], want)
+		}
 	}
 }

@@ -12,6 +12,7 @@ import (
 	"lanflow/internal/app"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 	"lanflow/internal/view/hotkey"
 	"lanflow/internal/view/logs"
@@ -231,6 +232,7 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			}
 		}
 		groups := map[string]bool{}
+		chains := api.ProxyChains()
 		for _, g := range px.Groups {
 			groups[g.Name] = true
 			if g.Hidden || (g.Name == "GLOBAL" && st.Mode != model.ModeGlobal) {
@@ -238,14 +240,19 @@ func (s *Shell) palItems(svc ui.Services) []palItem {
 			}
 			name := g.Name
 			sub := i18n.Tn(len(g.All), "%s · %d 个节点", env.GroupTypeName(g.Type), len(g.All))
-			if g.Now != "" {
-				sub = env.GroupTypeName(g.Type) + " · " + g.Now
+			now := g.Now
+			if profile.IsChainClone(now) { // the path it stands for, as in 代理; none where the chain is gone
+				ch, _, _, _ := profile.ChainHopOf(now, chains)
+				now = strings.Join(ch.Hops, " → ")
+			}
+			if now != "" {
+				sub = env.GroupTypeName(g.Type) + " · " + now
 			}
 			add(palGroups, "proxies", g.Name, sub, "group "+string(g.Type), func() { s.navigate(env.Proxies, name) })
 		}
 		names := make([]string, 0, len(px.Proxies))
 		for n := range px.Proxies {
-			if !groups[n] && n != "DIRECT" && n != "REJECT" && n != "REJECT-DROP" && n != "PASS" && n != "COMPATIBLE" {
+			if !groups[n] && n != "DIRECT" && n != "REJECT" && n != "REJECT-DROP" && n != "PASS" && n != "COMPATIBLE" && !profile.IsChainClone(n) {
 				names = append(names, n)
 			}
 		}
