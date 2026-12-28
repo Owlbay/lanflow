@@ -227,8 +227,10 @@ func (k *keys) bind(s shortcut) error {
 
 // drop unregisters the shortcut of action, or takes it out of the queue. The
 // one the desktop asks about stays registered until the answer, which is how
-// the question is known to be over (answer).
-func (k *keys) drop(action string) {
+// the question is known to be over (answer). saved is what the settings still
+// have for an action that the user cleared, "" for any other: whoever looks
+// finds it asked about or cleared, never waiting for the desktop.
+func (k *keys) drop(action, saved string) {
 	k.mu.Lock()
 	acc := k.bound[action]
 	registered := acc != "" && !k.asked.is(action, acc) && !k.queued(action)
@@ -236,7 +238,11 @@ func (k *keys) drop(action string) {
 	delete(k.waiting, action)
 	delete(k.held, action)
 	delete(k.before, action)
-	delete(k.cleared, action)
+	if saved != "" {
+		k.cleared[action] = saved
+	} else {
+		delete(k.cleared, action)
+	}
 	k.queue = slices.DeleteFunc(k.queue, func(s shortcut) bool { return s.action == action })
 	k.mu.Unlock()
 	if registered {
@@ -353,7 +359,7 @@ func (k *keys) rebind() (asked bool) {
 		}
 		asked = true
 		onMain(func() {
-			k.drop(action)
+			k.drop(action, "")
 			if err := k.register(action, acc); err != nil {
 				log.Printf("lanflow: shortcut %s %q: %v", action, acc, err)
 			}
@@ -416,7 +422,11 @@ func (k *keys) set(action, acc string) error {
 		k.mu.Lock()
 		before := k.before[action]
 		k.mu.Unlock()
-		k.drop(action)
+		var cleared string
+		if acc == "" {
+			cleared = k.h.hostAPI().Settings().ShortcutOf(action)
+		}
+		k.drop(action, cleared)
 		forgot = perm.ShortcutForgotten(action)
 		if acc != "" {
 			if saved := k.h.hostAPI().Settings().ShortcutOf(action); saved != acc && k.unconfirmed(action, acc) {
@@ -429,10 +439,6 @@ func (k *keys) set(action, acc string) error {
 				k.mu.Unlock()
 			}
 			err = k.register(action, acc)
-		} else if saved := k.h.hostAPI().Settings().ShortcutOf(action); saved != "" {
-			k.mu.Lock()
-			k.cleared[action] = saved
-			k.mu.Unlock()
 		}
 		k.next() // the one gone may have been waited for
 	}

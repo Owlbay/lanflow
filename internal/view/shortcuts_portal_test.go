@@ -476,6 +476,46 @@ func TestWaylandClearedBeforeSave(t *testing.T) {
 	pt.state(perm.NotAsked)
 }
 
+// watchedAPI calls onSettings, once armed, each time the settings are read.
+type watchedAPI struct {
+	app.API
+	onSettings func()
+}
+
+func (a *watchedAPI) Settings() model.Settings {
+	if fn := a.onSettings; fn != nil {
+		a.onSettings = nil // what fn does reads them too
+		defer func() { a.onSettings = fn }()
+		fn()
+	}
+	return a.API.Settings()
+}
+
+// While a refused shortcut is being cleared, whoever asks finds it refused or
+// gone, never as one that waits for 启用: a request for the permission that ends
+// with it would say so.
+func TestWaylandNeverWaitsWhileCleared(t *testing.T) {
+	const tun = model.ShortcutTUN
+	pt := newPortalTest(t)
+	pt.record(tun, tunKeys)
+	pt.p.answer(t, false)
+	pt.state(perm.Denied)
+	var seen []perm.State
+	api := &watchedAPI{API: pt.api}
+	api.onSettings = func() {
+		seen = append(seen, perm.System()[perm.Shortcuts].Query(context.Background()))
+	}
+	pt.b.api = api
+	if err := pt.b.SetShortcut(tun, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) == 0 || slices.Contains(seen, perm.NotAsked) {
+		t.Errorf("seen %v", seen)
+	}
+	pt.b.api = pt.api
+	pt.state(perm.Allowed)
+}
+
 // A desktop that never answers: the others stay as they are, recording more
 // does not wait, 重试 can be called off, and the next run asks nothing.
 func TestWaylandNeverAnswers(t *testing.T) {
