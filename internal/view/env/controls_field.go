@@ -69,12 +69,15 @@ func SearchBox(c *ui.Context, value *string, placeholder string) ui.Element {
 var android = runtime.GOOS == "android"
 
 // androidSearch is the search field of SearchBox on Android, in the look of
-// ui.SearchField, whose own text input is out of reach.
+// ui.SearchField, whose own text input is out of reach. Two things of Android's
+// keyboards need it:
 //
-// Android's keyboards compose English too, a word at a time, which is in *value
-// only once it is done: nothing would be found while typing. Without
-// suggestions they send each letter. An input method that needs to compose, as
-// Pinyin, still does.
+// They compose English too, a word at a time, which is in *value only once it
+// is done: nothing would be found while typing. Without suggestions they send
+// each letter. An input method that needs to compose, as Pinyin, still does.
+//
+// And one that was put away comes back only if the field asks. MyGo does not
+// after a quick tap where the field scrolls, if it has had the focus all along.
 func androidSearch(c *ui.Context, look func(ui.Element) ui.Element, value *string) ui.Element {
 	const pad, glass, gap, cross = 14, 15, 8, 16 // as SearchBox and MyGo have them
 	k := Tokens(c)
@@ -89,6 +92,7 @@ func androidSearch(c *ui.Context, look func(ui.Element) ui.Element, value *strin
 		PlaceholderColor(k.Placeholder).
 		FocusRing(false).FocusRingOffset(-8) // fieldEdge is on the edge: as it comes into view it needs no room
 	DropComposed(value)
+	askKeyboard(c, f)
 	if *value != "" {
 		// A finger's target around the small button that shows. An input holds
 		// no other elements, so it lies over it.
@@ -119,6 +123,23 @@ func androidSearch(c *ui.Context, look func(ui.Element) ui.Element, value *strin
 // searchGlass is the magnifying glass of ui.SearchField, MingCute's search icon
 // (Apache License 2.0, https://github.com/Richard9394/MingCute/blob/main/LICENSE).
 var searchGlass = ui.MustParseSVG([]byte(`<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><path fill="none" stroke="currentColor" stroke-linecap="round" stroke-width="2" d="M14.5 14.5L20 20m-4-10a6 6 0 1 1-12 0a6 6 0 0 1 12 0Z"/></svg>`))
+
+// askKeyboard has Android's keyboard come back as f, which has had the focus,
+// is tapped. Android shows it for a field of other traits: the two kinds it
+// takes turns with are the same keyboard there.
+func askKeyboard(c *ui.Context, f ui.Element) {
+	type asked struct{ focused, held, other bool }
+	s := ui.Local(f, "keyboard", func() asked { return asked{} })
+	_, _, bottom, _ := c.SafeArea()
+	const bars = 120 // the system's own are far less tall than a keyboard
+	if f.Clicked() && s.focused && !s.held && !f.Composing() && bottom < bars {
+		s.other = !s.other
+	}
+	s.focused, s.held = f.Focused(), f.Pressed() // held: MyGo asks for it
+	if s.other {
+		f.Keyboard(ui.KeyboardSearch)
+	}
+}
 
 // DropComposed takes out of *value, what a field holds, the narrow spaces an
 // input method sets between syllables ("go o"): they stay in what is left as it

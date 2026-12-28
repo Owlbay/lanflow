@@ -2,6 +2,7 @@ package env_test
 
 import (
 	"image"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -69,6 +70,54 @@ func TestAndroidSearchLetters(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestAndroidSearchKeyboardBack: a quick tap on a search field that has had the
+// focus brings the keyboard back that was put away, and leaves one that is up.
+// Android shows it when MyGo asks or the traits change (SurfaceWindow.kt).
+func TestAndroidSearchKeyboardBack(t *testing.T) {
+	env.AsAndroid(true, func() {
+		for _, value := range []string{"", "git"} {
+			query := value
+			tt, _ := searchPage(t, &query)
+			r, _ := tt.Access("搜索主机")
+			for name, x := range map[string]float32{"text": r.Bounds.X + r.Bounds.W/2, "icon": r.Bounds.X + 20} {
+				tap := func() {
+					tt.Advance(time.Second)
+					tt.FingerDown(x, r.Bounds.Y+r.Bounds.H/2)
+					tt.FingerUp(x, r.Bounds.Y+r.Bounds.H/2)
+					rest(tt)
+				}
+				tap()
+				if up, _ := tt.TextInputActive(); !up {
+					t.Fatalf("%q, %s: the first tap brings no keyboard", value, name)
+				}
+				tt.SetInsets(0, 0, 160, 0) // it is up
+				rest(tt)
+				was, shows := traitsOf(t, tt)
+				tap()
+				if now, n := traitsOf(t, tt); !reflect.DeepEqual(now, was) || n != shows {
+					t.Errorf("%q, %s: a tap restarts the keyboard that is up: %v, was %v", value, name, now, was)
+				}
+				tt.SetInsets(0, 0, 0, 0) // the user put it away
+				rest(tt)
+				for i := range 3 {
+					was, shows := traitsOf(t, tt)
+					tap()
+					now, n := traitsOf(t, tt)
+					if reflect.DeepEqual(now, was) && n == shows {
+						t.Errorf("%q, %s: tap %d does not bring the keyboard back", value, name, i+1)
+					}
+					if now["Autocorrect"] != was["Autocorrect"] || now["Capitalize"] != was["Capitalize"] {
+						t.Errorf("%q, %s: another keyboard, %v for %v", value, name, now, was)
+					}
+				}
+			}
+			if query != value {
+				t.Errorf("the taps change %q to %q", value, query)
+			}
+		}
+	})
 }
 
 // TestAndroidSearchLook: it looks as the search field of the other systems, with
