@@ -311,17 +311,14 @@ func newMainWindow(shell *view.Shell, hidden bool) *mygo.Window {
 	// (docs/design.md §4); on a first launch it is clamped to the
 	// primary display's work area. StateKey restores the size and
 	// position of the last run over these.
-	width, height := view.FitWorkArea(mygo.Screen.PrimaryDisplay().WorkArea)
-	minHeight := view.MinHeight
-	if runtime.GOOS == "windows" {
-		minHeight = view.MinHeightWindows
-	}
+	work := mygo.Screen.PrimaryDisplay().WorkArea
+	width, height := view.FitWorkArea(work)
 	opts := mygo.WindowOptions{
 		Title:     "Lanflow",
 		Width:     width,
 		Height:    height,
 		MinWidth:  view.MinWidth,
-		MinHeight: minHeight,
+		MinHeight: view.WindowMinHeight(runtime.GOOS, work),
 		StateKey:  "main",
 		Hidden:    hidden,
 		Content:   ui.View(shell.View),

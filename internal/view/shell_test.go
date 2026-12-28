@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
@@ -665,6 +666,30 @@ func navNames() []string {
 		}
 	}
 	return names
+}
+
+// TestWindowMinHeight: on a Mac's low screen the window opens no lower than its
+// least height, which AppKit would make it as the appearance changes.
+func TestWindowMinHeight(t *testing.T) {
+	for _, tc := range []struct {
+		goos       string
+		work, want int
+	}{
+		{"darwin", 633, 599}, {"darwin", 680, 646}, {"darwin", 900, 646}, {"darwin", 0, 646}, // 0: not known
+		{"windows", 633, 600}, {"windows", 900, 600},
+		{"linux", 633, 680}, {"linux", 900, 680},
+	} {
+		if got := WindowMinHeight(tc.goos, mygo.Rectangle{Width: 1470, Height: tc.work}); got != tc.want {
+			t.Errorf("%s, a work area %d high: %d, want %d", tc.goos, tc.work, got, tc.want)
+		}
+	}
+	for high := 400; high <= 1400; high++ {
+		wa := mygo.Rectangle{Width: 1470, Height: high}
+		_, opens := FitWorkArea(wa)
+		if least := WindowMinHeight("darwin", wa) + macMinExtra; least > opens || least > high {
+			t.Fatalf("a work area %d high: the window opens %d high, and is at least %d", high, opens, least)
+		}
+	}
 }
 
 // TestShellSidebarFits: the smallest windows show every item and the status,

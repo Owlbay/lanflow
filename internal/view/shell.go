@@ -50,6 +50,10 @@ const (
 	// sidebar fits in less.
 	MinHeightWindows = 600
 	SidebarWidth     = env.SidebarWidth
+	// macMinExtra is what AppKit adds to the least height of a window whose
+	// content reaches under a title bar with a toolbar (TitleBarHiddenInset),
+	// as measured on macOS 27.
+	macMinExtra = 34
 )
 
 // FitWorkArea returns the default window size clamped to the work area
@@ -65,6 +69,23 @@ func FitWorkArea(wa mygo.Rectangle) (width, height int) {
 	width = min(wa.Width, max(min(width, wa.Width-margin), MinWidth))
 	height = min(wa.Height, max(min(height, wa.Height-margin), MinHeight))
 	return width, height
+}
+
+// WindowMinHeight returns the least height to give the window on goos. On
+// macOS it is no more than the work area's: a change of the appearance has
+// AppKit make a lower window as high as its least height, over the screen's
+// edge.
+func WindowMinHeight(goos string, wa mygo.Rectangle) int {
+	switch goos {
+	case "windows":
+		return MinHeightWindows
+	case "darwin":
+		if wa.Height > 0 {
+			return min(MinHeight, wa.Height) - macMinExtra
+		}
+		return MinHeight - macMinExtra
+	}
+	return MinHeight
 }
 
 // Options configure the shell.
