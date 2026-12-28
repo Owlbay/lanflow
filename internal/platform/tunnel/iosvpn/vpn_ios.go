@@ -161,12 +161,21 @@ func (v *VPN) LastEnd() error {
 	return lastEnd(p, boot, func() string { return lastLog(p) })
 }
 
+// call calls method of the plugin.
+func call(ctx context.Context, method string, args, reply any) error {
+	err := plugin.Call(ctx, pluginID, method, args, reply)
+	if ne := (*mygo.NativeError)(nil); errors.As(err, &ne) {
+		return coded(ne.Code, err)
+	}
+	return err
+}
+
 // askStatus asks the system for the VPN's status.
 func (v *VPN) askStatus(ctx context.Context) (string, error) {
 	var r struct {
 		Status string `json:"status"`
 	}
-	err := plugin.Call(ctx, pluginID, "status", nil, &r)
+	err := call(ctx, "status", nil, &r)
 	return r.Status, err
 }
 
@@ -212,17 +221,13 @@ func (v *VPN) waitDown(ctx context.Context) error {
 	}
 }
 
-// codeNoVPN is the plugin's error for a start with no configuration of ours
-// in the system, or with one that is not enabled.
-const codeNoVPN = "NoVPN"
-
 // State says how the configuration of the VPN stands in the system: StateNone,
 // StateOff or StateOn. It makes and changes none.
 func (v *VPN) State(ctx context.Context) (string, error) {
 	var r struct {
 		State string `json:"state"`
 	}
-	err := plugin.Call(ctx, pluginID, "state", nil, &r)
+	err := call(ctx, "state", nil, &r)
 	return r.State, err
 }
 
@@ -233,19 +238,19 @@ func (v *VPN) Ask(ctx context.Context) (bool, error) {
 	var r struct {
 		Allowed bool `json:"allowed"`
 	}
-	err := plugin.Call(context.WithoutCancel(ctx), pluginID, "allow", nil, &r)
+	err := call(context.WithoutCancel(ctx), "allow", nil, &r)
 	return r.Allowed, err
 }
 
 // Enable enables the configuration where another VPN has its place.
 func (v *VPN) Enable(ctx context.Context) error {
-	return plugin.Call(ctx, pluginID, "enable", nil, nil)
+	return call(ctx, "enable", nil, nil)
 }
 
 // OpenSettings opens Lanflow's page in the system settings: iOS has no way to
 // the one of the VPNs.
 func (v *VPN) OpenSettings(ctx context.Context) error {
-	return plugin.Call(ctx, pluginID, "settings", nil, nil)
+	return call(ctx, "settings", nil, nil)
 }
 
 // Start hands the config over and starts the VPN. A VPN still up from an
@@ -272,12 +277,12 @@ func (v *VPN) Start(ctx context.Context, spec core.Spec) error {
 	v.active, v.stopping = true, false
 	v.exited = make(chan error, 1)
 	v.mu.Unlock()
-	if err := plugin.Call(ctx, pluginID, "start", nil, nil); err != nil {
+	if err := call(ctx, "start", nil, nil); err != nil {
 		v.mu.Lock()
 		v.active = false
 		v.mu.Unlock()
-		if ne := (*mygo.NativeError)(nil); errors.As(err, &ne) && ne.Code == codeNoVPN {
-			return core.ErrVPNMissing
+		if errors.Is(err, core.ErrVPNMissing) {
+			return err
 		}
 		return fmt.Errorf(i18n.T("无法启动系统 VPN：%w"), err)
 	}
@@ -295,7 +300,7 @@ func (v *VPN) Stop(ctx context.Context) error {
 		v.active = false
 		v.mu.Unlock()
 	}()
-	if err := plugin.Call(ctx, pluginID, "stop", nil, nil); err != nil {
+	if err := call(ctx, "stop", nil, nil); err != nil {
 		return fmt.Errorf(i18n.T("无法停止系统 VPN：%w"), err)
 	}
 	if _, err := v.queryStatus(ctx); err != nil {
@@ -341,7 +346,7 @@ func (v *VPN) StageConfig(ctx context.Context, spec core.Spec) (string, error) {
 	var reply struct {
 		Data string `json:"data"`
 	}
-	if err := plugin.Call(ctx, pluginID, "message", map[string]string{"data": `{"op":"stage"}`}, &reply); err != nil {
+	if err := call(ctx, "message", map[string]string{"data": `{"op":"stage"}`}, &reply); err != nil {
 		return "", fmt.Errorf(i18n.T("系统 VPN 未能接收配置：%w"), err)
 	}
 	var r struct {

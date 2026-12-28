@@ -1,6 +1,7 @@
 package iosvpn
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -8,6 +9,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"lanflow/internal/core"
 )
 
 // The extension's Mihomo, the desktop's pinned core and this constant
@@ -269,5 +272,29 @@ func TestKeepsTUN(t *testing.T) {
 		if got := KeepsTUN([]byte(c.runs), []byte(c.next)); got != c.want {
 			t.Errorf("%s: %v", name, got)
 		}
+	}
+}
+
+// TestCoded: what the plugin fails with is known by its code, which the plugin
+// gives for that, and iOS's own text of it is kept.
+func TestCoded(t *testing.T) {
+	src, err := os.ReadFile("ios/LanflowTunnelPlugin.swift")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, code := range []string{codeNoVPN, codeConfig} {
+		if !strings.Contains(string(src), `PluginFailure("`+code+`"`) {
+			t.Errorf("the plugin gives no error the code %q", code)
+		}
+	}
+	said := errors.New("Config: IPC failed")
+	if got := coded(codeConfig, said); !errors.As(got, new(*core.VPNConfigError)) || got.Error() != said.Error() || !errors.Is(got, said) {
+		t.Errorf("%s: %#v", codeConfig, got)
+	}
+	if got := coded(codeNoVPN, said); got != core.ErrVPNMissing {
+		t.Errorf("%s: %v", codeNoVPN, got)
+	}
+	if got := coded("Start", said); got != said {
+		t.Errorf("Start: %#v", got)
 	}
 }

@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"lanflow/internal/core"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -492,6 +493,8 @@ func TestReason(t *testing.T) {
 		{errors.New("tls: failed to verify certificate: x509: certificate has expired"), cert},
 		{errors.New("下载失败：HTTP 502"), "服务器返回了错误（HTTP 502）。"},
 		{errors.New("HTTP/1.1 404 Not Found"), "服务器返回了错误（HTTP 404）。"},
+		{fmt.Errorf("无法启动系统 VPN：%w", &core.VPNConfigError{Err: errors.New("Config: IPC failed")}), "系统没能读取或保存 VPN 配置，请稍后重试。"},
+		{errors.New("Start: IPC failed"), ""}, // by its kind, not by what iOS says
 		{errors.New("HTTP 端口 4040 被占用"), ""},
 		{errors.New("覆写 YAML 有误"), ""},
 		{fmt.Errorf("%w：timeout exceeded", ErrInvalidConfig), ""},

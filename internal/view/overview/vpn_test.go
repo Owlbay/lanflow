@@ -10,6 +10,7 @@ import (
 
 	"lanflow/internal/app"
 	"lanflow/internal/app/fake"
+	"lanflow/internal/core"
 	"lanflow/internal/model"
 	"lanflow/internal/platform/perm"
 	"lanflow/internal/view/env"
@@ -305,6 +306,21 @@ func TestVPNAskFails(t *testing.T) {
 	v.hides(vpnRefused)
 	if len(said) != 1 || said[0].Title != "没能连接" || said[0].Raw != "no window" || said[0].Level != env.Attention || len(v.r.toasts) != 0 {
 		t.Errorf("said %+v, toasts %q", said, v.r.toasts)
+	}
+}
+
+// The card of a VPN configuration that iOS does not read has the reason, and
+// iOS's own words behind 查看详情.
+func TestVPNConfigFails(t *testing.T) {
+	const raw = "Config: IPC failed"
+	v := newVPNPage(t, env.FormPhone, perm.NotAsked)
+	v.api.Answer = func(app.Permission, app.PermissionOp) error { return &core.VPNConfigError{Err: errors.New(raw)} }
+	var said []env.Note
+	v.e.Notify = func(n env.Note) { said = append(said, n) }
+	tapSwitch(t, v.tt, "连接 VPN")
+	v.all()
+	if len(said) != 1 || said[0].Title != "没能连接" || said[0].Detail != "系统没能读取或保存 VPN 配置，请稍后重试。" || said[0].Raw != raw {
+		t.Errorf("said %+v", said)
 	}
 }
 

@@ -62,6 +62,13 @@ func (e *ToldError) Unwrap() error { return e.Err }
 // changes nothing before the user has.
 var ErrVPNMissing = i18n.Error("未获得建立 VPN 的许可")
 
+// VPNConfigError is a failure of the system to read or save the VPN's
+// configuration, of which Err says no more to the user than that.
+type VPNConfigError struct{ Err error }
+
+func (e *VPNConfigError) Error() string { return e.Err.Error() }
+func (e *VPNConfigError) Unwrap() error { return e.Err }
+
 // Spec describes one Mihomo run.
 type Spec struct {
 	Bin        string   // absolute path of the mihomo binary

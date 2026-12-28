@@ -681,3 +681,16 @@ var vpnCancelCases = map[string]cancelCase{
 		do: func(h *harness) error { return connect(h.s) },
 	},
 }
+
+// TestVPNConfigUnread: iOS that does not read or save the VPN's configuration
+// as it is to ask is said to the user who connects, in words of theirs.
+func TestVPNConfigUnread(t *testing.T) {
+	h, p := phoneHarness(t, perm.NotAsked)
+	p.Answer = func(context.Context, perm.ID) (perm.State, error) {
+		return perm.Unknown, &core.VPNConfigError{Err: errors.New("Config: IPC failed")}
+	}
+	err := connect(h.s)
+	if got, want := Reason(err), "系统没能读取或保存 VPN 配置，请稍后重试。"; got != want || err.Error() != "Config: IPC failed" {
+		t.Errorf("connect = %v, whose reason is %q, want %q", err, got, want)
+	}
+}

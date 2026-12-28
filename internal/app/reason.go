@@ -11,6 +11,7 @@ import (
 	"strings"
 	"syscall"
 
+	"lanflow/internal/core"
 	"lanflow/internal/i18n"
 )
 
@@ -42,6 +43,8 @@ func Reason(err error) string {
 	switch {
 	case errors.As(err, &carried) && carried.Reason() != "":
 		return carried.Reason() // the service's, over the wire (internal/rpc)
+	case errors.As(err, new(*core.VPNConfigError)):
+		return i18n.T("系统没能读取或保存 VPN 配置，请稍后重试。")
 	case errors.Is(err, ErrLocalNetwork):
 		return i18n.T("如果系统问过「本地网络」，请确认允许了 Lanflow。")
 	case errors.As(err, &dns) && dns.IsNotFound:

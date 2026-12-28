@@ -57,6 +57,23 @@ const maxSocketPath = 103
 // traffic can go through the VPN: it is disconnected, or there is none.
 func confirmedDown(status string) bool { return status == "disconnected" || status == "invalid" }
 
+// The plugin's codes of an error (ios/LanflowTunnelPlugin.swift).
+const (
+	codeNoVPN  = "NoVPN"  // a start with no configuration of ours in the system, or with one that is not enabled
+	codeConfig = "Config" // iOS did not read or save the configurations
+)
+
+// coded is err, which the plugin gave code, as the app knows it.
+func coded(code string, err error) error {
+	switch code {
+	case codeNoVPN:
+		return core.ErrVPNMissing
+	case codeConfig:
+		return &core.VPNConfigError{Err: err}
+	}
+	return err
+}
+
 // Paths are where the core's files live in the App Group container.
 type Paths struct {
 	Home       string // Mihomo's home directory

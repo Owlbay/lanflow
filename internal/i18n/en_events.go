@@ -108,6 +108,7 @@ func init() {
 			"连接已中断":                   "Connection lost",
 			"连接已中断，现在上不了网":            "Connection lost: you are offline",
 			"连接被中断。":                  "The connection was cut.",
+			"系统没能读取或保存 VPN 配置，请稍后重试。": "The system could not read or save the VPN configuration. Try again later.",
 			"连接超时。":                   "The connection timed out.",
 			"逐项选择":                    "Choose Each…",
 			"部分 DNS 查询可能绕过 Lanflow":   "Some DNS lookups may bypass Lanflow",
