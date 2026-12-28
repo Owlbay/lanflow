@@ -47,7 +47,7 @@ func trayCountry(name, raw string, direct bool) string {
 func (p *trayPanel) hero(c *ui.Context, st model.Status, px model.ProxySnapshot, pc *bool) {
 	conn, sw, cancel := p.coreState(st, pc)
 	tk := env.Tokens(c)
-	p.card(c.Key("hero")).Padding(10, trayCardPad).Shrink(0).Children(func() {
+	p.card(c.Key("hero")).Padding(6, trayCardPad).Shrink(0).Children(func() {
 		// Reversed: the switch is on the right, and the first to have the focus and
 		// to be read (specs/tray-panel §4).
 		ui.Row(c).Reverse().Gap(12).AlignItems(ui.Start).Children(func() {
@@ -267,7 +267,13 @@ func (p *trayPanel) heroKeychain(c *ui.Context) {
 // noSubscription is the head without a subscription: there is nothing to
 // connect with yet.
 func (p *trayPanel) noSubscription(c *ui.Context) {
-	p.card(c.Key("hero")).Padding(12, trayCardPad).Gap(10).AlignItems(ui.Start).Shrink(0).Children(func() {
+	card := p.card(c.Key("hero")).AlignItems(ui.Start).Shrink(0)
+	if env.TextScale(c) >= trayLarge {
+		card.Padding(4, 8).Gap(6)
+	} else {
+		card.Padding(10, trayCardPad).Gap(8)
+	}
+	card.Children(func() {
 		env.Text(c, env.TextHero, i18n.T("还没有订阅|面板")).LineHeight(trayNameLine)
 		env.Button(c, env.Btn{Kind: env.Primary, Label: i18n.T("导入订阅"), OnClick: func() { p.openWindow("") }})
 	})

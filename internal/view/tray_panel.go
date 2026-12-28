@@ -510,7 +510,7 @@ func (p *trayPanel) consentStrip(c *ui.Context, extra []*mygo.MenuItem) {
 	if n := len(extra) - 1; n > 0 {
 		more = i18n.Tn(n, "还有 %d 个请求", n)
 	}
-	el := ui.ButtonBase(c.Key("consent")).FillWidth().MinHeight(44).Padding(10, trayCardPad).Gap(10).Radius(s.NodeRadius).
+	el := ui.ButtonBase(c.Key("consent")).FillWidth().MinHeight(44).Padding(8, trayCardPad).Gap(10).Radius(s.NodeRadius).
 		AlignItems(ui.Center).Justify(ui.Start).Shrink(0).Background(tk.WarnSoft).Label(title).Description(more).Cursor(ui.CursorPointer)
 	if tk.OutlineWidth > 0 {
 		el.Border(tk.OutlineWidth, tk.Outline)
