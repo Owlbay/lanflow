@@ -29,7 +29,10 @@ import kotlin.coroutines.resume
 // The implementation of package android on Android: Lanflow's VpnService
 // (LanflowVpnService), started and stopped for Go.
 
-fun makeVPN(): VPN = AndroidVPN()
+fun makeVPN(): VPN {
+    LanflowBackSync.install(Native.context)
+    return AndroidVPN()
+}
 
 private class AndroidVPN : VPN {
     override suspend fun permission(): String = withContext(Dispatchers.Default) { VpnPermission.state(Native.context) }

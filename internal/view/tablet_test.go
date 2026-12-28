@@ -1177,3 +1177,35 @@ func TestTabletAndroidAppProxyButtons(t *testing.T) {
 		}
 	}
 }
+
+// TestTabletBackAfterDialogClose verifies that Android back stays armed on a
+// tablet immediately after closing a modal dialog and returns to 概览, while
+// remaining disabled on root 概览.
+func TestTabletBackAfterDialogClose(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newTabletSketch(t, 1180, 820)
+		s.navigate(env.Rules, "")
+		tt.Frame()
+		s.ask(i18n.T("测试确认"), i18n.T("确认内容"), i18n.T("确定"), false, nil)
+		tt.Frame()
+		if !s.confirmOpen {
+			t.Fatal("confirm dialog did not open")
+		}
+		click(t, tt, i18n.T("取消"))
+		tt.Frame()
+		if s.confirmOpen || s.Page() != env.Rules {
+			t.Fatalf("after close: confirmOpen=%v page=%s", s.confirmOpen, s.Page())
+		}
+		if !s.tabletCanBack() {
+			t.Fatal("tabletCanBack should be true on 规则")
+		}
+		tt.Key(0, ui.KeyBack)
+		tt.Frame()
+		if s.Page() != env.Overview {
+			t.Fatalf("after back: page=%s, want overview", s.Page())
+		}
+		if s.tabletCanBack() {
+			t.Fatal("tabletCanBack should be false on root 概览")
+		}
+	})
+}

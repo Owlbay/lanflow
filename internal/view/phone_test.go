@@ -962,3 +962,62 @@ func TestPhoneToastAboveBar(t *testing.T) {
 		}
 	})
 }
+
+// androidBack simulates Android's surface.back(): Escape closes an open
+// modal/popover first; if Escape did not handle it, KeyBack navigates back.
+func androidBack(tt *ui.Tester) {
+	tt.Key(0, ui.KeyEscape)
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+}
+
+// TestPhoneBackAfterDialogClose verifies that closing a dialog or bottom sheet
+// on a non-Overview page (by button tap or Escape) leaves Android back armed
+// so the very next back gesture steps back inside the app instead of dropping
+// to the launcher.
+func TestPhoneBackAfterDialogClose(t *testing.T) {
+	mobileLooks(t, func(t *testing.T) {
+		_, s, tt := newPhoneSketch(t)
+		more := i18n.T("更多")
+		tapTab(t, tt, more)
+		phoneClick(t, tt, i18n.T("设置"))
+		phonePickSection(t, tt, "proxy")
+		phoneClick(t, tt, i18n.T("测速超时"))
+
+		// Open a confirmation dialog over the pushed subpage and close it with Escape.
+		s.ask(i18n.T("测试确认"), i18n.T("确认内容"), i18n.T("确定"), false, nil)
+		tt.Frame()
+		if !s.confirmOpen {
+			t.Fatal("confirm dialog did not open")
+		}
+		// Back/Escape closes only the dialog; the subpage stays.
+		tt.Key(0, ui.KeyEscape)
+		tt.Frame()
+		if s.confirmOpen {
+			t.Fatal("confirm dialog did not close on Escape")
+		}
+		if got := s.phoneTitle(); got != i18n.T("测速超时") {
+			t.Fatalf("closing dialog popped page to %q", got)
+		}
+
+		// Immediately open again and close via the Cancel button.
+		s.ask(i18n.T("测试确认"), i18n.T("确认内容"), i18n.T("确定"), false, nil)
+		tt.Frame()
+		click(t, tt, i18n.T("取消"))
+		tt.Frame()
+		if s.confirmOpen {
+			t.Fatal("confirm dialog did not close on Cancel")
+		}
+
+		// Very next back gesture must step back cleanly: subpage -> 设置 -> 更多 -> 概览.
+		for i, want := range []string{i18n.T("设置"), more, env.Title(env.Overview)} {
+			androidBack(tt)
+			if got := s.phoneTitle(); got != want {
+				t.Fatalf("back %d shows %q, want %q", i+1, got, want)
+			}
+		}
+		if s.phoneCanBack() {
+			t.Fatal("phoneCanBack should be false on root 概览")
+		}
+	})
+}

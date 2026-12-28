@@ -12,6 +12,11 @@
             android:name="lanflow.internal.platform.tunnel.android.LanflowStart"
             android:authorities="${applicationId}.lanflow.start"
             android:exported="false" />
+        <!-- Keeps the system's back in step with the window, from the first Activity on. -->
+        <provider
+            android:name="lanflow.internal.platform.tunnel.android.LanflowInitProvider"
+            android:authorities="${applicationId}.lanflow.init"
+            android:exported="false" />
         <service
             android:name="lanflow.internal.platform.tunnel.android.LanflowVpnService"
             android:exported="false"

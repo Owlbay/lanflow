@@ -550,3 +550,97 @@ func TestAlert(t *testing.T) {
 		}
 	}
 }
+
+// TestBackShortcutStaysArmedOnModalClose verifies that env.BackShortcut
+// suppresses back while a modal is open, ignores active=false, and remains
+// registered in the runtime shortcut table on the very frame a modal closes
+// so Android predictive back never drops to the launcher.
+func TestBackShortcutStaysArmedOnModalClose(t *testing.T) {
+	open, active := false, true
+	builds, backs, handledBuild := 0, 0, -1
+	tt := ui.NewTesterWith(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+		builds++
+		env.Modal(c, &open, func() {
+			if env.Button(c, env.Btn{Label: "关闭"}).Clicked() {
+				open = false
+			}
+		})
+		if env.BackShortcut(c, active) {
+			backs++
+			handledBuild = builds
+		}
+		_ = env.NoteRoom(c)
+	}), sheetW, sheetH, ui.TesterOptions{})
+
+	// Open modal: KeyBack must NOT trigger BackShortcut.
+	open = true
+	tt.Frame()
+	tt.Key(0, ui.KeyBack)
+	if !open || backs != 0 {
+		t.Fatalf("while modal open: open=%v backs=%d", open, backs)
+	}
+
+	// Escape closes modal without firing BackShortcut, and BackShortcut must
+	// already be armed on the very next KeyBack (first build pass).
+	tt.Key(0, ui.KeyEscape)
+	if open || backs != 0 {
+		t.Fatalf("after Escape: open=%v backs=%d", open, backs)
+	}
+	before := builds
+	tt.Key(0, ui.KeyBack)
+	if backs != 1 || handledBuild != before+1 {
+		t.Fatalf("after Escape close: backs=%d handledBuild=%d before=%d (want first pass %d)", backs, handledBuild, before, before+1)
+	}
+
+	// Re-open, close directly via state/button, call Frame() once, and verify
+	// KeyBack is handled on the very first build pass after close.
+	open = true
+	tt.Frame()
+	open = false
+	tt.Frame()
+	before = builds
+	tt.Key(0, ui.KeyBack)
+	if backs != 2 || handledBuild != before+1 {
+		t.Fatalf("after direct close: backs=%d handledBuild=%d before=%d (want first pass %d)", backs, handledBuild, before, before+1)
+	}
+
+	// Strict single-frame close without NoteRoom invalidation or exit transition:
+	// even on the exact frame where rt.modal is still non-zero during build
+	// (only 1 build runs), BackShortcut stays armed in rt.regs because it uses
+	// OverlayShortcut rather than Context.Shortcut.
+	t.Run("strict single-frame close", func(t *testing.T) {
+		open := false
+		builds, backs, handledBuild := 0, 0, -1
+		tt := ui.NewTesterWith(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+			builds++
+			ui.DialogBase(c, &open, func(_, _ ui.Element) {
+				env.Text(c, env.TextBody, "内容")
+			})
+			if env.BackShortcut(c, true) {
+				backs++
+				handledBuild = builds
+			}
+		}), sheetW, sheetH, ui.TesterOptions{})
+		open = true
+		tt.Frame()
+		open = false
+		prev := builds
+		tt.Frame()
+		if builds != prev+1 {
+			t.Fatalf("strict single-frame close ran %d builds, want 1", builds-prev)
+		}
+		before := builds
+		tt.Key(0, ui.KeyBack)
+		if backs != 1 || handledBuild != before+1 {
+			t.Fatalf("after strict single-frame close: backs=%d handledBuild=%d before=%d (want first pass %d)", backs, handledBuild, before, before+1)
+		}
+	})
+
+	// When active is false (root page), KeyBack must not fire.
+	active = false
+	tt.Frame()
+	tt.Key(0, ui.KeyBack)
+	if backs != 2 {
+		t.Fatalf("when active=false: backs=%d, want 2", backs)
+	}
+}

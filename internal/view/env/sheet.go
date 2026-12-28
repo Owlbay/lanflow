@@ -41,6 +41,33 @@ func phoneDialogOf(c *ui.Context) *phoneDialog {
 	return ui.Local(c.Root(), key{}, func() phoneDialog { return phoneDialog{} })
 }
 
+type modalKey struct{}
+
+type modalState struct {
+	open    bool
+	wasOpen bool
+}
+
+func modalStateOf(c *ui.Context) *modalState {
+	return ui.Local(c.Root(), modalKey{}, func() modalState { return modalState{} })
+}
+
+func beginModalPass(c *ui.Context) {
+	modalStateOf(c).open = false
+}
+
+// BackShortcut reports whether Android's system back key was pressed while
+// active and no modal dialog or sheet is open in the current build pass.
+// Unlike Context.Shortcut, it uses an overlay shortcut on the root so it stays
+// armed on the exact frame a modal closes and predictive back does not drop
+// straight to the launcher.
+func BackShortcut(c *ui.Context, active bool) bool {
+	if !active || modalStateOf(c).open {
+		return false
+	}
+	return c.Root().OverlayShortcut(0, ui.KeyBack)
+}
+
 // NoteRoom returns the function that places a phone's notifications: given how
 // far above the window's end they would end, room, and how high they are
 // together, it returns how far they do. Over a dialog they go above it, or,
@@ -48,6 +75,12 @@ func phoneDialogOf(c *ui.Context) *phoneDialog {
 // their taps. Call NoteRoom in every build, after the dialogs.
 func NoteRoom(c *ui.Context) func(room, high float32) float32 {
 	const gap = 12
+	ms := modalStateOf(c)
+	was := ms.wasOpen
+	ms.wasOpen = ms.open
+	if was && !ms.open {
+		c.Invalidate()
+	}
 	at := phoneDialogOf(c)
 	d := *at
 	*at = phoneDialog{}
@@ -200,6 +233,11 @@ func panel(c *ui.Context, open *bool, sheet bool, fn func(back, panel ui.Element
 		}
 	})
 	return ui.DialogBase(c.Key(key), open, func(back, p ui.Element) {
+		defer func() {
+			if *open {
+				modalStateOf(c).open = true
+			}
+		}()
 		depth := dialogDepth(c)
 		*depth++
 		defer func() { *depth-- }()
