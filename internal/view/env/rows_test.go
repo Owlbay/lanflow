@@ -1301,6 +1301,39 @@ func TestRowResultRead(t *testing.T) {
 	told("none")
 }
 
+// TestRowInputFont: a finger's rows are as high as their fields and lie edge to
+// edge, whatever the font of the label. How high its lines are goes by its script
+// and size, and is not what those of a digit are.
+func TestRowInputFont(t *testing.T) {
+	const why = "链接打不开"
+	for _, form := range []env.Form{env.FormTablet, env.FormPhone} {
+		for _, scale := range []float32{1, 1.3, 1.6, 2} {
+			for _, label := range []string{"链接", "Link", "ลิงก์", "링크"} {
+				for _, value := range []string{"", "abc"} {
+					t.Run(fmt.Sprintf("%v/%v/%s/%q", form, scale, label, value), func(t *testing.T) {
+						link, bad := value, ""
+						d := rowDialog(form, scale, env.Btn{OnClick: func() { bad = why }}, func(c *ui.Context) {
+							env.RowGroup(c, func() {
+								env.RowInput(c, &link, env.RowInputOptions{Label: label, Err: bad})
+								env.RowInput(c, new(string), env.RowInputOptions{Label: label + " 2"})
+							})
+						})
+						one, two := d.at(t, ui.RoleTextField, label), d.at(t, ui.RoleTextField, label+" 2")
+						if !about(one.Y+one.H, two.Y) || one.H < 63.5 || scale == 1 && !about(one.H, 64) {
+							t.Errorf("the row %+v does not end where the next %+v begins", one, two)
+						}
+						d.click(t, "保存")
+						one, two = d.at(t, ui.RoleTextField, label), d.at(t, ui.RoleTextField, label+" 2")
+						if says := d.text(t, why); says.Y+says.H > two.Y+0.5 || value != "" && says.Y < one.Y+one.H-0.5 {
+							t.Errorf("why it is wrong %+v is not between %+v and %+v", says, one, two)
+						}
+					})
+				}
+			}
+		}
+	}
+}
+
 // TestRowInputLong: more than a finger's field has room for leaves the space at
 // its sides free, where its edges are, and does not go under its button.
 func TestRowInputLong(t *testing.T) {
@@ -1328,9 +1361,12 @@ func TestRowInputLong(t *testing.T) {
 					}
 					for _, at := range []string{"end", "start"} {
 						img, inked := d.Image(), 0
-						// On the line of the text: the ring turns under it.
+						// On the line of the text, from its label on: the ring turns
+						// under it.
+						label := d.label(t, "链接")
+						from, to := label.Y+label.H, min(in.Y+in.H, row.Y-16)
 						ink := func(x0, x1 float32) (n int) {
-							for y := int(in.Y + 26); y < int(in.Y+in.H-16); y++ {
+							for y := int(from); y < int(to); y++ {
 								for x := int(x0); x < int(x1); x++ {
 									p := img.RGBAAt(x, y)
 									if apart(ui.Color{R: p.R, G: p.G, B: p.B}, k.FloatSunk) > 60 {

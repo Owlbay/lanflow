@@ -371,12 +371,21 @@ type RowInputOptions struct {
 func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 	k, mouse := Tokens(c), FormOf(c) == FormDesktop
 	body, _ := TextStyle(c, TextBody)
-	_, line := c.MeasureText(0, ui.Span{Text: "0", Size: body})
+	_, line := c.MeasureText(0, ui.Span{Text: "0" + o.Label, Size: body}) // digits and the script of the language
 	small, _ := TextStyle(c, TextCaption)
-	_, caption := c.MeasureText(0, ui.Span{Text: "0", Size: small})
+	// How high a line is goes by the font its text is in, so it is that very text
+	// that is measured. Shown it may still be a little lower than that.
+	lineOf := func(s string) float32 {
+		_, h := c.MeasureText(0, ui.Span{Text: s, Size: small})
+		return h
+	}
+	caption := lineOf(o.Label)
 
 	// What a finger's field has over and under its text.
 	over, under := rowPadInput+caption, float32(rowPadInput)
+	if o.Lines <= 1 { // a font of high lines takes from what is under it
+		under = max(rowPadY, min(rowPadInput, rowHeightInput-over-line))
+	}
 	labelled := over                             // what its label takes
 	text := max(line, rowHeightInput-over-under) // the height its first line has
 	if mouse {
@@ -406,7 +415,7 @@ func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 
 	name := func() {
 		if !mouse {
-			label = Text(c, TextCaption, o.Label).TextColor(k.Muted).Padding(rowPadInput, rowPad, over-labelled, rowPad).KeepFocus()
+			label = Text(c, TextCaption, o.Label).TextColor(k.Muted).Padding(rowPadInput, rowPad, over-labelled, rowPad).MinHeight(over).KeepFocus()
 			return
 		}
 		label = Text(c, TextBody, o.Label).Shrink(0).KeepFocus()
@@ -443,7 +452,7 @@ func RowInput(c *ui.Context, value *string, o RowInputOptions) ui.Element {
 	why := func(top, right, bottom, left float32) {
 		e := ErrorText(c.Key("err"), o.Err)
 		if *value == "" {
-			up := (text - caption) / 2
+			up := max(0, (text-lineOf(o.Err))/2)
 			e.Padding(0, right, under, left).Margin(over+up-height, 0, 0, 0).MinHeight(height - over - up).IgnoreInput(true)
 			return
 		}
