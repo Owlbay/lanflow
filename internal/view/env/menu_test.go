@@ -628,3 +628,134 @@ func TestMenuText(t *testing.T) {
 		}
 	}
 }
+
+// TestMenuBackGesture: Android takes the finger that lands beside an open menu,
+// or list, for its back gesture. That closes the menu alone: the page and the
+// dialog under it stay, until the next one. The back key after a plain press
+// beside a menu is not lost, nor is the one after a gesture that was given up.
+func TestMenuBackGesture(t *testing.T) {
+	type page struct {
+		tt     *ui.Tester
+		dialog bool
+		backs  int
+	}
+	nodes := pickNodes(12)
+	var move float32 // of the finger from event to event, before the system takes it
+	open := func(form env.Form, in bool) *page {
+		p, chosen := &page{dialog: in}, ""
+		controls := func(c *ui.Context) {
+			env.Menu(c, env.Button(c, env.Btn{Kind: env.Secondary, Label: "排序"}), func(m *ui.Menu) { env.Item(m, "按延迟") })
+			if form != env.FormPhone { // a sheet there, which is a dialog
+				env.Pick(c, env.Button(c.Key("pick"), env.Btn{Kind: env.Secondary, Label: "出口"}), env.PickOptions{Title: pickTitle, Items: nodes, Value: &chosen})
+			}
+		}
+		w, h := windowOf(form)
+		p.tt = ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+			ui.Column(c).Fill().Padding(120, 40).AlignItems(ui.Start).Children(func() {
+				if !in {
+					controls(c)
+				}
+			})
+			if p.dialog {
+				env.Dialog(c, &p.dialog, env.DialogOptions{Title: "表单", OK: &env.Btn{Label: "保存"}}, func() { controls(c) }, nil)
+			}
+			if env.BackShortcut(c, true) {
+				p.backs++
+			}
+		}), w, h, ui.TesterOptions{})
+		return p
+	}
+	for _, form := range []env.Form{env.FormPhone, env.FormTablet} {
+		for _, in := range []bool{false, true} {
+			for _, what := range []string{"排序", "出口"} {
+				if form == env.FormPhone && what == "出口" {
+					continue
+				}
+				name := fmt.Sprintf("form %v, in a dialog %v, %s", form, in, what)
+				p := open(form, in)
+				settle := func() {
+					p.tt.Frame()
+					p.tt.Advance(time.Second)
+					p.tt.Frame()
+				}
+				shows := func() bool { return p.tt.Menu() != nil || p.tt.HasText("东京 001") }
+				press := func() {
+					t.Helper()
+					for _, r := range []ui.Role{ui.RoleMenuButton, ui.RolePopUpButton} {
+						if a, ok := p.tt.AccessByRole(r, what); ok {
+							p.tt.ClickAt(a.Bounds.X+a.Bounds.W/2, a.Bounds.Y+a.Bounds.H/2)
+						}
+					}
+					settle()
+					if !shows() {
+						t.Fatalf("%s: does not open", name)
+					}
+				}
+				gesture := func() { // as far as the system has it
+					p.tt.FingerDown(2, 300)
+					for x := range 4 {
+						p.tt.Advance(16 * time.Millisecond)
+						p.tt.FingerMove(2+float32(x)*move, 300)
+					}
+					p.tt.FingerCancel()
+					settle()
+				}
+				back := func() {
+					p.tt.Key(0, ui.KeyEscape)
+					p.tt.Key(0, ui.KeyBack)
+					settle()
+				}
+				went := func() bool { return p.backs > 0 || p.dialog != in }
+				again := func() {
+					p.dialog, p.backs = in, 0
+					settle()
+				}
+				settle()
+				// Escape comes first; whoever has it keeps the other from coming.
+				for i, k := range []ui.Key{ui.KeyEscape, ui.KeyBack, ui.KeyEscape, ui.KeyBack} {
+					move = float32(i/2) * 10
+					press()
+					gesture()
+					if shows() || went() {
+						t.Fatalf("%s: the finger alone: open %v, went %v", name, shows(), went())
+					}
+					p.tt.Key(0, k)
+					settle()
+					if went() {
+						t.Errorf("%s: the gesture that closed it goes back as well (key %v, moved by %v)", name, k, move)
+						again()
+					}
+					gesture()
+					back()
+					if !went() {
+						t.Errorf("%s: the next gesture does not go back", name)
+					}
+					again()
+				}
+				press()
+				p.tt.FingerDown(2, 300)
+				p.tt.Advance(60 * time.Millisecond)
+				p.tt.FingerUp(2, 300)
+				settle()
+				if shows() || went() {
+					t.Fatalf("%s: a press beside it: open %v, went %v", name, shows(), went())
+				}
+				back()
+				if !went() {
+					t.Errorf("%s: the back key after a press beside it is lost", name)
+				}
+				again()
+				press()
+				gesture() // and given up
+				p.tt.FingerDown(200, 700)
+				p.tt.FingerUp(200, 700)
+				settle()
+				again() // the press may be beside the dialog
+				back()
+				if !went() {
+					t.Errorf("%s: the back key after a gesture that was given up is lost", name)
+				}
+			}
+		}
+	}
+}

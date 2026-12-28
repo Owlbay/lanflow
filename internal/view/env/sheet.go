@@ -62,7 +62,22 @@ func beginModalPass(c *ui.Context) {
 // Unlike Context.Shortcut, it uses an overlay shortcut on the root so it stays
 // armed on the exact frame a modal closes and predictive back does not drop
 // straight to the launcher.
+//
+// The back gesture that began beside a menu has closed that as the finger
+// landed: it closes no dialog, and goes nowhere, on top.
 func BackShortcut(c *ui.Context, active bool) bool {
+	if p := floatPressOf(c); p.gesture && FormOf(c) != FormDesktop {
+		// Escape comes first, for what is open: it is taken above that.
+		ui.Overlay(c, func() {
+			on := ui.Box(c.Key("back gesture")).Absolute().Width(0).Height(0).AccessHidden(true)
+			escape, back := on.OverlayShortcut(0, ui.KeyEscape), on.OverlayShortcut(0, ui.KeyBack)
+			if escape || back || on.PressedOutside() { // or it was given up
+				p.gesture = false
+				c.Invalidate()
+			}
+		})
+		return false
+	}
 	if !active || modalStateOf(c).open {
 		return false
 	}

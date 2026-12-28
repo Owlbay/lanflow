@@ -220,6 +220,10 @@ func pick(c *ui.Context, trigger ui.Element, pressed bool, o PickOptions) ui.Ele
 		c.Invalidate()
 	}
 	trigger.Expanded(open)
+	if list := (floating{id, true}); open && st.in == nil && !sheets(c) || floatPressOf(c).pressed(list) {
+		// A press beside it closes it and nothing else, as with a menu.
+		ui.Overlay(c, func() { floatBack(c, list) })
+	}
 	switch {
 	case !open, st.in != nil:
 	case sheets(c):
@@ -276,10 +280,6 @@ func (st *picking) kept(o *PickOptions) []string {
 func (st *picking) popover(c *ui.Context, trigger ui.Element) {
 	k, s, form := Tokens(c), Sizes(c), FormOf(c)
 	open := true
-	// A press beside it closes it and nothing else, as with a menu.
-	ui.Overlay(c, func() {
-		floatBack(c.Key(pickKey{st.trigger, "back"}))
-	})
 	w, h := c.Size()
 	top, _, bottom, _ := c.SafeArea()
 	b := trigger.Bounds()

@@ -92,9 +92,57 @@ func ContextMenu(c *ui.Context, row ui.Element, build func(m *ui.Menu)) ui.Eleme
 
 // floatBack covers the window, unseen, under a menu or a list that is open: a
 // press beside that closes it, and does nothing to what is there.
-func floatBack(c *ui.Context) ui.Element {
-	return ui.Box(c).Absolute().Left(0).Top(0).Right(0).Bottom(0).AccessHidden(true).OnClick(func() {})
+//
+// It is that of what floats, of, and is to be built as long as pressed says: the
+// menu closes as the finger lands, and Android may yet take that finger for its
+// back gesture, which has then closed the menu already (BackShortcut).
+func floatBack(c *ui.Context, of floating) ui.Element {
+	p := floatPressOf(c)
+	w, _ := c.Size()
+	back := ui.Box(c.Key(of)).Absolute().Left(0).Top(0).Right(0).Bottom(0).AccessHidden(true).
+		HandleInput(func(ev ui.InputEvent) bool {
+			switch {
+			case ev.Kind == ui.InputPointerDown && ev.Button == 0:
+				p.on, p.edge = of, ev.X < gestureEdge || ev.X > w-gestureEdge
+			case ev.Kind == ui.InputPointerUp && p.on == of:
+				p.ended = true
+			}
+			return false
+		})
+	// Without a click it moved, or the system took it: MyGo tells neither.
+	if clicked := back.Clicked(); p.on == of && p.ended {
+		*p = floatPress{gesture: p.edge && !clicked}
+		c.Invalidate()
+	}
+	return back
 }
+
+// gestureEdge is how far from a side of the window Android's back gesture may
+// begin, at its most sensitive.
+const gestureEdge = 48
+
+// floating is a menu, or the list of a Pick. One button may have both, as the ⋯
+// of a header does.
+type floating struct {
+	button uint64 // what it is of
+	list   bool
+}
+
+// floatPress is a press beside a menu or a list.
+type floatPress struct {
+	on      floating // whose floatBack it is on, none for the zero value
+	edge    bool     // at a side of the window
+	ended   bool     // since the last build
+	gesture bool     // the last one may have been the back gesture, and no other came since
+}
+
+func floatPressOf(c *ui.Context) *floatPress {
+	type key struct{}
+	return ui.Local(c.Root(), key{}, func() floatPress { return floatPress{} })
+}
+
+// pressed reports whether the press that closed of goes on.
+func (p *floatPress) pressed(of floating) bool { return p.on == of }
 
 // menuOpen is the menu of the window that is open: one at a time.
 type menuOpen struct {
@@ -108,12 +156,11 @@ type menuOpen struct {
 func menuBack(c *ui.Context, el ui.Element) (shows, built func()) {
 	type key struct{}
 	st, id, open := ui.Local(c.Root(), key{}, func() menuOpen { return menuOpen{} }), el.ID(), false
-	if st.of == id {
+	if st.of == id || floatPressOf(c).pressed(floating{button: id}) {
 		ui.Overlay(c, func() {
-			type back struct{ of uint64 }
 			st.secondary = false
 			// The focus stays in the menu, and so goes back to what had it.
-			floatBack(c.Key(back{id})).KeepFocus().
+			floatBack(c, floating{button: id}).KeepFocus().
 				// The secondary button goes on to open the menu of another row.
 				// It is seen here before MyGo asks what it is on.
 				ObserveInput(func(ev ui.InputEvent) {
