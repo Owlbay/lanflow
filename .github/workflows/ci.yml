@@ -65,6 +65,17 @@ jobs:
           restore-keys: |
             gomod-${{ runner.os }}-
 
+      # What the other systems' vets compile (see "Vet and cross build"), apart
+      # from the host's cache above. Its bulk is the dependencies, which only
+      # change with go.sum, so it is saved once for each go.sum.
+      - name: Cache Go build (other systems)
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/go-build-cross
+          key: gobuild-cross-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
+          restore-keys: |
+            gobuild-cross-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-
+
       # The linters' binaries, built once for each version of them and of Go.
       - name: Cache static analysis tools
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -131,11 +142,13 @@ jobs:
         run: go tool mygo vet .
 
       # Vet all target platforms sequentially (each invocation already saturates
-      # all 4 cores). Cross-platform targets use a throwaway GOCACHE under
-      # RUNNER_TEMP so they do not bloat the cached host GOCACHE (~1.3 GB).
+      # all 4 cores). Cross-platform targets use a GOCACHE of their own, cached
+      # apart (see "Cache Go build (other systems)"), so they do not bloat the
+      # host GOCACHE: from an empty one each of the three vets compiled every
+      # dependency again, about a minute and a half each.
       - name: Vet and cross build
         run: |
-          CROSS_CACHE="${RUNNER_TEMP}/cross-gocache"
+          CROSS_CACHE="${HOME}/.cache/go-build-cross"
           mkdir -p "$CROSS_CACHE"
           echo "::group::vet linux/amd64"
           GOOS=linux GOARCH=amd64 go vet ./...
