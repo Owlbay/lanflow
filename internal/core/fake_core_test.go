@@ -50,17 +50,22 @@ func runFakeCore(args []string) int {
 			return 1
 		}
 	}
+	code := os.Getenv(fakeExitEnv)
+	sig := make(chan os.Signal, 1)
+	if code == "" {
+		// Before it says that it started: a process that began with the signal
+		// ignored loses one that comes earlier.
+		signal.Notify(sig, os.Interrupt)
+	}
 	fmt.Printf("time=\"%s\" level=info msg=\"fake core started\"\n", time.Now().Format(time.RFC3339Nano))
 	fmt.Printf("time=\"%s\" level=info msg=\"args: %s\"\n", time.Now().Format(time.RFC3339Nano), strings.Join(args, " "))
-	if code := os.Getenv(fakeExitEnv); code != "" {
+	if code != "" {
 		after, _ := strconv.Atoi(os.Getenv(fakeExitAfterEnv))
 		time.Sleep(time.Duration(after) * time.Millisecond)
 		fmt.Fprintf(os.Stderr, "time=\"%s\" level=error msg=\"fake core failing: listen tcp :7890: address already in use\"\n", time.Now().Format(time.RFC3339Nano))
 		n, _ := strconv.Atoi(code)
 		return n
 	}
-	sig := make(chan os.Signal, 1)
-	signal.Notify(sig, os.Interrupt)
 	<-sig
 	fmt.Printf("time=\"%s\" level=info msg=\"fake core shutting down\"\n", time.Now().Format(time.RFC3339Nano))
 	return 0
