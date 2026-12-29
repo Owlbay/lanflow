@@ -181,7 +181,7 @@ func (s *Service) healStalledNode(node string) {
 	seenCand := map[string]bool{node: true}
 	s.mu.RLock()
 	for name, g := range s.state.rawProxy {
-		if g.Now != node {
+		if name == probeGroup || g.Now != node {
 			continue
 		}
 		typ := groupTypes[g.Type]
@@ -193,7 +193,7 @@ func (s *Service) healStalledNode(node string) {
 				if len(candidates) >= passiveMaxCandidates {
 					break
 				}
-				if seenCand[m] || isBuiltinPolicy(m) || s.state.testing[m] {
+				if seenCand[m] || m == probeGroup || isBuiltinPolicy(m) || s.state.testing[m] {
 					continue
 				}
 				seenCand[m] = true

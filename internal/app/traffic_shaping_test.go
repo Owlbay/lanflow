@@ -157,6 +157,29 @@ func TestAnalyzeAndOptimizeCustomRules(t *testing.T) {
 	if issues := AnalyzeCustomRules(distinct); len(issues) != 0 {
 		t.Fatalf("expected 0 actionable issues for distinct dots/targets, got %+v", issues)
 	}
+
+	// Preserve precedence between overlapping unrelated rules (example.com stays ahead of api).
+	overlap := []model.CustomRule{
+		{ID: "o1", Type: "DOMAIN-SUFFIX", Payload: "example.com", Target: "DIRECT"},
+		{ID: "o2", Type: "DOMAIN-KEYWORD", Payload: "api", Target: "PROXY"},
+		{ID: "o3", Type: "DOMAIN", Payload: "www.example.com", Target: "REJECT"},
+	}
+	gotOverlap := SortAndDedupeCustomRules(overlap)
+	if len(gotOverlap) != 3 || gotOverlap[0].ID != "o3" || gotOverlap[1].ID != "o1" || gotOverlap[2].ID != "o2" {
+		t.Fatalf("unexpected overlap order: got %+v, want [o3 o1 o2]", gotOverlap)
+	}
+
+	// Transitive coverage must not jump sub.example.com ahead of unrelated keyword rule.
+	trans := []model.CustomRule{
+		{ID: "t0", Type: "DOMAIN", Payload: "a.sub.example.com", Target: "DIRECT"},
+		{ID: "t1", Type: "DOMAIN-KEYWORD", Payload: "other", Target: "PROXY"},
+		{ID: "t2", Type: "DOMAIN-SUFFIX", Payload: "example.com", Target: "DIRECT"},
+		{ID: "t3", Type: "DOMAIN-SUFFIX", Payload: "sub.example.com", Target: "REJECT"},
+	}
+	gotTrans := SortAndDedupeCustomRules(trans)
+	if len(gotTrans) != 4 || gotTrans[0].ID != "t0" || gotTrans[1].ID != "t1" || gotTrans[2].ID != "t3" || gotTrans[3].ID != "t2" {
+		t.Fatalf("unexpected transitive order: got %+v, want [t0 t1 t3 t2]", gotTrans)
+	}
 }
 
 func TestPassiveHealthCaptureLegAndGroupTypes(t *testing.T) {
@@ -188,10 +211,12 @@ func TestPassiveHealthCaptureLegAndGroupTypes(t *testing.T) {
 	h := newHarness(t, nil)
 	h.s.autoDelay.enabled.Store(true)
 	proxies := map[string]controller.Proxy{
-		"real-node": {Name: "real-node", Type: "Shadowsocks"},
-		"backup":    {Name: "backup", Type: "Shadowsocks"},
-		"AUTO":      {Name: "AUTO", Type: "URLTest", Now: "real-node", All: []string{"real-node", "backup"}},
-		"SEL":       {Name: "SEL", Type: "Selector", Now: "real-node", All: []string{"real-node", "backup"}},
+		"real-node":   {Name: "real-node", Type: "Shadowsocks"},
+		"backup":      {Name: "backup", Type: "Shadowsocks"},
+		"probe-only":  {Name: "probe-only", Type: "Shadowsocks"},
+		"AUTO":        {Name: "AUTO", Type: "URLTest", Now: "real-node", All: []string{"real-node", "backup"}},
+		"SEL":         {Name: "SEL", Type: "Selector", Now: "real-node", All: []string{"real-node", "backup"}},
+		probeGroup:    {Name: probeGroup, Type: "Selector", Now: "real-node", All: []string{"real-node", "probe-only"}},
 	}
 	h.ctrl.mu.Lock()
 	h.ctrl.proxies = proxies
@@ -205,22 +230,28 @@ func TestPassiveHealthCaptureLegAndGroupTypes(t *testing.T) {
 	h.s.mu.Lock()
 	h.s.state.st.Core = model.CoreRunning
 	h.s.state.rawProxy = map[string]controller.Proxy{
-		"real-node": proxies["real-node"],
-		"backup":    proxies["backup"],
-		"AUTO":      proxies["AUTO"],
-		"SEL":       proxies["SEL"],
+		"real-node":  proxies["real-node"],
+		"backup":     proxies["backup"],
+		"probe-only": proxies["probe-only"],
+		"AUTO":       proxies["AUTO"],
+		"SEL":        proxies["SEL"],
+		probeGroup:   proxies[probeGroup],
 	}
 	h.s.mu.Unlock()
 	h.s.healStalledNode("real-node")
 	h.s.mu.RLock()
 	realHist := h.s.state.rawProxy["real-node"].History
 	backupHist := h.s.state.rawProxy["backup"].History
+	probeOnlyHist := h.s.state.rawProxy["probe-only"].History
 	h.s.mu.RUnlock()
 	if len(realHist) == 0 || realHist[len(realHist)-1].Delay != 0 {
 		t.Fatalf("expected real-node timeout recorded, got %+v", realHist)
 	}
 	if len(backupHist) == 0 || backupHist[len(backupHist)-1].Delay != 88 {
 		t.Fatalf("expected Selector sibling backup probed via groupTypes mapping, got %+v", backupHist)
+	}
+	if len(probeOnlyHist) != 0 {
+		t.Fatalf("expected hidden probeGroup member not probed, got %+v", probeOnlyHist)
 	}
 }
 

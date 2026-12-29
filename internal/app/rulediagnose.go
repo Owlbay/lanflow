@@ -1,7 +1,6 @@
 package app
 
 import (
-	"container/heap"
 	"net/netip"
 	"slices"
 	"strings"
@@ -75,57 +74,24 @@ func SortAndDedupeCustomRules(rules []model.CustomRule) []model.CustomRule {
 		norm = append(norm, nr)
 	}
 
-	// Step 2: stable topological sort (Kahn's algorithm with a min-heap over
-	// original indices) so every strictly narrower rule precedes any broader
-	// earlier rule that would otherwise shadow it, in a single O(N²) edge pass.
+	// Step 2: single-pass O(N²) insertion sort that places each rule right
+	// before the earliest already-placed rule that strictly covers it (never
+	// ahead of an unrelated overlapping rule).
 	n := len(out)
-	inDeg := make([]int, n)
-	adj := make([][]int, n)
+	res := make([]model.CustomRule, 0, n)
+	resNorm := make([]model.CustomRule, 0, n)
 	for i := 0; i < n; i++ {
-		for j := i + 1; j < n; j++ {
-			if strictlyCovers(norm[i], norm[j]) {
-				// Narrower j must precede broader i.
-				adj[j] = append(adj[j], i)
-				inDeg[i]++
+		insertAt := len(res)
+		for k := 0; k < len(res); k++ {
+			if strictlyCovers(resNorm[k], norm[i]) {
+				insertAt = k
+				break
 			}
 		}
+		res = slices.Insert(res, insertAt, out[i])
+		resNorm = slices.Insert(resNorm, insertAt, norm[i])
 	}
-	h := &intMinHeap{}
-	heap.Init(h)
-	for i := 0; i < n; i++ {
-		if inDeg[i] == 0 {
-			heap.Push(h, i)
-		}
-	}
-	sorted := make([]model.CustomRule, 0, n)
-	for h.Len() > 0 {
-		u := heap.Pop(h).(int)
-		sorted = append(sorted, out[u])
-		for _, v := range adj[u] {
-			inDeg[v]--
-			if inDeg[v] == 0 {
-				heap.Push(h, v)
-			}
-		}
-	}
-	if len(sorted) == n {
-		return sorted
-	}
-	return out
-}
-
-type intMinHeap []int
-
-func (h intMinHeap) Len() int           { return len(h) }
-func (h intMinHeap) Less(i, j int) bool { return h[i] < h[j] }
-func (h intMinHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
-func (h *intMinHeap) Push(x any)        { *h = append(*h, x.(int)) }
-func (h *intMinHeap) Pop() any {
-	old := *h
-	n := len(old)
-	x := old[n-1]
-	*h = old[:n-1]
-	return x
+	return res
 }
 
 func normRuleForDiag(r model.CustomRule) model.CustomRule {
