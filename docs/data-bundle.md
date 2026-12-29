@@ -71,7 +71,7 @@ agent（MCP / `lanflow ctl`）只能调用 `DataBundlePlan` 查看计划；会�
 | macOS | iCloud 或自定义文件夹；占位文件逐个 `brctl download` | 保存 / 打开对话框 |
 | iOS | iCloud 容器或书签授权的文件夹；经 `NSFileCoordinator` 读写，只在前台执行 | 系统文件导出 / 选择 |
 | Windows | iCloud for Windows 或自定义文件夹；Files On-Demand，读取 30 秒未完成记为 `incomplete` | 保存 / 打开对话框 |
-| Android | 自定义文件夹，不显示 iCloud；SAF 桥接未就绪前只支持 `.lanflow` | `ACTION_CREATE_DOCUMENT` / `OPEN_DOCUMENT` |
+| Android | 只支持 `.lanflow`：同步文件夹要等 SAF 桥接，还没有实现 | `ACTION_CREATE_DOCUMENT` / `OPEN_DOCUMENT` |
 | Linux | 自定义文件夹，不显示 iCloud | 保存 / 打开对话框 |
 
 ## 手动验证
