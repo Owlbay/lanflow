@@ -23,7 +23,7 @@ import (
 )
 
 // appVersion is shown in 关于.
-const appVersion = "0.2.2"
+const appVersion = "0.2.3"
 
 const (
 	tabGeneral = iota
