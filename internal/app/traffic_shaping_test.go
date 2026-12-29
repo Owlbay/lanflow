@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -117,7 +118,7 @@ func TestAnalyzeAndOptimizeCustomRules(t *testing.T) {
 	rules := []model.CustomRule{
 		{ID: "1", Type: "DOMAIN-SUFFIX", Payload: "example.com", Target: "PROXY"},
 		{ID: "2", Type: "DOMAIN", Payload: "api.example.com", Target: "DIRECT"},
-		{ID: "3", Type: "DOMAIN-SUFFIX", Payload: ".example.com", Target: "PROXY"},
+		{ID: "3", Type: "DOMAIN-SUFFIX", Payload: "example.com", Target: "PROXY"},
 		{ID: "4", Type: "IP-CIDR", Payload: "10.0.0.1/8", Target: "DIRECT"},
 		{ID: "5", Type: "IP-CIDR", Payload: "10.0.0.0/8", Target: "DIRECT"},
 		{ID: "6", Type: "IP-CIDR", Payload: "10.1.0.0/16", Target: "PROXY"},
@@ -140,19 +141,86 @@ func TestAnalyzeAndOptimizeCustomRules(t *testing.T) {
 		t.Fatalf("expected 0 issues after optimize, got %+v", after)
 	}
 
-	// Preserve literal trailing dots in DOMAIN-KEYWORD and preserve distinct targets.
+	// Preserve legacy domain punctuation and distinct targets.
 	distinct := []model.CustomRule{
 		{ID: "k1", Type: "DOMAIN-KEYWORD", Payload: "api.", Target: "DIRECT"},
 		{ID: "k2", Type: "DOMAIN-KEYWORD", Payload: "api", Target: "REJECT"},
+		{ID: "p1", Type: "DOMAIN", Payload: "example.com.", Target: "DIRECT"},
+		{ID: "p2", Type: "DOMAIN", Payload: "example.com", Target: "DIRECT"},
 		{ID: "d1", Type: "DOMAIN", Payload: "same.example.com", Target: "DIRECT"},
 		{ID: "d2", Type: "DOMAIN", Payload: "same.example.com", Target: "PROXY"},
 	}
 	gotDistinct := SortAndDedupeCustomRules(distinct)
-	if len(gotDistinct) != 4 {
-		t.Fatalf("expected distinct keyword dots and distinct targets to be preserved, got %+v", gotDistinct)
+	if len(gotDistinct) != 6 {
+		t.Fatalf("expected legacy punctuation and distinct targets to be preserved, got %+v", gotDistinct)
 	}
 	if issues := AnalyzeCustomRules(distinct); len(issues) != 0 {
 		t.Fatalf("expected 0 actionable issues for distinct dots/targets, got %+v", issues)
+	}
+}
+
+func TestPassiveHealthCaptureLegAndGroupTypes(t *testing.T) {
+	var p passiveHealth
+	base := time.Date(2026, 12, 29, 12, 0, 0, 0, time.UTC)
+
+	// Unpaired capture legs are ignored; paired ones attribute to CaptureReturnChains.
+	for i := range 4 {
+		at := base.Add(time.Duration(i) * time.Second)
+		got := p.observe([]model.Connection{
+			{Host: "a.com:443", CaptureLeg: true, Chains: []string{"LANFLOW-MITM"}, Start: at.Add(-time.Second), ClosedAt: at},
+		}, at)
+		if len(got) != 0 {
+			t.Fatalf("unpaired capture leg triggered probe: %v", got)
+		}
+	}
+	var triggered []string
+	for i := range 4 {
+		at := base.Add(time.Duration(10+i) * time.Second)
+		triggered = p.observe([]model.Connection{
+			{Host: "a.com:443", CaptureLeg: true, Chains: []string{"LANFLOW-MITM"}, CaptureReturnChains: []string{"AUTO", "real-node"}, Start: at.Add(-time.Second), ClosedAt: at},
+		}, at)
+	}
+	if len(triggered) != 1 || triggered[0] != "real-node" {
+		t.Fatalf("expected real-node from CaptureReturnChains, got %v", triggered)
+	}
+
+	// Verify healStalledNode recognizes controller-format group types ("URLTest", "Selector").
+	h := newHarness(t, nil)
+	h.s.autoDelay.enabled.Store(true)
+	proxies := map[string]controller.Proxy{
+		"real-node": {Name: "real-node", Type: "Shadowsocks"},
+		"backup":    {Name: "backup", Type: "Shadowsocks"},
+		"AUTO":      {Name: "AUTO", Type: "URLTest", Now: "real-node", All: []string{"real-node", "backup"}},
+		"SEL":       {Name: "SEL", Type: "Selector", Now: "real-node", All: []string{"real-node", "backup"}},
+	}
+	h.ctrl.mu.Lock()
+	h.ctrl.proxies = proxies
+	h.ctrl.delayFn = func(name string) (int, error) {
+		if name == "real-node" {
+			return 0, context.DeadlineExceeded
+		}
+		return 88, nil
+	}
+	h.ctrl.mu.Unlock()
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.rawProxy = map[string]controller.Proxy{
+		"real-node": proxies["real-node"],
+		"backup":    proxies["backup"],
+		"AUTO":      proxies["AUTO"],
+		"SEL":       proxies["SEL"],
+	}
+	h.s.mu.Unlock()
+	h.s.healStalledNode("real-node")
+	h.s.mu.RLock()
+	realHist := h.s.state.rawProxy["real-node"].History
+	backupHist := h.s.state.rawProxy["backup"].History
+	h.s.mu.RUnlock()
+	if len(realHist) == 0 || realHist[len(realHist)-1].Delay != 0 {
+		t.Fatalf("expected real-node timeout recorded, got %+v", realHist)
+	}
+	if len(backupHist) == 0 || backupHist[len(backupHist)-1].Delay != 88 {
+		t.Fatalf("expected Selector sibling backup probed via groupTypes mapping, got %+v", backupHist)
 	}
 }
 

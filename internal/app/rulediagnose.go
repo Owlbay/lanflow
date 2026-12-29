@@ -1,6 +1,7 @@
 package app
 
 import (
+	"container/heap"
 	"net/netip"
 	"slices"
 	"strings"
@@ -74,45 +75,57 @@ func SortAndDedupeCustomRules(rules []model.CustomRule) []model.CustomRule {
 		norm = append(norm, nr)
 	}
 
-	// Step 2: hoist strictly narrower rules ahead of broader rules using a
-	// bounded partial-order pass so cycles can never occur.
-	maxPasses := len(out) * len(out)
-	for pass := 0; pass < maxPasses; pass++ {
-		moved := false
-		for j := 1; j < len(out); j++ {
-			for i := 0; i < j; i++ {
-				if !strictlyCovers(norm[i], norm[j]) {
-					continue
-				}
-				// Do not jump ahead of any rule in [i, j) that j itself covers.
-				blocked := false
-				for k := i; k < j; k++ {
-					if ruleCovers(norm[j], norm[k]) {
-						blocked = true
-						break
-					}
-				}
-				if blocked {
-					continue
-				}
-				r := out[j]
-				nr := norm[j]
-				copy(out[i+1:j+1], out[i:j])
-				copy(norm[i+1:j+1], norm[i:j])
-				out[i] = r
-				norm[i] = nr
-				moved = true
-				break
+	// Step 2: stable topological sort (Kahn's algorithm with a min-heap over
+	// original indices) so every strictly narrower rule precedes any broader
+	// earlier rule that would otherwise shadow it, in a single O(N²) edge pass.
+	n := len(out)
+	inDeg := make([]int, n)
+	adj := make([][]int, n)
+	for i := 0; i < n; i++ {
+		for j := i + 1; j < n; j++ {
+			if strictlyCovers(norm[i], norm[j]) {
+				// Narrower j must precede broader i.
+				adj[j] = append(adj[j], i)
+				inDeg[i]++
 			}
-			if moved {
-				break
-			}
-		}
-		if !moved {
-			break
 		}
 	}
+	h := &intMinHeap{}
+	heap.Init(h)
+	for i := 0; i < n; i++ {
+		if inDeg[i] == 0 {
+			heap.Push(h, i)
+		}
+	}
+	sorted := make([]model.CustomRule, 0, n)
+	for h.Len() > 0 {
+		u := heap.Pop(h).(int)
+		sorted = append(sorted, out[u])
+		for _, v := range adj[u] {
+			inDeg[v]--
+			if inDeg[v] == 0 {
+				heap.Push(h, v)
+			}
+		}
+	}
+	if len(sorted) == n {
+		return sorted
+	}
 	return out
+}
+
+type intMinHeap []int
+
+func (h intMinHeap) Len() int           { return len(h) }
+func (h intMinHeap) Less(i, j int) bool { return h[i] < h[j] }
+func (h intMinHeap) Swap(i, j int)      { h[i], h[j] = h[j], h[i] }
+func (h *intMinHeap) Push(x any)        { *h = append(*h, x.(int)) }
+func (h *intMinHeap) Pop() any {
+	old := *h
+	n := len(old)
+	x := old[n-1]
+	*h = old[:n-1]
+	return x
 }
 
 func normRuleForDiag(r model.CustomRule) model.CustomRule {
@@ -120,12 +133,6 @@ func normRuleForDiag(r model.CustomRule) model.CustomRule {
 	p := strings.TrimSpace(r.Payload)
 	if t == "DOMAIN" || t == "DOMAIN-SUFFIX" || t == "DOMAIN-KEYWORD" {
 		p = strings.ToLower(p)
-	}
-	if t == "DOMAIN" || t == "DOMAIN-SUFFIX" {
-		p = strings.TrimSuffix(p, ".")
-	}
-	if t == "DOMAIN-SUFFIX" {
-		p = strings.TrimLeft(p, ".")
 	}
 	if t == "IP-CIDR" {
 		if pfx, err := netip.ParsePrefix(p); err == nil {

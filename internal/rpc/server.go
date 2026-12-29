@@ -92,8 +92,8 @@ var (
 const (
 	maxHello       = 64 << 10  // the hello message
 	maxInFlight    = 128       // requests of one connection being served
-	maxQueued      = 1024     // messages waiting for a client to read
-	maxQueuedBytes = 32 << 20 // and their size
+	maxQueued      = 1024                // messages waiting for a client to read
+	maxQueuedBytes = maxLine + (16 << 20) // room for one max-size response plus ordinary events
 	flushTimeout   = 2 * time.Second
 )
 
@@ -453,7 +453,7 @@ func (ss *session) enqueueBytes(wire []byte, topic string, wait bool) *outMsg {
 	}
 	ss.queue = append(ss.queue, om)
 	ss.qbytes += len(om.b)
-	over := len(ss.queue) > maxQueued || (len(ss.queue) > 1 && ss.qbytes > maxQueuedBytes)
+	over := len(ss.queue) > maxQueued || ss.qbytes > maxQueuedBytes
 	ss.qmu.Unlock()
 	if over {
 		log.Printf("lanflow: local api: %s does not read its messages: connection closed", ss.label())

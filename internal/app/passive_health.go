@@ -55,10 +55,17 @@ func (p *passiveHealth) observe(closed []model.Connection, now time.Time) []stri
 		if c.Start.IsZero() || now.Sub(c.Start) < passiveMinConnAge {
 			continue
 		}
-		if len(c.Chains) == 0 {
+		chains := c.Chains
+		if c.CaptureLeg {
+			if len(c.CaptureReturnChains) == 0 {
+				continue // unpaired synthetic capture leg
+			}
+			chains = c.CaptureReturnChains
+		}
+		if len(chains) == 0 {
 			continue
 		}
-		node := c.Chains[len(c.Chains)-1]
+		node := chains[len(chains)-1]
 		if node == "" || isBuiltinPolicy(node) {
 			continue
 		}
@@ -177,7 +184,7 @@ func (s *Service) healStalledNode(node string) {
 		if g.Now != node {
 			continue
 		}
-		typ := model.GroupType(g.Type)
+		typ := groupTypes[g.Type]
 		switch {
 		case (typ == model.GroupURLTest || typ == model.GroupFallback) && g.Fixed == "":
 			autoGroups = append(autoGroups, name)
