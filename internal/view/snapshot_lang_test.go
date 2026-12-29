@@ -5,8 +5,10 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -32,6 +34,12 @@ var translations = i18n.Languages[1:]
 func TestSnapshotsTranslated(t *testing.T) {
 	if raceEnabled {
 		t.Skip("hundreds of windows, one after the other")
+	}
+	// macOS and Windows already verify every translated snapshot; Linux ran
+	// under -race previously and skipped this sweep (set LANFLOW_SNAP_LANG to
+	// run it on Linux explicitly).
+	if runtime.GOOS == "linux" && os.Getenv("LANFLOW_SNAP_LANG") == "" {
+		t.Skip("translated snapshot sweep runs on macOS and Windows")
 	}
 	for _, lang := range translations {
 		t.Run(lang, func(t *testing.T) { snapshotsTranslated(t, lang) })
