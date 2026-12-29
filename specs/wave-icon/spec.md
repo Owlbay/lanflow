@@ -20,7 +20,7 @@
 
 ## 非目标
 - 不改名称，仍是 Lanflow；不恢复蓝色底板。
-- 不改「主题配置」里图标配色的种类和选法（`view/applogo` 的 `Looks`、文件名都不变）。
+- ~~不改「主题配置」里图标配色的种类和选法~~（2026-12-29 取消，见 §6）。
 - 不改菜单栏图标旁的网速、流量图、标题，不改快捷面板。
 - 不改 `mygo.json` 的键、`scripts/build-ios.sh` 的流程：产物路径不变，它们不用动。
 - 不改 `docs/history/` 里的原型和已完成的旧 spec（`specs/tray-panel` 里写的「燕子图标」保留原样）。
@@ -122,6 +122,14 @@ flowchart LR
 - `docs/development.md` 的图标一段：家燕改为波浪，源文件和生成物的说明按 §2 更新。
 - `docs/design.md` §7 的「图标」一段：按 §3 的状态表重写，加上淡色随栏深浅的两个值。
 
+### 6. 移除彩色配色（2026-12-29 加上）
+应用图标只有浅色和深色两版，去掉蓝、青、紫、红、橙。取代上面非目标里的一条、约束里关于 `paint` 的一条、§2 表里的着色版和决策 14。
+
+- `view/applogo`：`Looks` 是默认、`light`、`dark`；删掉 10 张彩色图（`icon-` 和 `system-` 各 5 张）。`Set` 收到已经没有的名字时回到默认，这是现有行为，补一个测试守住。
+- `scripts/icon`：删掉着色（`tints`、`tinted`、`paint` 和只为它存在的常量、正则）。
+- 「设置 › 主题配置 › 应用图标」：三个选项。`logoNames` 去掉 5 个颜色名；只剩它用的翻译条目（红色、橙色）一并删掉，主题色还在用的（蓝色、青色、紫色）保留。
+- 文档：`docs/design.md` 设置表里「应用图标（仅桌面）」一行、`docs/features.md` 里「应用图标配色（桌面）」、`docs/development.md` 图标表里 `applogo` 一行。`specs/appearance` 和已发布版本的更新日志是历史，不改。
+
 ## 已拍板决策
 | # | 决策 | 理由 |
 | --- | --- | --- |
@@ -138,7 +146,10 @@ flowchart LR
 | 11 | 淡色随栏深浅的规则对 macOS、Windows、Linux 一样。默认，可改 | 一条规则；现有代码已按栏的深浅取 `Ink` |
 | 12 | 安卓通知图标是一条描边路径，`TestNoticesUseMark` 改成检查「一条白色路径、没有底板」。默认，可改 | 测试要保护的是「没有底板」，不是「必须填充」 |
 | 13 | 安卓启动器前景缩放 0.88（家燕是 0.78）。默认，可改 | 波浪比家燕窄，0.88 时仍在自适应图标直径 61% 的安全圆内 |
-| 14 | 配色版继续由深色版的底板着色得到，种类不变 | 不在本次范围；白色波浪在各色底板上都看得清 |
+| 14 | ~~配色版继续由深色版的底板着色得到，种类不变~~ 被决策 15 取代 | |
+| 15 | 去掉应用图标的 5 种彩色配色，只留浅色和深色 | 用户看过彩色版后决定（2026-12-29） |
+| 16 | 「应用图标」一行保留，选项是默认（随深浅色）、浅色、深色。默认，可改 | 「只保留黑白」指去掉彩色；固定用浅色或深色仍然有用 |
+| 17 | 不迁移已存的选择：存着彩色配色的，按默认显示，文件里的旧值不动。默认，可改 | `applogo.Set` 对不认识的名字本来就回到默认；不为一个只属于本机的外观设置写迁移 |
 
 ## 开放问题
 | # | 问题 | 不决定时的默认 |
@@ -153,7 +164,8 @@ flowchart LR
 - [ ] 运行 `go run ./scripts/icon`，期望退出码 0，没有「does not draw」；提交后再运行一次，`git status --short` 无输出（macOS 且有 Xcode 26 时）
 - [ ] 打开 `resources/icon.png` 与 `refs/icon-light.png`、`internal/view/applogo/system-dark.png` 与 `refs/icon-dark.png`，期望看不出差别
 - [ ] 打开 `internal/view/applogo/icon-light.png`，期望四边没有被切断的灰色投影
-- [ ] 打开 `internal/view/applogo/system-blue.png`、`system-orange.png`，期望彩色底板上三道白色波浪清楚
+- [ ] 运行 `ls internal/view/applogo/*.png`，期望只有 `icon-light`、`icon-dark`、`system-light`、`system-dark` 四张
+- [ ] 运行 `git grep -n -E 'tints|tinted|paint\(' -- scripts/icon` 和 `git grep -n -E '"(blue|teal|purple|red|orange)"' -- internal/view/applogo internal/view/settings/theme.go`，期望都无输出
 - [ ] 运行 `TRAY_PREVIEW=<一个 .png 路径> go test -run TestPreview ./internal/view/trayart/`，打开生成的图，期望各状态与 `refs/menubar.png` 一致
 - [ ] 运行 `CGO_ENABLED=0 go test -shuffle=on ./internal/view/... ./internal/platform/tunnel/android/`，期望通过
 - [ ] 运行 `go vet ./... && go tool mygo vet .`，期望通过
@@ -165,4 +177,4 @@ flowchart LR
 ## 附：更新日志的建议文案
 发版时写进「优化改进」：
 
-> 应用图标和菜单栏（托盘）图标换成三道立体波浪。菜单栏图标三道全实表示已接管流量（开启 TUN 时为绿色），只有中间一道实表示内核运行但未接管，三道都淡表示已停止，红点表示异常。
+> 应用图标和菜单栏（托盘）图标换成三道立体波浪；应用图标不再提供彩色配色，之前选了彩色的会回到默认。菜单栏图标三道全实表示已接管流量（开启 TUN 时为绿色），只有中间一道实表示内核运行但未接管，三道都淡表示已停止，红点表示异常。
