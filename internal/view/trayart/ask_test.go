@@ -13,15 +13,15 @@ var oldLooks = []struct {
 	look Look
 	hash string // of SVG
 }{
-	{"off", Look{State: Off}, "8dc6788f310dbb9b"},
-	{"on", Look{State: On}, "4aa2499a35c72c63"},
-	{"half", Look{State: Half}, "045a5602682502ac"},
-	{"error", Look{State: Error}, "ae0875487fb85901"},
-	{"capture", Look{State: On, Capture: true}, "b77f6052da3ac2a1"},
+	{"off", Look{State: Off}, "8c267a293291ba38"},
+	{"on", Look{State: On}, "82bb64dfe88f4ad1"},
+	{"half", Look{State: Half}, "64a44184975040c9"},
+	{"error", Look{State: Error}, "466f3be6adc8b951"},
+	{"capture", Look{State: On, Capture: true}, "4fc4cac9bd864d11"},
 }
 
 func svgHash(l Look) string {
-	sum := sha256.Sum256([]byte(SVG(l)))
+	sum := sha256.Sum256([]byte(SVG(l, Ink{})))
 	return hex.EncodeToString(sum[:8])
 }
 
@@ -62,8 +62,8 @@ func TestAskRing(t *testing.T) {
 			}
 			alpha := func(x, y int) uint32 { _, _, _, a := is.At(x, y).RGBA(); return a >> 8 }
 			// The middle of it, and its left side.
-			if added < 20 || alpha(6, 30) > 40 || alpha(3, 30) < 200 {
-				t.Errorf("%s %+v: %d pixels, %d in the middle, %d on the side", o.name, ink, added, alpha(6, 30), alpha(3, 30))
+			if added < 20 || alpha(6, 32) > 40 || alpha(3, 32) < 200 {
+				t.Errorf("%s %+v: %d pixels, %d in the middle, %d on the side", o.name, ink, added, alpha(6, 32), alpha(3, 32))
 			}
 		}
 	}

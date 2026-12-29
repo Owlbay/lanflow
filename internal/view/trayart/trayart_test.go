@@ -117,6 +117,27 @@ func TestWindowsMark(t *testing.T) {
 	}
 }
 
+// TestFaintByBar: the waves of a stopped icon are more opaque on a dark bar
+// than on a light one.
+func TestFaintByBar(t *testing.T) {
+	for _, windows := range []bool{false, true} {
+		var seen [2]int // the most opaque pixel: light bar, dark bar
+		for i, dark := range []bool{false, true} {
+			img := Render(Look{State: Off}, Ink{Windows: windows, Dark: dark})
+			for y := range 36 {
+				for x := range 36 {
+					_, _, _, a := img.At(x, y).RGBA()
+					seen[i] = max(seen[i], int(a>>8))
+				}
+			}
+		}
+		// 0.34 and 0.38 of 255, give or take the rasterizer's rounding.
+		if seen[1] <= seen[0] || math.Abs(float64(seen[0])-0.34*255) > 1 || math.Abs(float64(seen[1])-0.38*255) > 1 {
+			t.Errorf("windows=%v: alpha %d on a light bar, %d on a dark one", windows, seen[0], seen[1])
+		}
+	}
+}
+
 // TestSpeedIsPlain: the speeds beside the icon are black or white, also while
 // TUN colors the mark.
 func TestSpeedIsPlain(t *testing.T) {
