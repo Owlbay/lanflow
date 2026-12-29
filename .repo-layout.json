@@ -1,0 +1,9 @@
+{
+  "shape": "single",
+  "source": ["cmd", "examples", "internal", "mobile", "resources", "skills"],
+  "exceptions": [
+    { "path": "mygo.json", "reason": "MyGo 只从项目根目录读取" },
+    { "path": "DESIGN.md", "reason": "移入 docs/ 会与 docs/design.md 只差大小写，在 macOS 和 Windows 上冲突" },
+    { "path": "THIRD-PARTY-NOTICES.md", "reason": "已发布的应用链接到这个地址，发布流程和许可证脚本也按此名读取" }
+  ]
+}

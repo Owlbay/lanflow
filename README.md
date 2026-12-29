@@ -97,6 +97,8 @@ curl -fsSL https://github.com/Owlbay/lanflow/releases/latest/download/install.sh
 | 配合其他软件 | [其他代理与 aTrust](docs/coexist.md) · [Tailscale](docs/tailscale.md) · [AI agent 与命令行](docs/agent.md) |
 | 参与开发 | [开发、测试与发布](docs/development.md) · [架构](docs/architecture.md) · [界面设计](docs/design.md) |
 
+全部文档见[文档索引](docs/README.md)。
+
 ## 开发
 
 用 Go 编写，界面基于 [MyGo](https://github.com/egoist/mygo)，所需的 Go 版本见 [go.mod](go.mod)。本地运行、测试和打包步骤见[开发文档](docs/development.md)；改界面前先读[视觉规范](DESIGN.md)。
