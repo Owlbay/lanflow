@@ -35,7 +35,7 @@ func TestComposeAdvancedZeroEmitsNothing(t *testing.T) {
 	}
 	m := decode(t, out.YAML)
 	for _, k := range []string{"port", "socks-port", "lan-allowed-ips", "lan-disallowed-ips", "authentication", "skip-auth-prefixes",
-		"unified-delay", "tcp-concurrent", "find-process-mode", "keep-alive-interval", "keep-alive-idle", "disable-keep-alive",
+		"unified-delay", "tcp-concurrent", "keep-alive-interval", "keep-alive-idle", "disable-keep-alive",
 		"interface-name", "geodata-loader", "etag-support", "global-ua"} {
 		if _, ok := m[k]; ok {
 			t.Errorf("%s emitted without being set", k)
@@ -58,6 +58,56 @@ func TestComposeAdvancedZeroEmitsNothing(t *testing.T) {
 	}
 	if d := m["dns"].(map[string]any); d["listen"] != nil || d["fallback"] != nil || d["cache-algorithm"] != nil {
 		t.Errorf("dns extras emitted: %v", d)
+	}
+}
+
+// On a computer every connection names its program unless the user chose
+// otherwise, in 高级 or in an override: a subscription's own value would
+// leave the connections page without names and icons.
+func TestComposeFindProcessDefault(t *testing.T) {
+	t.Parallel()
+	const strict, off = "find-process-mode: strict\n", "find-process-mode: off\n"
+	for name, tc := range map[string]struct {
+		in   Input
+		want string
+	}{
+		"unset":                 {Input{Subscription: []byte(testSub)}, "always"},
+		"subscription strict":   {Input{Subscription: []byte(strict + testSub)}, "always"},
+		"subscription off":      {Input{Subscription: []byte(off + testSub)}, "always"},
+		"setting strict":        {Input{Subscription: []byte(testSub), Advanced: model.AdvancedSettings{FindProcessMode: "strict"}}, "strict"},
+		"setting off":           {Input{Subscription: []byte(testSub), Advanced: model.AdvancedSettings{FindProcessMode: "off"}}, "off"},
+		"subscription override": {Input{Subscription: []byte(testSub), SubOverride: strict}, "strict"},
+		"global override":       {Input{Subscription: []byte(strict + testSub), GlobalOverride: off}, "off"},
+		"script override": {Input{Subscription: []byte(testSub), Overrides: []Layer{{Name: "脚本", Type: model.OverrideJS,
+			Text: `function main(c) { c["find-process-mode"] = "strict"; return c }`}}}, "strict"},
+		"unrelated script": {Input{Subscription: []byte(strict + testSub), Overrides: []Layer{{Name: "脚本", Type: model.OverrideJS,
+			Text: `function main(c) { c["log-level"] = "debug"; return c }`}}}, "always"},
+		// an entry is named by the user, also like one of the layers
+		"override named like the subscription": {Input{Subscription: []byte(strict + testSub), Overrides: []Layer{{Name: layerSub, Text: strict}}}, "strict"},
+		"override then unrelated script": {Input{Subscription: []byte(strict + testSub), GlobalOverride: strict, Overrides: []Layer{{Name: "脚本", Type: model.OverrideJS,
+			Text: `function main(c) { c["log-level"] = "debug"; return c }`}}}, "strict"},
+		"script deletes it": {Input{Subscription: []byte(testSub), GlobalOverride: strict, Overrides: []Layer{{Name: "脚本", Type: model.OverrideJS,
+			Text: `function main(c) { delete c["find-process-mode"]; return c }`}}}, "always"},
+	} {
+		for _, skip := range []bool{false, true} { // the core is started with SkipLines
+			tc.in.SkipLines = skip
+			out, err := Compose(tc.in)
+			if err != nil {
+				t.Fatalf("%s: %v", name, err)
+			}
+			if got := decode(t, out.YAML)["find-process-mode"]; got != tc.want {
+				t.Errorf("%s (SkipLines %v): find-process-mode = %v, want %s", name, skip, got, tc.want)
+			}
+		}
+	}
+}
+
+func TestDefaultFindProcessByPlatform(t *testing.T) {
+	t.Parallel()
+	for goos, want := range map[string]string{"darwin": "always", "windows": "always", "linux": "always", "android": "", "ios": ""} {
+		if got := defaultFindProcess(goos); got != want {
+			t.Errorf("%s: %q, want %q", goos, got, want)
+		}
 	}
 }
 

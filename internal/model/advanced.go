@@ -50,7 +50,7 @@ type AdvancedSettings struct {
 	IPv6              bool   `json:"ipv6,omitempty"`              // `ipv6`: let the core resolve and connect over IPv6
 	UnifiedDelay      bool   `json:"unifiedDelay"`                // `unified-delay`; on by default, written even when false so turning it off sticks
 	TCPConcurrent     bool   `json:"tcpConcurrent,omitempty"`     // `tcp-concurrent`
-	FindProcessMode   string `json:"findProcessMode,omitempty"`   // `find-process-mode`: "" (core default) / off / strict / always
+	FindProcessMode   string `json:"findProcessMode,omitempty"`   // `find-process-mode`: "" (always on a computer, unless an override sets it) / off / strict / always
 	KeepAliveInterval int    `json:"keepAliveInterval,omitempty"` // `keep-alive-interval`, seconds
 	KeepAliveIdle     int    `json:"keepAliveIdle,omitempty"`     // `keep-alive-idle`, seconds
 	DisableKeepAlive  bool   `json:"disableKeepAlive,omitempty"`  // `disable-keep-alive`

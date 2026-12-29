@@ -434,9 +434,9 @@ func scrubCaptureRefs(c *composer) []string {
 // captureFindProcess keeps the kernel able to tell programs apart while
 // decryption runs (docs/capture.md §4.1, §9 进程归属): the agent names
 // the program of a record from the core's connection metadata, which in
-// Mihomo's default "strict" mode is only filled when a rule needs the
-// process, so a domain selection would show none. Unset or strict becomes
-// "always" for as long as decryption is on. An explicit "off" stays off
+// "strict" mode is only filled when a rule needs the process, so a domain
+// selection would show none. A strict the user chose (advanced.go has
+// "always" otherwise) becomes "always" for as long as decryption is on. An explicit "off" stays off
 // (the 抓包 page says so), except that program selections need at least
 // "strict", with a warning.
 func captureFindProcess(c *composer, cp Capture) []string {

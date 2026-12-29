@@ -342,8 +342,9 @@ func TestComposeCaptureFindProcess(t *testing.T) {
 		t.Errorf("off with apps: %q", got)
 	}
 	in = captureInput()
+	in.Advanced.FindProcessMode = "strict"
 	in.Capture = Capture{}
-	if got := mode(in); got != "" {
+	if got := mode(in); got != "strict" {
 		t.Errorf("no capture: %q", got)
 	}
 }
