@@ -245,23 +245,27 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }} # the geo databases' sums, from the GitHub API
         run: scripts/build-android.sh
 
-  # The tests, in parts that run at the same time (scripts/testparts deals them
-  # out). Keeping total concurrency well under GitHub Free's 20-job / 5-macOS
-  # limits (8 concurrent jobs per CI run: 1 macOS, 1 Windows, 4 Linux, plus
-  # lint and android) prevents multi-PR queuing while still running the full
-  # suite with -race on Linux and cross-platform checks on macOS and Windows.
-  test-part:
-    name: Test part ${{ matrix.part }}/${{ matrix.parts }} (${{ matrix.os }})
+  # One runner per platform (5 concurrent jobs total across the workflow: lint,
+  # android, macOS, Windows, Linux — allowing up to 4 concurrent PRs inside
+  # GitHub Free's 20-job / 5-macOS limits without queuing).
+  #
+  # Every test runs once per platform via scripts/testparts (-part 1/1 splits
+  # large packages across local CPU cores and verifies complete coverage without
+  # needing cross-job artifacts or a separate summary job).
+  #
+  # Race detection covers all core/backend packages (including internal/app) on
+  # Linux plus a dedicated pass over UI tests that spawn background goroutines;
+  # pure single-threaded UI layout/rendering tests run without -race to avoid
+  # 10-25x software rasterizer overhead.
+  test:
+    name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, part: 1, parts: 1, cgo: "1", test_flags: "-plain lanflow/internal/view,lanflow/internal/app -race -shuffle=on" }
-          - { os: windows-2022, part: 1, parts: 1, cgo: "0", test_flags: "-shuffle=on" }
-          - { os: ubuntu-24.04, part: 1, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 2, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 3, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
-          - { os: ubuntu-24.04, part: 4, parts: 4, cgo: "1", test_flags: "-race -shuffle=on" }
+          - { os: macos-15, cgo: "1", test_flags: "-plain lanflow/internal/view,lanflow/internal/app -race -shuffle=on" }
+          - { os: windows-2022, cgo: "0", test_flags: "-shuffle=on" }
+          - { os: ubuntu-24.04, cgo: "1", test_flags: "-plain lanflow/internal/view -race -shuffle=on" }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30 # a hung end-to-end test should not hold a runner for hours
     env:
@@ -314,8 +318,8 @@ jobs:
             gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-cgo${{ matrix.cgo }}-
 
       # MyGo lays text out with Pango on Linux, which finds fonts through
-      # fontconfig. Cache the Noto CJK font file so every Ubuntu runner does
-      # not repeat apt-get (which has stalled for >10 minutes on mirror hiccups).
+      # fontconfig. Cache the Noto CJK font file so Ubuntu does not repeat
+      # apt-get (which has stalled for >10 minutes on mirror hiccups).
       - name: Cache Chinese fonts
         id: cjk-fonts
         if: runner.os == 'Linux'
@@ -363,16 +367,26 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: scripts/fetch-core.sh
 
-      # One pass of the tests per platform: with the race detector on Linux and,
-      # but for the interface and internal/app, on macOS (it needs cgo, and those
-      # runners have a C toolchain), without on Windows. -shuffle=on runs the
-      # tests of each package in a random order, so one that depends on what an
-      # earlier test left behind shows up; a failure prints the seed
-      # (-shuffle=<seed> repeats the order).
-      # The whole output is in ci-diagnostics/go-test.log, beside the record of
-      # which tests ran.
+      # Full test suite on one runner per platform; testparts builds once and
+      # schedules packages/tests across all local CPU cores while verifying
+      # every test ran once.
       - name: go test
-        run: go run ./scripts/testparts -part ${{ matrix.part }}/${{ matrix.parts }} -out ci-diagnostics -timeout 20m ${{ matrix.test_flags }}
+        run: go run ./scripts/testparts -part 1/1 -out ci-diagnostics -timeout 20m ${{ matrix.test_flags }}
+
+      # Keep race detection on UI tests that exercise background goroutines and
+      # envtest.NewAsync, without paying 10-25x rasterization overhead on pure
+      # single-threaded layout checks.
+      - name: UI concurrency tests (-race)
+        if: runner.os == 'Linux'
+        run: |
+          set -o pipefail
+          {
+            go test -race -shuffle=on ./internal/view/env/envtest
+            go test -race -shuffle=on -run '^(TestTurningOn|TestTurningOffFails|TestPhoneDetailTurningOn|TestPhoneListTurningOn|TestFailureGoesOnceDealtWith|TestLockedKeyRetry|TestCertWaits)$' ./internal/view/capture
+            go test -race -shuffle=on -run '^(TestSavesRunOneAtATimeAndKeepLaterChanges|TestSaveErrorReachesOnErrOnTheUIThread|TestLatePreviewDoesNotReachAnotherOverride|TestLateRuntimeConfigIsDropped|TestJobsWriteStateOnTheUIThread|TestBackupTestResultComesLate|TestWaitingCoreRow|TestSwitchingCoreWaits|TestPermissionsRecheckedWhenShown)$' ./internal/view/settings
+            go test -race -shuffle=on -run '^(TestAllDelaysCancelled|TestWelcome.*)$' ./internal/view/overview
+            go test -race -shuffle=on -run '^(TestAskFromAnotherGoroutine|TestRunThenOffTheUIThread|TestConfirmationsQueue|TestTrayFails.*|TestTrayFailure.*|TestTrayStartCalledOff|TestTrayInvalidSub|TestTrayPanelChangePortCancelled|TestTrayPanelOpensWhileWorking|TestTrayHangs|TestTUNChanging|TestTUNRefusedInWindow|TestUndo.*|TestCommitUndo|TestWayland.*|TestShortcut.*|TestPaletteDelayTestStopped|TestProbeLeavesRun)$' ./internal/view
+          } 2>&1 | tee -a ci-diagnostics/go-test.log
 
       # mobile/ios/tunnelcore (Mihomo as a library for the iOS packet tunnel)
       # is a module of its own, which ./... above leaves out: test it, and
@@ -380,7 +394,7 @@ jobs:
       # runner's Xcode, so a dependency update that breaks Mihomo's build
       # fails here and not at release.
       - name: iOS tunnel core
-        if: runner.os == 'macOS' && matrix.part == 1
+        if: runner.os == 'macOS'
         working-directory: mobile/ios/tunnelcore
         env:
           CGO_ENABLED: "1"
@@ -399,55 +413,7 @@ jobs:
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: test-output-${{ matrix.os }}-${{ matrix.part }}
+          name: test-output-${{ matrix.os }}
           path: ci-diagnostics/
           if-no-files-found: ignore
           retention-days: 7
-
-      # Of a part of which every step passed: the job Test fails without it.
-      - name: Upload the record of the tests that ran
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: test-record-${{ matrix.os }}-${{ matrix.part }}
-          path: ci-diagnostics/part-*.json
-          if-no-files-found: error
-          overwrite: true # of an earlier attempt
-          retention-days: 3
-
-  # Whether all parts of every platform passed and together ran every test once.
-  # Consolidated into a single runner to avoid spawning 3 separate summary jobs.
-  test:
-    name: Test summary
-    needs: test-part
-    if: ${{ !cancelled() }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version-file: go.mod
-          cache: false # not to save one with next to nothing in it
-
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          pattern: test-record-*
-          path: test-records
-
-      - name: Every test ran once and passed on every platform
-        run: |
-          status=0
-          for os in macos-15 windows-2022 ubuntu-24.04; do
-            echo "::group::${os}"
-            mkdir -p "checked/${os}"
-            shopt -s nullglob
-            for dir in "test-records/test-record-${os}-"*; do
-              cp -r "$dir" "checked/${os}/"
-            done
-            go run ./scripts/testparts -check "checked/${os}" || status=1
-            echo "::endgroup::"
-          done
-          exit "$status"
