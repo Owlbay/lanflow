@@ -74,6 +74,8 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 | `tools/landgrid` | 生成陆地轮廓 |
 | `examples/feedback-worker` | 反馈上报服务的 Cloudflare Worker 示例 |
 
+源码目录和根目录里的例外登记在 `.repo-layout.json`，新增根目录条目时同步改它。全部文档见 [docs/README.md](README.md)。
+
 技术方案见 [architecture.md](architecture.md)、[service-split.md](service-split.md)（后台服务与本机接口）、[capture.md](capture.md)（HTTPS 解密）、[config-sync.md](config-sync.md)、[advanced.md](advanced.md)、[exit-map.md](exit-map.md)、[feedback-api.md](feedback-api.md)。
 
 ## CI
