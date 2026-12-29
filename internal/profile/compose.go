@@ -4,9 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"gopkg.in/yaml.v3"
 
@@ -42,6 +45,30 @@ var builtinTargets = []string{"DIRECT", "REJECT", "REJECT-DROP", "PASS", "COMPAT
 
 var defaultNameservers = []string{"https://doh.pub/dns-query", "https://dns.alidns.com/dns-query"}
 
+// DefaultBootstrapDNS are plain-IP resolvers emitted as dns.default-nameserver
+// when another DNS server uses a domain hostname, avoiding circular resolution.
+var DefaultBootstrapDNS = []string{"223.5.5.5", "119.29.29.29"}
+
+// DefaultFakeIPFilter lists domain/wildcard patterns that must bypass fake-ip
+// (pure patterns only, no geosite:, so offline configs pass core validation).
+var DefaultFakeIPFilter = []string{
+	"*.lan", "*.local", "*.localdomain",
+	"+.msftconnecttest.com", "+.msftncsi.com",
+	"localhost.ptlogin2.qq.com", "localhost.sec.qq.com",
+	"time.*.com", "ntp.*.com", "*.ntp.org.cn",
+	"+.pool.ntp.org",
+	"+.stun.*.*", "+.stun.*.*.*",
+	"+.push.apple.com",
+	"connectivitycheck.gstatic.com",
+	"captive.apple.com",
+}
+
+// DefaultSnifferSkipDomains lists domains known to break when their SNI/Host
+// overrides the destination address.
+var DefaultSnifferSkipDomains = []string{
+	"Mijia Cloud", "+.push.apple.com", "dlg.io.mi.com",
+}
+
 // IPv6 handling. Mihomo's own `ipv6` switch does more than disable AAAA:
 // when it is off the core strips the TUN's inet6 address (config.parseIPV6),
 // so the TUN routes only IPv4 and every IPv6 connection of every app leaves
@@ -54,8 +81,9 @@ var defaultNameservers = []string{"https://doh.pub/dns-query", "https://dns.alid
 // of being dialed. In global mode rules are skipped and such a connection
 // goes to the proxy, which is still not a leak from this machine.
 const (
-	TUNInet6Address = "fdfe:dcba:9876::1/126" // Mihomo's default, made explicit
-	ipv6RejectRule  = "IP-CIDR6,::/0,REJECT,no-resolve"
+	TUNInet6Address      = "fdfe:dcba:9876::1/126" // Mihomo's default, made explicit
+	ipv6RejectRule       = "IP-CIDR6,::/0,REJECT,no-resolve"
+	blockProxiedQUICRule = "AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,cn))),(NOT,((GEOIP,CN,no-resolve))),(NOT,((GEOIP,LAN,no-resolve)))),REJECT"
 )
 
 // composer carries the document being built and the layer attribution.
@@ -177,7 +205,7 @@ func (c *composer) applyScriptLayer(l Layer) error {
 	}
 	before := c.root
 	a := c.attribution()
-	out, err := applyScript(l.Text, c.profileName, before, c.scriptLog(l.Name))
+	out, beforeJSON, err := applyScriptWithJSON(l.Text, c.profileName, before, c.scriptLog(l.Name))
 	if err != nil {
 		return layerError(l.Name, err)
 	}
@@ -185,7 +213,8 @@ func (c *composer) applyScriptLayer(l Layer) error {
 	// 脚本把配置原样交回来（比如没改模板）时保留原文档：注释、锚点、flow
 	// 写法都不动，预览差异也就不会显示成“整份都改了”。内容相同才这么做，
 	// 比较用 JSON 指纹（"?" 开头表示解码失败，不参与比较）。
-	if fb, fo := fingerprint(before), fingerprint(out); fo == fb && strings.HasPrefix(fo, "{") {
+	fb := string(beforeJSON)
+	if fo := fingerprint(out); fo == fb && strings.HasPrefix(fo, "{") {
 		c.root = before
 	} else {
 		// 保序与 skipLines 无关：预览差异（skipLines）恰恰最需要它。
@@ -475,6 +504,9 @@ func sortKeys(m, before *yaml.Node) {
 
 // fingerprint identifies a node by content, ignoring quoting and key order.
 func fingerprint(n *yaml.Node) string {
+	if s, ok := fastRuleStringFingerprint(n); ok {
+		return s
+	}
 	var v any
 	if err := n.Decode(&v); err != nil {
 		return "?" + n.Value
@@ -486,6 +518,42 @@ func fingerprint(n *yaml.Node) string {
 		return "?" + n.Value
 	}
 	return string(data)
+}
+
+func fastRuleStringFingerprint(n *yaml.Node) (string, bool) {
+	if n == nil || n.Kind != yaml.ScalarNode || n.Tag != "!!str" || n.Style == yaml.LiteralStyle || n.Style == yaml.FoldedStyle {
+		return "", false
+	}
+	v := n.Value
+	if !hasRulePrefix(v) || !utf8.ValidString(v) {
+		return "", false
+	}
+	for i := 0; i < len(v); i++ {
+		c := v[i]
+		if c < 0x20 || c == '"' || c == '\\' || c == '<' || c == '>' || c == '&' {
+			return "", false
+		}
+	}
+	if strings.ContainsRune(v, '\u2028') || strings.ContainsRune(v, '\u2029') {
+		return "", false
+	}
+	return `"` + v + `"`, true
+}
+
+func hasRulePrefix(s string) bool {
+	for _, p := range []string{
+		"DOMAIN-SUFFIX,", "DOMAIN-KEYWORD,", "DOMAIN-REGEX,", "DOMAIN,",
+		"IP-CIDR6,", "IP-CIDR,", "SRC-IP-CIDR,",
+		"GEOIP,", "GEOSITE,", "RULE-SET,",
+		"PROCESS-NAME,", "PROCESS-PATH,",
+		"DST-PORT,", "SRC-PORT,", "NETWORK,",
+		"AND,", "OR,", "NOT,", "MATCH,",
+	} {
+		if strings.HasPrefix(s, p) {
+			return true
+		}
+	}
+	return false
 }
 
 func compose(in Input) (Output, error) {
@@ -536,7 +604,10 @@ func compose(in Input) (Output, error) {
 			c.set("hosts", kvMap(in.DNS.Hosts))
 		}
 	} else if d := deref(mapGet(root, "dns")); in.Managed.TUN && dnsMissingOrDisabled(d) {
-		c.set("dns", dnsNode(model.DNSSettings{}, in.Managed.IPv6))
+		c.set("dns", dnsNode(model.DNSSettings{
+			FakeIPFilter:     DefaultFakeIPFilter,
+			DirectNameserver: []string{"system"},
+		}, in.Managed.IPv6))
 	}
 
 	if in.Sniffer.TakeOver {
@@ -558,6 +629,11 @@ func compose(in Input) (Output, error) {
 		}
 		rs := c.seq("rules")
 		rs.Content = append([]*yaml.Node{c.mark(strNode(ipv6RejectRule))}, rs.Content...)
+	}
+
+	if in.Advanced.BlockQUIC {
+		rs := c.seq("rules")
+		rs.Content = append([]*yaml.Node{c.mark(strNode(blockProxiedQUICRule))}, rs.Content...)
 	}
 
 	c.layer = layerManualNodes
@@ -715,6 +791,42 @@ func kvMap(kv []model.KV) *yaml.Node {
 	return n
 }
 
+func dnsNeedsBootstrap(entries []string) bool {
+	for _, raw := range entries {
+		s := strings.TrimSpace(raw)
+		if s == "" {
+			continue
+		}
+		lower := strings.ToLower(s)
+		if lower == "system" || strings.HasPrefix(lower, "rcode://") || strings.HasPrefix(lower, "dhcp://") || strings.HasPrefix(lower, "tailscale://") {
+			continue
+		}
+		host := s
+		if strings.Contains(s, "://") {
+			u, err := url.Parse(s)
+			if err != nil {
+				continue
+			}
+			host = u.Hostname()
+		} else if h, _, err := net.SplitHostPort(s); err == nil {
+			host = h
+		} else {
+			// Strip optional #interface/group suffix in Mihomo DNS syntax.
+			if i := strings.IndexByte(host, '#'); i >= 0 {
+				host = host[:i]
+			}
+			if h, _, err := net.SplitHostPort(host); err == nil {
+				host = h
+			}
+		}
+		host = strings.Trim(host, "[]")
+		if host != "" && net.ParseIP(host) == nil {
+			return true
+		}
+	}
+	return false
+}
+
 func dnsNode(d model.DNSSettings, ipv6 bool) *yaml.Node {
 	mode := d.EnhancedMode
 	if mode == "" {
@@ -728,12 +840,20 @@ func dnsNode(d model.DNSSettings, ipv6 bool) *yaml.Node {
 		"enable", boolNode(true),
 		"ipv6", boolNode(ipv6),
 		"enhanced-mode", strNode(mode),
+		"cache-algorithm", strNode("arc"),
 	)
 	if mode == "fake-ip" {
 		mapSet(n, "fake-ip-range", strNode("198.18.0.1/16"))
 		if len(d.FakeIPFilter) > 0 {
 			mapSet(n, "fake-ip-filter", strSeq(d.FakeIPFilter))
 		}
+	}
+	policyVals := make([]string, 0, len(d.Policy))
+	for _, p := range d.Policy {
+		policyVals = append(policyVals, p.Value)
+	}
+	if dnsNeedsBootstrap(ns) || dnsNeedsBootstrap(d.ProxyServerNameserver) || dnsNeedsBootstrap(d.DirectNameserver) || dnsNeedsBootstrap(policyVals) {
+		mapSet(n, "default-nameserver", strSeq(DefaultBootstrapDNS))
 	}
 	mapSet(n, "nameserver", strSeq(ns))
 	if len(d.ProxyServerNameserver) > 0 {
@@ -903,7 +1023,11 @@ func (c *composer) addCustomRules(rules []model.CustomRule) error {
 			}
 			return fmt.Errorf(i18n.T("自定义规则第 %d 条「%s,%s」的目标「%s」不存在：%s"), i+1, typ, payload, target, hint)
 		}
-		items = append(items, c.mark(strNode(typ+","+payload+","+target)))
+		line := typ + "," + payload + "," + target
+		if typ == "IP-CIDR" {
+			line += ",no-resolve"
+		}
+		items = append(items, c.mark(strNode(line)))
 	}
 	c.customNodes = items
 	rs := c.seq("rules")

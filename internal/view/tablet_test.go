@@ -735,8 +735,8 @@ func TestTabletBack(t *testing.T) {
 	})
 }
 
-// TestTabletTopics: a tablet draws the sidebar's status bar, so the
-// traffic redraws it whatever page shows; a phone does not.
+// TestTabletTopics: neither a tablet's sidebar nor a phone reads the traffic
+// history in the shell chrome, so TopicTraffic does not redraw settings pages.
 func TestTabletTopics(t *testing.T) {
 	_, s, tt := newTabletSketch(t, 390, 844)
 	s.navigate(env.Settings, "general")
@@ -745,8 +745,8 @@ func TestTabletTopics(t *testing.T) {
 		t.Error("the traffic redraws a phone's settings")
 	}
 	resize(tt, 1180, 820)
-	if !s.wants(app.TopicTraffic) {
-		t.Error("the traffic does not redraw a tablet's sidebar")
+	if s.wants(app.TopicTraffic) {
+		t.Error("the traffic redraws a tablet's settings sidebar")
 	}
 	resize(tt, 390, 844)
 	if s.wants(app.TopicTraffic) {
@@ -946,11 +946,14 @@ func TestTabletSearchLeadsToSettings(t *testing.T) {
 		// Everything set up, and the dialogs that have some of the rows.
 		set := api.Settings()
 		set.WebDAV.URL, set.Feedback.Endpoint = "https://dav.example.com/", "https://feedback.example.com"
+		set.DisconnectOnSwitch = true
 		if err := api.SaveSettings(set); err != nil {
 			t.Fatal(err)
 		}
 		api.Sync().Status = &model.ConfigSyncStatus{Mode: model.SyncFolder, Path: "/d/lanflow.yaml", AutoSync: true, Encrypted: true}
 		s.onChange(app.TopicSettings)
+		s.navigate(env.Settings, "proxy")
+		look()
 		for _, tab := range []string{"about", "sync"} {
 			s.navigate(env.Settings, tab)
 			look()

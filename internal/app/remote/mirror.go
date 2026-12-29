@@ -5,6 +5,7 @@ import (
 	"sort"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"lanflow/internal/app"
 	"lanflow/internal/model"
@@ -23,10 +24,10 @@ const (
 )
 
 type mirror struct {
-	// connsGen, logsGen and capGen count the events of the lists' topics. They
+	// connsGen, logsGen, capGen and rulesGen count the events of the lists' topics. They
 	// are atomic: events arrive on the connection's reading goroutine,
 	// which must never wait for mu while a read holds it for a call.
-	connsGen, logsGen, capGen atomic.Uint64
+	connsGen, logsGen, capGen, rulesGen atomic.Uint64
 
 	mu sync.Mutex // the copies; held across the calls that refresh them
 
@@ -47,6 +48,11 @@ type mirror struct {
 	capSeq   int64
 	capEpoch int64
 	capSeen  uint64
+
+	rules       []model.Rule
+	rulesIndex  map[int]int
+	rulesCursor uint64
+	rulesSeen   uint64
 }
 
 func newMirror() *mirror {
@@ -57,7 +63,7 @@ func newMirror() *mirror {
 
 func (m *mirror) serves(method string) bool {
 	switch method {
-	case "Connections", "ClosedConnections", "Logs", "AppLogs", "CaptureFlows":
+	case "Connections", "ClosedConnections", "Logs", "AppLogs", "CaptureFlows", "Rules":
 		return true
 	}
 	return false
@@ -69,12 +75,15 @@ func (m *mirror) reset() {
 	defer m.mu.Unlock()
 	m.conns, m.closed, m.logs, m.appLogs = nil, nil, nil, nil
 	m.capFlows, m.capIndex = nil, nil
+	m.rules, m.rulesIndex = nil, nil
 	m.connsCursor, m.closedCursor, m.logsCursor, m.appLogsCursor = 0, 0, 0, 0
 	m.capSeq, m.capEpoch = 0, 0
+	m.rulesCursor = 0
 	// Everything is stale: the next read of each list starts over.
 	m.connsSeen, m.closedSeen = m.connsGen.Add(1)-1, m.connsGen.Load()-1
 	m.logsSeen, m.appLogsSeen = m.logsGen.Add(1)-1, m.logsGen.Load()-1
 	m.capSeen = m.capGen.Add(1) - 1
+	m.rulesSeen = m.rulesGen.Add(1) - 1
 }
 
 func (m *mirror) invalidate(t app.Topic) {
@@ -85,6 +94,8 @@ func (m *mirror) invalidate(t app.Topic) {
 		m.logsGen.Add(1)
 	case app.TopicCapture:
 		m.capGen.Add(1)
+	case app.TopicRules, app.TopicRuleHits:
+		m.rulesGen.Add(1)
 	}
 }
 
@@ -93,7 +104,7 @@ func (m *mirror) invalidate(t app.Topic) {
 func (m *mirror) invalidateAction(method string) {
 	topics, ok := actionTopics[method]
 	if !ok { // it may change anything
-		topics = []app.Topic{app.TopicConns, app.TopicLogs, app.TopicCapture}
+		topics = []app.Topic{app.TopicConns, app.TopicLogs, app.TopicCapture, app.TopicRules}
 	}
 	for _, t := range topics {
 		m.invalidate(t)
@@ -141,8 +152,43 @@ func (m *mirror) read(cl *Client, method string, outs []any) error {
 			}
 		}
 		*outs[0].(*[]model.CaptureFlow) = slices.Clone(m.capFlows)
+	case "Rules":
+		if g := m.rulesGen.Load(); g != m.rulesSeen {
+			if err = m.fetchRules(cl); err == nil {
+				m.rulesSeen = g
+			}
+		}
+		*outs[0].(*[]model.Rule) = slices.Clone(m.rules)
 	}
 	return err
+}
+
+func (m *mirror) fetchRules(cl *Client) error {
+	var d model.RuleDelta
+	if err := cl.raw("RulesSince", []any{m.rulesCursor}, &d); err != nil {
+		return err
+	}
+	if d.Full {
+		m.rules = slices.Clone(d.Rules)
+		m.rulesIndex = make(map[int]int, len(m.rules))
+		for i, r := range m.rules {
+			m.rulesIndex[r.Index] = i
+		}
+		m.rulesCursor = d.Cursor
+		return nil
+	}
+	for _, h := range d.Hits {
+		if i, ok := m.rulesIndex[h.Index]; ok {
+			m.rules[i].HitCount = h.HitCount
+			if h.HitAt > 0 {
+				m.rules[i].HitAt = time.Unix(0, h.HitAt)
+			} else {
+				m.rules[i].HitAt = time.Time{}
+			}
+		}
+	}
+	m.rulesCursor = d.Cursor
+	return nil
 }
 
 func (m *mirror) fetchCapture(cl *Client) error {

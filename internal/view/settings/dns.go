@@ -9,6 +9,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
 
@@ -32,7 +33,7 @@ var recommendedDNS = model.DNSSettings{
 	ProxyServerNameserver: []string{"https://dns.alidns.com/dns-query"},
 	DirectNameserver:      []string{"system"},
 	Policy:                []model.KV{{Key: "geosite:cn", Value: "https://dns.alidns.com/dns-query"}, {Key: "geosite:geolocation-!cn", Value: "https://dns.cloudflare.com/dns-query"}},
-	FakeIPFilter:          []string{"*.lan", "*.local", "localhost.ptlogin2.qq.com", "time.*.com", "+.msftconnecttest.com", "+.msftncsi.com"},
+	FakeIPFilter:          append([]string(nil), profile.DefaultFakeIPFilter...),
 	RespectRules:          true,
 	UseSystemHosts:        true,
 }

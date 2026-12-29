@@ -175,18 +175,43 @@ func keepsFD(runs, next []byte) bool {
 // that has none.
 var defaultNameservers = []string{"https://doh.pub/dns-query", "https://dns.alidns.com/dns-query"}
 
+var defaultBootstrapNameservers = []string{"223.5.5.5", "119.29.29.29"}
+
+var defaultFakeIPFilter = []string{
+	"*.lan", "*.local", "*.localdomain",
+	"+.msftconnecttest.com", "+.msftncsi.com",
+	"localhost.ptlogin2.qq.com", "localhost.sec.qq.com",
+	"time.*.com", "ntp.*.com", "*.ntp.org.cn",
+	"+.pool.ntp.org",
+	"+.stun.*.*", "+.stun.*.*.*",
+	"+.push.apple.com",
+	"connectivitycheck.gstatic.com",
+	"captive.apple.com",
+}
+
 // defaultDNS is the DNS profile.compose gives a TUN config without one.
 func defaultDNS(ipv6 bool) *yaml.Node {
 	ns := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
 	for _, s := range defaultNameservers {
 		ns.Content = append(ns.Content, scalar("!!str", s))
 	}
+	boot := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+	for _, s := range defaultBootstrapNameservers {
+		boot.Content = append(boot.Content, scalar("!!str", s))
+	}
+	filter := &yaml.Node{Kind: yaml.SequenceNode, Tag: "!!seq"}
+	for _, s := range defaultFakeIPFilter {
+		filter.Content = append(filter.Content, scalar("!!str", s))
+	}
 	return &yaml.Node{Kind: yaml.MappingNode, Tag: "!!map", Content: []*yaml.Node{
 		scalar("!!str", "enable"), scalar("!!bool", "true"),
 		scalar("!!str", "ipv6"), scalar("!!bool", strconv.FormatBool(ipv6)),
 		scalar("!!str", "enhanced-mode"), scalar("!!str", "fake-ip"),
 		scalar("!!str", "fake-ip-range"), scalar("!!str", "198.18.0.1/16"),
+		scalar("!!str", "fake-ip-filter"), filter,
+		scalar("!!str", "default-nameserver"), boot,
 		scalar("!!str", "nameserver"), ns,
+		scalar("!!str", "direct-nameserver"), seq("system"),
 	}}
 }
 

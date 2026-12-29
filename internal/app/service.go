@@ -116,6 +116,8 @@ type Service struct {
 
 	probeMu    sync.Mutex // debounces the automatic main-exit probe
 	autoDelay  autoDelayState
+	passive    passiveHealth
+	connTrackMu sync.Mutex // guards state.tracker outside Service.mu
 	selMu      sync.Mutex // guards selections (selections.go)
 	selections map[string]map[string]string
 	// selPrev is each group's selection before the current one, per
@@ -259,6 +261,12 @@ type state struct {
 	// Every GET /rules takes the next rulesSeq; an answer to one numbered
 	// rulesFloor or lower is dropped (refreshRules).
 	rulesSeq, rulesFloor uint64
+
+	// rulesVer counts every update to rules or their hit counts, for RulesSince.
+	rulesVer uint64
+	// rulesFullVer is the rulesVer at which the rule list structure last changed.
+	rulesFullVer uint64
+	rulesHits    []ruleHitEntry // ring of recent hit-count deltas
 
 	rules        []model.Rule
 	rulesAt      time.Time     // when rules were fetched (refreshed on demand, rules.go)

@@ -56,8 +56,8 @@ func TestComposeAdvancedZeroEmitsNothing(t *testing.T) {
 	if sn := m["sniffer"].(map[string]any); sn["force-dns-mapping"] != nil {
 		t.Errorf("sniffer.force-dns-mapping emitted: %v", sn)
 	}
-	if d := m["dns"].(map[string]any); d["listen"] != nil || d["fallback"] != nil || d["cache-algorithm"] != nil {
-		t.Errorf("dns extras emitted: %v", d)
+	if d := m["dns"].(map[string]any); d["listen"] != nil || d["fallback"] != nil || d["cache-algorithm"] != "arc" {
+		t.Errorf("dns extras unexpected: %v", d)
 	}
 }
 

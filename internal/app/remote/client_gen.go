@@ -71,6 +71,11 @@ func (cl *Client) Rules() (res0 []model.Rule) {
 	return
 }
 
+func (cl *Client) RulesSince(since uint64) (res0 model.RuleDelta) {
+	_ = cl.call("RulesSince", []any{since}, &res0)
+	return
+}
+
 func (cl *Client) CustomRules() (res0 []model.CustomRule) {
 	_ = cl.call("CustomRules", nil, &res0)
 	return
@@ -406,6 +411,11 @@ func (cl *Client) DeleteCustomRule(id string) (err error) {
 
 func (cl *Client) MoveCustomRule(id string, delta int) (err error) {
 	err = cl.call("MoveCustomRule", []any{id, delta})
+	return
+}
+
+func (cl *Client) OptimizeCustomRules() (res0 int, err error) {
+	err = cl.call("OptimizeCustomRules", nil, &res0)
 	return
 }
 

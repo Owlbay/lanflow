@@ -25,9 +25,10 @@ import (
 // aggTestURL and aggTestInterval are the health check of the url-test,
 // fallback and load-balance groups.
 const (
-	aggTestURL      = "https://www.gstatic.com/generate_204"
-	aggTestInterval = 300
-	aggRuleInterval = 86400 // rule-provider refresh, seconds
+	aggTestURL       = "https://www.gstatic.com/generate_204"
+	aggTestInterval  = 300
+	aggTestTolerance = 50
+	aggRuleInterval  = 86400 // rule-provider refresh, seconds
 )
 
 // Limits of a spec: a profile is built on every update, and the regular
@@ -1254,7 +1255,8 @@ func aggGroupNode(name, typ string, members []string) *yaml.Node {
 	switch typ {
 	case model.AggTypeURLTest:
 		return mapNode("name", strNode(name), "type", strNode("url-test"), "proxies", strSeq(members),
-			"url", strNode(aggTestURL), "interval", intNode(aggTestInterval), "lazy", boolNode(false))
+			"url", strNode(aggTestURL), "interval", intNode(aggTestInterval),
+			"tolerance", intNode(aggTestTolerance), "lazy", boolNode(true))
 	case model.AggTypeFallback:
 		return mapNode("name", strNode(name), "type", strNode("fallback"), "proxies", strSeq(members),
 			"url", strNode(aggTestURL), "interval", intNode(aggTestInterval), "lazy", boolNode(true))

@@ -157,6 +157,10 @@ func init() {
 			"已固定到 %s":               "Fixed to %s",
 			"已取消固定，恢复自动选择":          "Unfixed; resumed auto selection",
 			"取消固定（%s）":              "Unfix (%s)",
+
+			"降低高延迟链路下短连接的握手开销": "Reduce handshake overhead for short connections on high-latency links",
+			"多路复用 (Smux)":      "Multiplex (Smux)",
+			"在单个 TCP 连接上复用多条子流": "Multiplex multiple streams over a single TCP connection",
 		}
 	})
 }

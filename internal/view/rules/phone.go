@@ -97,6 +97,14 @@ func (p *Page) phoneView(c *ui.Context, st model.Status) {
 	}
 	rules := p.liveRules(c)
 	p.loadCustomRules() // for the count of those disabled: what is being deleted is not
+	if p.filter != showSub && p.filter != showSets {
+		s := env.Sizes(c)
+		if issues := p.customIssuesNow(); len(issues) > 0 {
+			ui.Box(c).Padding(0, s.PagePad, 8, s.PagePad).Children(func() {
+				p.customIssuesBanner(c)
+			})
+		}
+	}
 
 	var custom []model.CustomRule
 	var hits map[string]model.Rule

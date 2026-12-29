@@ -259,6 +259,9 @@
           "skipCertVerify": {
             "type": "boolean"
           },
+          "smux": {
+            "type": "boolean"
+          },
           "sni": {
             "type": [
               "string",
@@ -279,6 +282,9 @@
               "string",
               "null"
             ]
+          },
+          "tfo": {
+            "type": "boolean"
           },
           "tls": {
             "type": "boolean"
@@ -538,6 +544,9 @@
                 "null"
               ]
             },
+            "blockQuic": {
+              "type": "boolean"
+            },
             "disableEtag": {
               "type": "boolean"
             },
@@ -667,6 +676,9 @@
             },
             "keepAliveInterval": {
               "type": "integer"
+            },
+            "keepLongConnsOnSwitch": {
+              "type": "boolean"
             },
             "lanAllowedIps": {
               "items": {
