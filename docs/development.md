@@ -112,7 +112,7 @@ scripts/build-app.sh darwin arm64             # build/darwin-arm64/Lanflow.app �
 | `scripts/icon/out/ios-light.png`、`ios-dark.png` | iOS 图标的浅色和深色版，`scripts/build-ios.sh` 使用 |
 | `scripts/icon/out/android-foreground.png` | 安卓启动器图标的前景层 |
 | `…/res/drawable-nodpi/ic_lanflow_logo.png` | 安卓小组件里的标志 |
-| `internal/view/applogo/icon-*.png`、`system-*.png` | 应用图标的各种配色：前者用在「设置 › 主题配置」和「关于」里，后者交给 Dock 或任务栏 |
+| `internal/view/applogo/icon-*.png`、`system-*.png` | 应用图标可选的浅色和深色版：前者用在「设置 › 主题配置」和「关于」里，后者交给 Dock 或任务栏 |
 
 菜单栏（托盘）图标是同形的单色扁平波浪，画在 `internal/view/trayart`；安卓的通知和快捷开关图标（`ic_notif_vpn.xml`、`ic_tile_vpn.xml`）用同样的三道波浪，改动时要一起改。
 

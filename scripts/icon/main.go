@@ -16,10 +16,9 @@
 //     the system rounds itself (scripts/build-ios.sh)
 //   - out/android-foreground.png: the waves of the Android launcher icon
 //   - the Android widgets' logo, drawable-nodpi/ic_lanflow_logo.png
-//   - the looks the user may choose in 设置 › 主题配置, light, dark and the
-//     colored ones (tints): internal/view/applogo/icon-*.png, without the
-//     margin, for the app's own pages, and system-*.png for the Dock and the
-//     taskbar
+//   - the looks the user may choose in 设置 › 主题配置, light and dark:
+//     internal/view/applogo/icon-*.png, without the margin, for the app's own
+//     pages, and system-*.png for the Dock and the taskbar
 package main
 
 import (
@@ -31,9 +30,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
-	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -64,9 +61,6 @@ func main() {
 	writePNG(widgetPNG, light.cropped(), 144)
 	writeLogo("light", light)
 	writeLogo("dark", dark)
-	for _, p := range tints {
-		writeLogo(p.name, p.paint(dark))
-	}
 
 	compile(map[string][]byte{
 		"Assets/light.svg": []byte(scaled(light.waves, size/plate)),
@@ -120,46 +114,6 @@ func writeLogo(name string, s source) {
 
 // rgb is a color, its parts from 0 to 255.
 type rgb [3]float64
-
-// tinted is a colored look: the dark one's white waves on a plate whose
-// grays, from black to the lightest, become deep, mid and light.
-type tinted struct {
-	name             string
-	deep, mid, light rgb
-}
-
-var tints = []tinted{
-	{"blue", rgb{16, 45, 130}, rgb{43, 102, 240}, rgb{110, 160, 255}},
-	{"teal", rgb{0, 62, 66}, rgb{4, 138, 138}, rgb{70, 196, 188}},
-	{"purple", rgb{58, 22, 112}, rgb{134, 72, 222}, rgb{186, 138, 255}},
-	{"red", rgb{120, 20, 28}, rgb{222, 66, 62}, rgb{255, 138, 122}},
-	{"orange", rgb{136, 56, 4}, rgb{232, 122, 28}, rgb{255, 182, 92}},
-}
-
-// The dark plate's grays: its lightest, and the one that takes mid.
-const (
-	plateLight = 0x6a
-	plateMid   = 0x2c
-)
-
-var gray = regexp.MustCompile(`stop-color="#([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})"`)
-
-// paint is the dark icon with its plate in p's colors.
-func (p tinted) paint(dark source) source {
-	dark.base = gray.ReplaceAllStringFunc(dark.base, func(stop string) string {
-		m := gray.FindStringSubmatch(stop)
-		v, err := strconv.ParseUint(m[1], 16, 8)
-		if err != nil || m[1] != m[2] || m[2] != m[3] {
-			log.Fatalf("the dark plate has a color that is no gray: %s", stop)
-		}
-		from, to, t := p.deep, p.mid, float64(v)/plateMid
-		if v > plateMid {
-			from, to, t = p.mid, p.light, min(float64(v-plateMid)/(plateLight-plateMid), 1)
-		}
-		return fmt.Sprintf(`stop-color="%s"`, from.mix(to, t))
-	})
-	return dark
-}
 
 const svgOpen = `<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">`
 
