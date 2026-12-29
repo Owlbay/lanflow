@@ -179,7 +179,7 @@ func (v *curve) draw(pt *ui.Painter, r ui.Rect, col, ground ui.Color, mark int) 
 // speedCard shows how fast traffic goes one way, how much it was since the
 // core started, and the last minute. Pointing at the card, or a finger on it,
 // reads the sample there instead.
-func (p *Page) speedCard(c *ui.Context, st model.Status, up bool, samples []int64) {
+func (p *Page) speedCard(c *ui.Context, st model.Status, up bool, samples []int64) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	run := st.Core == model.CoreRunning
 	key, title, icon, col, v := "down", i18n.T("下载"), "down", k.Main, &p.downCurve
@@ -225,6 +225,7 @@ func (p *Page) speedCard(c *ui.Context, st model.Status, up bool, samples []int6
 			v.draw(pt, r, col, k.Card, mark)
 		})
 	})
+	return cd
 }
 
 // ---- mode and switches ----
@@ -235,7 +236,7 @@ const modePad = 14
 func modeNames() []string { return []string{i18n.T("规则"), i18n.T("全局"), i18n.T("直连")} }
 
 // modeCard switches the mode, also with the core stopped.
-func (p *Page) modeCard(c *ui.Context, st model.Status) {
+func (p *Page) modeCard(c *ui.Context, st model.Status) ui.Element {
 	p.mu.Lock()
 	pending := p.pendingMode
 	p.mu.Unlock()
@@ -243,7 +244,13 @@ func (p *Page) modeCard(c *ui.Context, st model.Status) {
 	if pending != nil {
 		mode = *pending
 	}
-	tile(c, "mode").Padding(modePad).Justify(ui.Center).Children(func() {
+	card := tile(c, "mode").Justify(ui.Center)
+	if env.PhoneUI && p.e.Phone {
+		card.Padding(10)
+	} else {
+		card.Padding(modePad)
+	}
+	return card.Children(func() {
 		env.Segment(c, modeNames(), modeIndex(mode), func(i int) { p.setMode(modes[i]) }).
 			FillWidth().Label(i18n.T("模式"))
 	})
@@ -260,7 +267,7 @@ type switchTile struct {
 	helper *env.PermissionNote
 }
 
-func (p *Page) switchCard(c *ui.Context, s switchTile) {
+func (p *Page) switchCard(c *ui.Context, s switchTile) ui.Element {
 	state := s.state
 	turning := state != env.SwitchOff
 	switch state {
@@ -271,7 +278,7 @@ func (p *Page) switchCard(c *ui.Context, s switchTile) {
 	default:
 		state = env.SwitchOf(s.on)
 	}
-	tile(c, s.key).Padding(10, 12, 10, 14).Justify(ui.Center).Children(func() {
+	return tile(c, s.key).Padding(10, 12, 10, 16).Justify(ui.Center).Children(func() {
 		ui.Row(c).Gap(6).AlignItems(ui.Center).Children(func() {
 			ui.Column(c).Gap(1).Grow(1).Basis(0).MinWidth(0).Children(func() {
 				env.Text(c, env.TextBodyStrong, s.title)
@@ -336,8 +343,8 @@ func busyCore(st model.Status) bool {
 	return st.Core == model.CoreStarting || st.Core == model.CoreMissing
 }
 
-func (p *Page) proxyCard(c *ui.Context, st model.Status) {
-	p.switchCard(c, switchTile{
+func (p *Page) proxyCard(c *ui.Context, st model.Status) ui.Element {
+	return p.switchCard(c, switchTile{
 		key: "proxy", title: i18n.T("系统代理"), label: i18n.T("系统代理开关"), note: i18n.Tf("端口 %d", st.MixedPort), state: p.turning["proxy"],
 		on: st.Core == model.CoreRunning && st.SystemProxy, disabled: busyCore(st), set: p.setProxy,
 	})
@@ -345,7 +352,7 @@ func (p *Page) proxyCard(c *ui.Context, st model.Status) {
 
 // tunCard is the switch of TUN, which guides through the installation of its
 // helper.
-func (p *Page) tunCard(c *ui.Context, st model.Status) {
+func (p *Page) tunCard(c *ui.Context, st model.Status) ui.Element {
 	note := p.e.TUNNote(i18n.T("接管全部流量"), p.failed)
 	none := !st.TUNAvailable && env.NoTUNHelper(p.e)
 	on := st.TUN
@@ -356,14 +363,14 @@ func (p *Page) tunCard(c *ui.Context, st model.Status) {
 	if note.Waiting {
 		way = env.SwitchOff // the note says more
 	}
-	p.switchCard(c, switchTile{
+	return p.switchCard(c, switchTile{
 		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note.Text, helper: &note, state: way,
 		on: on, disabled: busy || busyCore(st) || none && !on || note.Restricted, set: func(on bool) { env.SetTUN(p.e, on, p.failed) },
 	})
 }
 
-func (p *Page) snifferCard(c *ui.Context) {
-	p.switchCard(c, switchTile{
+func (p *Page) snifferCard(c *ui.Context) ui.Element {
+	return p.switchCard(c, switchTile{
 		key: "sniffer", title: i18n.T("嗅探"), label: i18n.T("嗅探"), note: i18n.T("读出域名"), state: p.turning["sniffer"],
 		on: p.e.API.Settings().Sniffer.Enable, set: func(on bool) {
 			p.switchWithKey("sniffer", on, func() error {
@@ -376,10 +383,10 @@ func (p *Page) snifferCard(c *ui.Context) {
 // captureCard switches the decryption of 抓包. What it needs first, the
 // explanation read, something to decrypt and a trusted root certificate, is
 // set up on the page of that name, which a tap opens until then.
-func (p *Page) captureCard(c *ui.Context) {
+func (p *Page) captureCard(c *ui.Context) ui.Element {
 	st := p.e.API.CaptureStatus()
 	ready := p.e.API.Settings().CaptureEnabled && st.Settings.Acknowledged && st.CA == model.CATrusted && st.Domains+st.Apps > 0
-	p.switchCard(c, switchTile{
+	return p.switchCard(c, switchTile{
 		key: "capture", title: i18n.T("抓包"), label: i18n.T("抓包"), note: i18n.T("解密 HTTPS"), state: p.turning["capture"],
 		on: st.Enabled, set: func(on bool) {
 			if on && !ready {
@@ -401,7 +408,7 @@ const (
 )
 
 // subscriptionCard is the subscription in use. All of it opens 订阅.
-func (p *Page) subscriptionCard(c *ui.Context) {
+func (p *Page) subscriptionCard(c *ui.Context) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	cur := p.currentSub()
 	cd := env.Clickable(tile(c, "subscription"), i18n.T("当前订阅，打开订阅页")).MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween)
@@ -455,9 +462,10 @@ func (p *Page) subscriptionCard(c *ui.Context) {
 			}
 		})
 	})
-	if cd.Clicked() {
+	if cd.Clicked() && !p.clickSuppressed(c, cardSub) {
 		p.e.Navigate(env.Subs, "")
 	}
+	return cd
 }
 
 // barHeight is that of the bars at the foot of the small cards.
@@ -517,7 +525,7 @@ func shareBar(c *ui.Context, shares ...share) {
 
 // connectionsCard counts the connections, and those through a node and
 // direct. All of it opens 连接.
-func (p *Page) connectionsCard(c *ui.Context) {
+func (p *Page) connectionsCard(c *ui.Context) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	conns := p.e.API.Connections()
 	proxied, direct := 0, 0
@@ -554,9 +562,10 @@ func (p *Page) connectionsCard(c *ui.Context) {
 			shareBar(c, share{proxied, k.Main}, share{direct, k.Direct})
 		})
 	})
-	if cd.Clicked() {
+	if cd.Clicked() && !p.clickSuppressed(c, cardConns) {
 		p.e.Navigate(env.Conns, "")
 	}
+	return cd
 }
 
 // ---- memory and nodes ----
@@ -578,10 +587,10 @@ func wholeMB(b int64) string { return fmt.Sprintf("%.0f MB", float64(b)/(1<<20))
 
 // memoryCard is the memory Lanflow takes, window and service together, and
 // the core.
-func (p *Page) memoryCard(c *ui.Context, st model.Status) {
+func (p *Page) memoryCard(c *ui.Context, st model.Status) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	own, core := st.AppMemory+p.ownMemory(st), st.Memory
-	tile(c, "memory").MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween).Children(func() {
+	return tile(c, "memory").MinHeight(countHeight).Padding(14, z.CardPad).Gap(8).Justify(ui.SpaceBetween).Children(func() {
 		ui.Column(c).Gap(2).Children(func() {
 			tileHead(c, i18n.T("内存"), false, nil)
 			number, unit := "—", ""
@@ -634,7 +643,7 @@ func countNodes(px model.ProxySnapshot) (ok, timeout, untested int) {
 
 // nodesCard counts the nodes, and how many of them answered their last test.
 // All of it opens 代理.
-func (p *Page) nodesCard(c *ui.Context) {
+func (p *Page) nodesCard(c *ui.Context) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	px := p.e.API.Proxies()
 	ok, timeout, untested := countNodes(px)
@@ -668,9 +677,10 @@ func (p *Page) nodesCard(c *ui.Context) {
 			shareBar(c, share{ok, k.Ok}, share{timeout, k.Bad}, share{untested, k.Off})
 		})
 	})
-	if cd.Clicked() {
+	if cd.Clicked() && !p.clickSuppressed(c, cardNodes) {
 		p.e.Navigate(env.Proxies, "")
 	}
+	return cd
 }
 
 // legend is a dot in a color, what it stands for, as a node, and, if there is one, its
