@@ -79,7 +79,10 @@ func syncModes(e *env.Env, st model.ConfigSyncStatus) (cur string, opts []string
 	if st.ICloudAvailable || st.Mode == model.SyncICloud || onIOS(e) {
 		opts = append(opts, icloud)
 	}
-	opts = append(opts, folder)
+	// Android's folder picker gives no path to sync with yet (docs/limitations.md).
+	if !e.Mobile || !env.Material() || st.Mode == model.SyncFolder {
+		opts = append(opts, folder)
+	}
 	cur = off
 	switch st.Mode {
 	case model.SyncICloud:

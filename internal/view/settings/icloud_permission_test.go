@@ -77,6 +77,33 @@ func TestICloudListedOnIOS(t *testing.T) {
 	}
 }
 
+// Android cannot sync with a folder yet, so 同步位置 does not offer one; a
+// phone of Apple's does. A folder already in effect stays on the list.
+func TestAndroidOffersNoSyncFolder(t *testing.T) {
+	const folder = "自定义文件夹…"
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	for _, tc := range []struct {
+		look mobile.Look
+		mode string
+		want bool
+	}{
+		{mobile.Material, model.SyncOff, false},
+		{mobile.Material, model.SyncFolder, true},
+		{mobile.Cupertino, model.SyncOff, true},
+	} {
+		mobile.SetLook(tc.look)
+		e, _ := testEnv(fake.NewInstant())
+		e.Mac, e.Mobile = false, true
+		cur, opts, _ := syncModes(e, model.ConfigSyncStatus{Mode: tc.mode})
+		if got := slices.Contains(opts, folder); got != tc.want {
+			t.Errorf("look %v, mode %q: folder offered %v, want %v: %q", tc.look, tc.mode, got, tc.want, opts)
+		}
+		if !slices.Contains(opts, cur) {
+			t.Errorf("look %v, mode %q: %q in effect is not on the list %q", tc.look, tc.mode, cur, opts)
+		}
+	}
+}
+
 // The sync tab is where iCloud Drive is looked for; until it was, nothing
 // says it is missing.
 func TestSyncTabLooksForICloud(t *testing.T) {
