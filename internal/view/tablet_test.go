@@ -588,7 +588,7 @@ func TestFormFor(t *testing.T) {
 // TestTabletKeyboardInset: the on-screen keyboard takes half the height; a
 // tablet stays a tablet.
 func TestTabletKeyboardInset(t *testing.T) {
-	_, s, tt := newTabletTest(t, 1180, 820)
+	_, s, tt := newTabletSketch(t, 1180, 820)
 	tt.SetInsets(24, 0, 420, 0)
 	tt.Frame()
 	if s.form != env.FormTablet {
@@ -600,7 +600,7 @@ func TestTabletKeyboardInset(t *testing.T) {
 // shortcuts and its files can be dropped on the window, which has no title
 // bar to drag it by.
 func TestTabletKeepsDesktopAbilities(t *testing.T) {
-	api, s, tt := newTabletTest(t, 1180, 820)
+	api, s, tt := newTabletSketch(t, 1180, 820)
 	tt.SetTitleBar(ui.TitleBar{Height: 28, Left: 70})
 	tt.Frame()
 	if a, ok := tt.Access(i18n.T("标题栏")); ok {
@@ -738,7 +738,7 @@ func TestTabletBack(t *testing.T) {
 // TestTabletTopics: a tablet draws the sidebar's status bar, so the
 // traffic redraws it whatever page shows; a phone does not.
 func TestTabletTopics(t *testing.T) {
-	_, s, tt := newTabletTest(t, 390, 844)
+	_, s, tt := newTabletSketch(t, 390, 844)
 	s.navigate(env.Settings, "general")
 	tt.Frame()
 	if s.wants(app.TopicTraffic) {
@@ -899,13 +899,13 @@ func TestTabletLeakHasNoTUNLink(t *testing.T) {
 		}
 		return texts
 	}
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	tt.SetSize(1180, 3000)
 	if texts := leaks(api, s, tt); !slices.Contains(texts, i18n.T("TUN 设置")) {
 		t.Fatalf("no link on the desktop: %q", texts)
 	}
 	mobileLooks(t, func(t *testing.T) {
-		api, s, tt := newTabletTest(t, 1180, 3000)
+		api, s, tt := newTabletSketch(t, 1180, 3000)
 		if texts := leaks(api, s, tt); slices.ContainsFunc(texts, func(s string) bool { return strings.Contains(s, "TUN 设置") || strings.Contains(s, "› TUN") }) {
 			t.Errorf("a link to TUN: %q", texts)
 		}
@@ -1076,7 +1076,7 @@ func TestTabletRailCount(t *testing.T) {
 // TestTabletRailScrolls: where the rail is too low for all pages they
 // scroll, and 设置 and the status stay.
 func TestTabletRailScrolls(t *testing.T) {
-	_, s, tt := newTabletTest(t, 744, 600)
+	_, s, tt := newTabletSketch(t, 744, 600)
 	tt.Frame()
 	navLinks(t, tt, 600, "概览", "设置")
 	if !hasExact(tt, "已连接") {
@@ -1100,7 +1100,7 @@ func TestTabletNavWidths(t *testing.T) {
 		w, h int
 		want float32
 	}{{1180, 820, env.SidebarWidthTablet}, {820, 1180, env.RailWidth}, {744, 1133, env.RailWidth}} {
-		_, s, tt := newTabletTest(t, c.w, c.h)
+		_, s, tt := newTabletSketch(t, c.w, c.h)
 		tt.Frame()
 		it, ok := tt.AccessByRole(ui.RoleNavigation, "页面")
 		if !ok {
@@ -1146,7 +1146,7 @@ func TestTabletAndroidAppProxy(t *testing.T) {
 func TestTabletAndroidAppProxyButtons(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	mobile.SetLook(mobile.Material)
-	api, s, tt := newTabletTest(t, 1180, 820)
+	api, s, tt := newTabletSketch(t, 1180, 820)
 	set := api.Settings()
 	set.Android.AppProxyMode = model.AndroidAppProxyBlocklist
 	set.Android.AppProxyPackages = []string{"com.example.app"}
@@ -1163,7 +1163,7 @@ func TestTabletAndroidAppProxyButtons(t *testing.T) {
 		}
 	}
 	settlePhone(tt)
-	img := tt.Image()
+	img := drawn(tt)
 	scale := float32(img.Bounds().Dx()) / 1180
 	at := func(x, y float32) color.RGBA { return img.RGBAAt(int(x*scale), int(y*scale)) }
 	for _, name := range []string{"放弃"} {

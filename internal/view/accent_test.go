@@ -194,7 +194,7 @@ func TestAccentLeavesNothingOver(t *testing.T) {
 		tt.Frame()
 		pass(tt, time.Second)
 		tt.Frame()
-		return tt.Image()
+		return drawn(tt)
 	}
 	// change shows open's window in the first accent, then in the second.
 	change := func(t *testing.T, open func(t *testing.T) *ui.Tester) (before int) {
@@ -242,7 +242,14 @@ func TestAccentLeavesNothingOver(t *testing.T) {
 						s := New(plainAPI{api}, form.opts)
 						t.Cleanup(s.Close)
 						s.getPage(env.Subs).(*subs.Page).SetAsync(func(fn func()) { fn() }, func() (string, bool) { return "/tmp/test-config.yaml", true })
-						tt := ui.NewTesterWith(s.View, form.w, form.h, ui.TesterOptions{Dark: dark})
+						ready := false
+						tt := ui.NewTesterWith(func(c *ui.Context) {
+							if ready {
+								s.View(c)
+							}
+						}, form.w, form.h, ui.TesterOptions{Dark: dark})
+						sketch(t, tt)
+						ready = true
 						s.navigate(sh.page, sh.arg)
 						tt.Frame()
 						sh.prep(t, api, s, tt)

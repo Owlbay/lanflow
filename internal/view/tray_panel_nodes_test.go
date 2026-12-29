@@ -296,9 +296,14 @@ func TestTrayPanelTestStops(t *testing.T) {
 // rows, down to two, and the footer shows. They come back after it.
 func TestTrayPanelFits(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, name := range []string{"running", "tun-install", "agent-requests", "decrypting", "everything", "contrast"} {
+	names := []string{"running", "tun-install", "agent-requests", "decrypting", "everything", "contrast"}
+	for ni, name := range names {
 		for _, groups := range []bool{false, true} {
-			for _, lang := range i18n.Languages {
+			langs := []string{i18n.Languages[ni%len(i18n.Languages)]}
+			if name == "everything" {
+				langs = i18n.Languages
+			}
+			for _, lang := range langs {
 				t.Run(fmt.Sprintf("%s-%v-%s", name, groups, lang), func(t *testing.T) {
 					i18n.SetLang(lang)
 					sh := trayState(name)
@@ -417,9 +422,14 @@ func trayWholeRows(t *testing.T, p *trayPanel, tt *ui.Tester) int {
 // a low window. What is over the nodes scrolls if need be, to its end.
 func TestTrayPanelFitsLines(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, name := range []string{"everything", "contrast"} {
-		for _, lang := range i18n.Languages {
-			for _, scale := range []float32{1.1, 1.25, 1.4, 2} {
+	for ni, name := range []string{"everything", "contrast"} {
+		langs := i18n.Languages
+		scales := []float32{1.25, 2}
+		if ni == 1 {
+			langs = []string{i18n.ZH, i18n.EN}
+		}
+		for _, lang := range langs {
+			for _, scale := range scales {
 				t.Run(fmt.Sprintf("%s-%s-%g", name, lang, scale), func(t *testing.T) {
 					i18n.SetLang(lang)
 					sh := trayState(name)

@@ -211,28 +211,22 @@ func eachDialog(t *testing.T, check func(t *testing.T, d checkedDialog, tt *ui.T
 	}
 }
 
-// TestDialogCloseWords: a dialog to look at has a ×, and no button says 关闭,
-// 好 or 完成.
-func TestDialogCloseWords(t *testing.T) {
+// TestDialogButtons checks both button rules of specs/dialogs in a single pass
+// over every dialog: a dialog to look at has a × and no button says 关闭, 好 or
+// 完成, and no dialog but the agent's consent has more than two footer buttons.
+func TestDialogButtons(t *testing.T) {
 	eachDialog(t, func(t *testing.T, d checkedDialog, tt *ui.Tester) {
-		all, _ := dialogButtons(t, tt, d.title)
+		all, foot := dialogButtons(t, tt, d.title)
 		for _, word := range []string{"关闭", "好", "完成"} {
 			if slices.Contains(all, word) {
 				t.Errorf("a button says %q: %q", word, all)
 			}
 		}
-	})
-}
-
-// TestDialogMaxTwoButtons: no dialog but the agent's consent has a third
-// button.
-func TestDialogMaxTwoButtons(t *testing.T) {
-	eachDialog(t, func(t *testing.T, d checkedDialog, tt *ui.Tester) {
 		most := 2
 		if d.three {
 			most = 3
 		}
-		if _, foot := dialogButtons(t, tt, d.title); len(foot) > most {
+		if len(foot) > most {
 			t.Errorf("%d buttons: %q", len(foot), foot)
 		}
 	})
