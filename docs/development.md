@@ -44,7 +44,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 - `LANFLOW_LIVE_SYSPROXY=1 go test -run LiveSystemProxy ./internal/app/`：实测系统代理（只用直连节点，几秒后自动恢复原设置）。
 - `scripts/vm-e2e.sh` 在虚拟机里运行 `LANFLOW_LIVE_E2E` 测试；`scripts/vm-tun-test.sh <虚拟机名>` 实测 TUN（安装权限组件、开启 TUN、关闭后路由恢复、卸载无残留）。
 
-`go run ./tools/landgrid` 用 Natural Earth 数据重新生成出口地图画的陆地轮廓 `internal/geo/land_outline_data.go`。
+`go run ./scripts/landgrid` 用 Natural Earth 数据重新生成出口地图画的陆地轮廓 `internal/geo/land_outline_data.go`。
 
 ## 目录
 
@@ -71,7 +71,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 | `internal/rpc` | 本机接口（JSON-RPC 服务端、权限分级、审计与撤销）与方法清单 |
 | `internal/ctl`、`internal/mcp`、`skills/lanflow` | `lanflow ctl`、`lanflow mcp` 与配套的 Claude skill |
 | `scripts/` | 下载内核、准备打包资源与许可证材料、构建应用、虚拟机测试、CI 分份跑测试 |
-| `tools/landgrid` | 生成陆地轮廓 |
+| `scripts/landgrid` | 生成陆地轮廓 |
 | `examples/feedback-worker` | 反馈上报服务的 Cloudflare Worker 示例 |
 
 源码目录和根目录里的例外登记在 `.repo-layout.json`，新增根目录条目时同步改它。全部文档见 [docs/README.md](README.md)。

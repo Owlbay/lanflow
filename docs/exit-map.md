@@ -43,7 +43,7 @@
 | `internal/geo` | 国家/城市表（代码、中英文名、别名、经纬度）、节点名解析、IATA 机场代码 → 城市 |
 | `internal/locate` | 探测：探测端口 + 探测组 → 请求 trace → 解析 → 缓存（JSON，24 小时，位置长期保留） |
 | `internal/view/overview` | 地图画在概览页里：`globe.go` 投影和视角、`globe_ground.go` 海面和陆地、`globe_draw.go` 弧线和地名、`exitmap.go` 卡片和光点、`exitmap_routes.go` 路由、`exitmap_hit.go` 点选、`exitmap_list.go` 路由行 |
-| `tools/landgrid` | 从 Natural Earth 生成陆地轮廓（开发时运行） |
+| `scripts/landgrid` | 从 Natural Earth 生成陆地轮廓（开发时运行） |
 
 数据来源全部自己整理：城市坐标使用 GeoNames（CC BY 4.0，需要注明出处）或手工整理常见的约 150 个城市；机场代码 → 城市使用 OurAirports（公有领域）。
 
@@ -90,7 +90,7 @@ proxy-groups:
 
 | 部分 | 做法 |
 | --- | --- |
-| 陆地 | Natural Earth 1:110m 的 128 个环，坐标取到 0.01°，编入程序约 27 KB（`internal/geo/land_outline_data.go`，由 `tools/landgrid` 生成），按奇偶规则填成一条路径 |
+| 陆地 | Natural Earth 1:110m 的 128 个环，坐标取到 0.01°，编入程序约 27 KB（`internal/geo/land_outline_data.go`，由 `scripts/landgrid` 生成），按奇偶规则填成一条路径 |
 | 地平线裁切 | 绕到背面的点沿径向移到地平线上，相邻两点之间沿地平线走，所以不会有横穿画面的直线；背对视线的那一点在陆地上时，内外颠倒，补一个整圆翻回来 |
 | 视野 | 在你和所有出口都放得下的前提下尽量近；相距太远、一面看不全时退回整个地球 |
 | 绘制 | 海面、经纬线、陆地、边缘光画进一张画布，视角、大小、主题不变时只贴图 |

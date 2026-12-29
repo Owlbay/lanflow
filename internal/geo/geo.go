@@ -4,7 +4,7 @@
 // Exported signatures are a stable contract. All data tables are our own
 // (written from public knowledge, cities' coordinates to two
 // decimals). The coastlines must be generated from Natural Earth 1:110m land
-// (public domain) by tools/landgrid and committed as land_outline_data.go.
+// (public domain) by scripts/landgrid and committed as land_outline_data.go.
 package geo
 
 import "lanflow/internal/model"
