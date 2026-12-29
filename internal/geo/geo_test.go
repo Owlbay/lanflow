@@ -164,6 +164,21 @@ func TestFromName(t *testing.T) {
 		{"Russia Vladivostok", "RU/符拉迪沃斯托克"},
 		{"Johannesburg 01", "ZA/约翰内斯堡"},
 		{"🇸🇦 利雅得", "SA/利雅得"},
+		// Suburbs and data-centre towns written in Chinese, with no country
+		{"尔湾 01", "US/洛杉矶"},
+		{"爾灣 01", "US/洛杉矶"},
+		{"阿纳海姆", "US/洛杉矶"},
+		{"希尔斯伯勒 01", "US/波特兰"},
+		{"亚利桑那 01", "US/凤凰城"},
+		{"纽瓦克 01", "US/纽约"},
+		{"斯劳 01", "GB/伦敦"},
+		{"鲁贝 OVH", "FR/里尔"},
+		{"坎皮纳斯", "BR/圣保罗"},
+		// California names no city, so a city after it still wins
+		{"加州 01", "US/美国"},
+		{"California 01", "US/美国"},
+		{"加州 圣何塞", "US/圣何塞"},
+		{"加州尔湾", "US/洛杉矶"},
 		{"", ""},
 	}
 	for _, tc := range cases {

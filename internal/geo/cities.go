@@ -172,14 +172,14 @@ var cities = []cityEntry{
 	{"楠迪", "FJ", -17.76, 177.44, []string{"Nadi"}, []string{"NAN"}},
 
 	// --- United States ---
-	{"洛杉矶", "US", 34.05, -118.24, []string{"洛杉磯", "洛城", "Los Angeles", "LosAngeles", "LA", "Irvine", "Anaheim"}, []string{"LAX"}},
+	{"洛杉矶", "US", 34.05, -118.24, []string{"洛杉磯", "洛城", "尔湾", "爾灣", "阿纳海姆", "阿納海姆", "安那罕", "Los Angeles", "LosAngeles", "LA", "Irvine", "Anaheim"}, []string{"LAX"}},
 	{"旧金山", "US", 37.77, -122.42, []string{"舊金山", "三藩市", "圣弗朗西斯科", "San Francisco", "SanFrancisco", "SF"}, []string{"SFO"}},
 	{"圣何塞", "US", 37.34, -121.89, []string{"圣荷西", "聖荷西", "圣何西", "聖何塞", "硅谷", "矽谷", "圣克拉拉", "聖克拉拉", "San Jose", "San José", "SanJose", "Silicon Valley", "SiliconValley", "Santa Clara", "SantaClara"}, []string{"SJC"}},
 	{"弗里蒙特", "US", 37.55, -121.99, []string{"费利蒙", "菲利蒙", "Fremont"}, nil},
 	{"西雅图", "US", 47.61, -122.33, []string{"西雅圖", "Seattle"}, []string{"SEA"}},
-	{"波特兰", "US", 45.52, -122.68, []string{"波特蘭", "俄勒冈", "俄勒岡", "Portland", "Oregon", "Hillsboro"}, []string{"PDX"}},
+	{"波特兰", "US", 45.52, -122.68, []string{"波特蘭", "俄勒冈", "俄勒岡", "希尔斯伯勒", "希爾斯伯勒", "Portland", "Oregon", "Hillsboro"}, []string{"PDX"}},
 	{"拉斯维加斯", "US", 36.17, -115.14, []string{"拉斯維加斯", "Las Vegas", "LasVegas", "Vegas"}, []string{"LAS"}},
-	{"凤凰城", "US", 33.45, -112.07, []string{"鳳凰城", "菲尼克斯", "Phoenix", "Arizona"}, []string{"PHX"}},
+	{"凤凰城", "US", 33.45, -112.07, []string{"鳳凰城", "菲尼克斯", "亚利桑那", "亞利桑那", "Phoenix", "Arizona"}, []string{"PHX"}},
 	{"丹佛", "US", 39.74, -104.98, []string{"Denver"}, []string{"DEN"}},
 	{"盐湖城", "US", 40.76, -111.89, []string{"鹽湖城", "Salt Lake City", "SaltLakeCity", "Salt Lake"}, []string{"SLC"}},
 	{"阿尔伯克基", "US", 35.08, -106.65, []string{"Albuquerque"}, []string{"ABQ"}},
@@ -212,7 +212,7 @@ var cities = []cityEntry{
 	{"阿什本", "US", 39.04, -77.49, []string{"阿什堡", "弗吉尼亚", "维吉尼亚", "維吉尼亞", "Ashburn", "Virginia", "Reston", "Sterling", "Herndon"}, []string{"IAD"}},
 	{"里士满", "US", 37.54, -77.44, []string{"里士滿", "Richmond"}, []string{"RIC"}},
 	{"诺福克", "US", 36.85, -76.29, []string{"Norfolk"}, []string{"ORF"}},
-	{"纽约", "US", 40.71, -74.01, []string{"紐約", "新泽西", "新澤西", "New York", "NewYork", "NYC", "New Jersey", "NewJersey", "Newark", "Secaucus", "Piscataway"}, []string{"JFK", "LGA", "EWR"}},
+	{"纽约", "US", 40.71, -74.01, []string{"紐約", "新泽西", "新澤西", "纽瓦克", "紐瓦克", "New York", "NewYork", "NYC", "New Jersey", "NewJersey", "Newark", "Secaucus", "Piscataway"}, []string{"JFK", "LGA", "EWR"}},
 	{"费城", "US", 39.95, -75.17, []string{"費城", "Philadelphia"}, []string{"PHL"}},
 	{"波士顿", "US", 42.36, -71.06, []string{"波士頓", "Boston"}, []string{"BOS"}},
 	{"匹兹堡", "US", 40.44, -80.00, []string{"匹茲堡", "Pittsburgh"}, []string{"PIT"}},
@@ -237,7 +237,7 @@ var cities = []cityEntry{
 	{"圣胡安", "PR", 18.47, -66.11, []string{"聖胡安", "San Juan"}, []string{"SJU"}},
 
 	// --- South America ---
-	{"圣保罗", "BR", -23.55, -46.63, []string{"聖保羅", "Sao Paulo", "São Paulo", "SaoPaulo", "Campinas"}, []string{"GRU", "VCP"}},
+	{"圣保罗", "BR", -23.55, -46.63, []string{"聖保羅", "坎皮纳斯", "坎皮納斯", "Sao Paulo", "São Paulo", "SaoPaulo", "Campinas"}, []string{"GRU", "VCP"}},
 	{"里约热内卢", "BR", -22.91, -43.17, []string{"里约", "里約", "Rio de Janeiro", "Rio"}, []string{"GIG"}},
 	{"福塔莱萨", "BR", -3.73, -38.52, []string{"Fortaleza"}, []string{"FOR"}},
 	{"阿雷格里港", "BR", -30.03, -51.23, []string{"Porto Alegre"}, []string{"POA"}},
@@ -250,14 +250,14 @@ var cities = []cityEntry{
 	{"蒙得维的亚", "UY", -34.90, -56.16, []string{"蒙特維多", "Montevideo"}, []string{"MVD"}},
 
 	// --- Western Europe ---
-	{"伦敦", "GB", 51.51, -0.13, []string{"倫敦", "London", "Slough", "Maidenhead"}, []string{"LHR", "LGW"}},
+	{"伦敦", "GB", 51.51, -0.13, []string{"倫敦", "斯劳", "斯勞", "London", "Slough", "Maidenhead"}, []string{"LHR", "LGW"}},
 	{"曼彻斯特", "GB", 53.48, -2.24, []string{"曼徹斯特", "Manchester"}, []string{"MAN"}},
 	{"爱丁堡", "GB", 55.95, -3.19, []string{"愛丁堡", "Edinburgh"}, []string{"EDI"}},
 	{"都柏林", "IE", 53.35, -6.26, []string{"Dublin"}, []string{"DUB"}},
 	{"巴黎", "FR", 48.86, 2.35, []string{"Paris"}, []string{"CDG", "ORY"}},
 	{"马赛", "FR", 43.30, 5.37, []string{"馬賽", "Marseille"}, []string{"MRS"}},
 	{"里昂", "FR", 45.76, 4.84, []string{"Lyon"}, []string{"LYS"}},
-	{"里尔", "FR", 50.63, 3.06, []string{"里爾", "Lille", "Roubaix", "Gravelines"}, []string{"LIL"}},
+	{"里尔", "FR", 50.63, 3.06, []string{"里爾", "鲁贝", "魯貝", "Lille", "Roubaix", "Gravelines"}, []string{"LIL"}},
 	{"斯特拉斯堡", "FR", 48.57, 7.75, []string{"Strasbourg"}, []string{"SXB"}},
 	{"法兰克福", "DE", 50.11, 8.68, []string{"法蘭克福", "Frankfurt"}, []string{"FRA"}},
 	{"柏林", "DE", 52.52, 13.41, []string{"Berlin"}, []string{"BER", "TXL"}},

@@ -92,7 +92,7 @@ var countries = []countryEntry{
 	{"FJ", "斐济", "楠迪", []string{"斐濟", "FJI", "Fiji"}},
 
 	// --- North America ---
-	{"US", "美国", "洛杉矶", []string{"美國", "美", "USA", "United States", "UnitedStates", "America"}},
+	{"US", "美国", "洛杉矶", []string{"美國", "美", "加州", "加利福尼亚", "加利福尼亞", "California", "USA", "United States", "UnitedStates", "America"}},
 	{"CA", "加拿大", "多伦多", []string{"枫叶国", "楓葉國", "=CAN", "Canada"}},
 	{"MX", "墨西哥", "墨西哥城", []string{"墨", "Mexico"}},
 	{"PA", "巴拿马", "巴拿马城", []string{"巴拿馬", "=PAN", "Panama"}},

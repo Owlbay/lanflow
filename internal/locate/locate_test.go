@@ -153,13 +153,13 @@ func TestProbeAndCache(t *testing.T) {
 	if got := l2.Countries(); len(got) != 1 || got["🇹🇼 台湾 01"] != "JP" {
 		t.Errorf("Countries = %v", got)
 	}
-	// ...until it expires, then the name guess is used.
-	*now = now.Add(24*time.Hour + time.Minute)
-	if got := l.Countries(); len(got) != 0 {
+	// ...until it expires: then only where it exits is kept, not the address.
+	*now = now.Add(365 * 24 * time.Hour)
+	if got := l.Countries(); len(got) != 1 || got["🇹🇼 台湾 01"] != "JP" {
 		t.Errorf("Countries (expired) = %v", got)
 	}
 	g = l.Guess("🇹🇼 台湾 01")
-	if g.Source != model.LocateName || g.Place == nil || g.Place.Country != "TW" {
+	if g.Source != model.LocateName || g.Place == nil || g.Place.City != "东京" || g.Exit.IP != "" || g.Colo != "" || !g.MeasuredAt.IsZero() {
 		t.Errorf("Guess (expired) = %+v", g)
 	}
 	// Unknown name without cache.
@@ -167,15 +167,28 @@ func TestProbeAndCache(t *testing.T) {
 		t.Errorf("Guess (unknown) = %+v", g)
 	}
 
-	// Storing a new probe prunes the expired one.
+	// Storing a new probe takes the address of the expired one out of the file,
+	// and a later run still knows its country.
+	ts.set(traceBody("198.51.100.7", "HK", "HKG"))
 	if _, err := l.Probe(context.Background(), sel, 7890, "HK 01"); err != nil {
 		t.Fatal(err)
 	}
-	data, _ = os.ReadFile(cache)
-	m = nil
-	json.Unmarshal(data, &m)
-	if _, stale := m["🇹🇼 台湾 01"]; stale || len(m) != 1 {
-		t.Errorf("expired entry not pruned: %s", data)
+	if data, _ = os.ReadFile(cache); strings.Contains(string(data), "203.0.113.9") || !strings.Contains(string(data), "198.51.100.7") {
+		t.Errorf("cache content = %s", data)
+	}
+	l3 := New(cache, "", "")
+	l3.l.now = l.l.now
+	if got := l3.Countries(); len(got) != 2 || got["🇹🇼 台湾 01"] != "JP" || got["HK 01"] != "HK" {
+		t.Errorf("Countries (later run) = %v", got)
+	}
+
+	// Measured again, the node has its new country.
+	ts.set(traceBody("203.0.113.10", "SG", "SIN"))
+	if _, err := l.Probe(context.Background(), sel, 7890, "🇹🇼 台湾 01"); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.Countries(); got["🇹🇼 台湾 01"] != "SG" {
+		t.Errorf("Countries (measured again) = %v", got)
 	}
 }
 

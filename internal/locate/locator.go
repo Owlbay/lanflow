@@ -14,7 +14,8 @@ import (
 	"lanflow/internal/netx"
 )
 
-// cacheTTL is how long a probe result stays valid.
+// cacheTTL is how long a probe result stays valid. Only the place it found is
+// kept for longer: a node rarely moves, and its name says less.
 const cacheTTL = 24 * time.Hour
 
 // probeTimeout bounds one trace request through a node.
@@ -82,11 +83,14 @@ func physicalClient(ctx context.Context, timeout time.Duration) (*http.Client, s
 	return c, ifc.Name, err
 }
 
-// guess answers offline: a valid cached probe, else the node-name guess,
-// else unknown.
+// guess answers offline: a valid cached probe, else the place an expired one
+// found, else the node-name guess, else unknown.
 func (l *locator) guess(node string) model.ExitInfo {
 	if e, ok := l.cached(node); ok {
 		return e.ExitInfo
+	}
+	if p := l.lastPlace(node); p != nil {
+		return model.ExitInfo{Node: node, Place: p, Source: model.LocateName}
 	}
 	if p, ok := geo.FromName(node); ok {
 		return model.ExitInfo{Node: node, Place: &p, Source: model.LocateName}
@@ -106,13 +110,22 @@ func (l *locator) cached(node string) (cacheEntry, bool) {
 	return e, true
 }
 
+// lastPlace is where node was last measured to exit, however long ago; nil
+// when it never was.
+func (l *locator) lastPlace(node string) *model.Place {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.loadLocked()
+	return l.cache[node].Place
+}
+
 func (l *locator) countries() map[string]string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.loadLocked()
 	out := make(map[string]string, len(l.cache))
 	for node, e := range l.cache {
-		if e.Place != nil && l.valid(e) {
+		if e.Place != nil {
 			out[node] = e.Place.Country
 		}
 	}
@@ -148,7 +161,7 @@ func (l *locator) loadLocked() {
 	}
 }
 
-// store saves a probe result, dropping expired entries on the way, and
+// store saves a probe result, cutting expired entries down to their place, and
 // rewrites the cache file atomically: at once when the last write is
 // flushEvery or more ago (a write error is then returned), otherwise by a
 // timer at the end of the interval.
@@ -156,8 +169,12 @@ func (l *locator) store(e cacheEntry) error {
 	l.mu.Lock()
 	l.loadLocked()
 	for k, v := range l.cache {
-		if !l.valid(v) {
+		switch {
+		case l.valid(v):
+		case v.Place == nil:
 			delete(l.cache, k)
+		default:
+			l.cache[k] = cacheEntry{ExitInfo: model.ExitInfo{Node: k, Place: v.Place, Source: v.Source, MeasuredAt: v.MeasuredAt}}
 		}
 	}
 	l.cache[e.Node] = e
