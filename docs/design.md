@@ -2,7 +2,7 @@
 
 > 版本 0.1（2026-11-08）· 范围：macOS + Windows 桌面端 · 内核：Mihomo（独立进程）
 >
-> 本文是 UI 设计的唯一依据，包括功能、页面结构、线框、状态、交互和视觉规范。技术实现见 [architecture.md](architecture.md)；出口识别与地图见 [exit-map.md](exit-map.md)；规则、覆写、DNS、嗅探、网络信息的技术方案见 [advanced.md](advanced.md)；早期的可交互原型见 [prototype/index.html](prototype/index.html)，已过时，只作参考。
+> 本文是 UI 设计的唯一依据，包括功能、页面结构、线框、状态、交互和视觉规范。技术实现见 [architecture.md](architecture.md)；出口识别与地图见 [exit-map.md](exit-map.md)；规则、覆写、DNS、嗅探、网络信息的技术方案见 [advanced.md](advanced.md)；早期的可交互原型见 [history/prototype/index.html](history/prototype/index.html)，已过时，只作参考。
 
 ## 目录
 

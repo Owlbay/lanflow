@@ -41,4 +41,4 @@
 
 ## 已失效
 
-- [早期原型](prototype/index.html)：可交互网页，与现在的界面不同，只作参考
+- [早期原型](history/prototype/index.html)：可交互网页，与现在的界面不同，只作参考
