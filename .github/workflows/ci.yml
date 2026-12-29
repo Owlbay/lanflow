@@ -355,18 +355,37 @@ jobs:
 
       # Keep race detection on UI tests that exercise background goroutines and
       # envtest.NewAsync, without paying 10-25x rasterization overhead on pure
-      # single-threaded layout checks.
+      # single-threaded layout checks. The five packages are built in one go
+      # and run at the same time: one go test after the other built each alone
+      # and left three of four processors idle, for over two minutes.
       - name: UI concurrency tests (-race)
         if: runner.os == 'Linux'
         run: |
-          set -o pipefail
-          {
-            go test -race -shuffle=on ./internal/view/env/envtest
-            go test -race -shuffle=on -run '^(TestTurningOn|TestTurningOffFails|TestPhoneDetailTurningOn|TestPhoneListTurningOn|TestFailureGoesOnceDealtWith|TestLockedKeyRetry|TestCertWaits)$' ./internal/view/capture
-            go test -race -shuffle=on -run '^(TestSavesRunOneAtATimeAndKeepLaterChanges|TestSaveErrorReachesOnErrOnTheUIThread|TestLatePreviewDoesNotReachAnotherOverride|TestLateRuntimeConfigIsDropped|TestJobsWriteStateOnTheUIThread|TestBackupTestResultComesLate|TestWaitingCoreRow|TestSwitchingCoreWaits|TestPermissionsRecheckedWhenShown)$' ./internal/view/settings
-            go test -race -shuffle=on -run '^(TestAllDelaysCancelled|TestWelcome.*)$' ./internal/view/overview
-            go test -race -shuffle=on -run '^(TestAskFromAnotherGoroutine|TestRunThenOffTheUIThread|TestConfirmationsQueue|TestTrayFails.*|TestTrayFailure.*|TestTrayStartCalledOff|TestTrayInvalidSub|TestTrayPanelChangePortCancelled|TestTrayPanelOpensWhileWorking|TestTrayHangs|TestTUNChanging|TestTUNRefusedInWindow|TestUndo.*|TestCommitUndo|TestWayland.*|TestShortcut.*|TestPaletteDelayTestStopped|TestProbeLeavesRun)$' ./internal/view
-          } 2>&1 | tee -a ci-diagnostics/go-test.log
+          bin="${RUNNER_TEMP}/ui-race"
+          mkdir -p "$bin"
+          go test -c -race -o "${bin}/" ./internal/view/env/envtest ./internal/view/capture ./internal/view/settings ./internal/view/overview ./internal/view
+          names=() pids=()
+          race() { # the package's directory, and its tests: all of them without
+            local name="${1##*/}"
+            ( cd "$1" && exec "${bin}/${name}.test" -test.paniconexit0 -test.timeout=10m -test.shuffle=on ${2:+-test.run "$2"} ) >"${bin}/${name}.log" 2>&1 &
+            names+=("$name") pids+=("$!")
+          }
+          race internal/view/env/envtest
+          race internal/view/capture '^(TestTurningOn|TestTurningOffFails|TestPhoneDetailTurningOn|TestPhoneListTurningOn|TestFailureGoesOnceDealtWith|TestLockedKeyRetry|TestCertWaits)$'
+          race internal/view/settings '^(TestSavesRunOneAtATimeAndKeepLaterChanges|TestSaveErrorReachesOnErrOnTheUIThread|TestLatePreviewDoesNotReachAnotherOverride|TestLateRuntimeConfigIsDropped|TestJobsWriteStateOnTheUIThread|TestBackupTestResultComesLate|TestWaitingCoreRow|TestSwitchingCoreWaits|TestPermissionsRecheckedWhenShown)$'
+          race internal/view/overview '^(TestAllDelaysCancelled|TestWelcome.*)$'
+          race internal/view '^(TestAskFromAnotherGoroutine|TestRunThenOffTheUIThread|TestConfirmationsQueue|TestTrayFails.*|TestTrayFailure.*|TestTrayStartCalledOff|TestTrayInvalidSub|TestTrayPanelChangePortCancelled|TestTrayPanelOpensWhileWorking|TestTrayHangs|TestTUNChanging|TestTUNRefusedInWindow|TestUndo.*|TestCommitUndo|TestWayland.*|TestShortcut.*|TestPaletteDelayTestStopped|TestProbeLeavesRun)$'
+          status=0
+          for i in "${!pids[@]}"; do
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            echo "::group::${names[$i]} (exit ${rc})"
+            cat "${bin}/${names[$i]}.log"
+            echo "::endgroup::"
+            cat "${bin}/${names[$i]}.log" >> ci-diagnostics/go-test.log
+            [ "$rc" -eq 0 ] || { echo "::error::UI concurrency tests of ${names[$i]} failed"; status=1; }
+          done
+          exit "$status"
 
       # mobile/ios/tunnelcore (Mihomo as a library for the iOS packet tunnel)
       # is a module of its own, which ./... above leaves out: test it, and
