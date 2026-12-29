@@ -299,6 +299,7 @@ func (s *Service) SetBackground(background bool) {
 	if !background {
 		s.wakeRefresh()
 		s.wakeWatch()
+		s.scheduleAutoDelayCheck("foreground")
 		s.RecheckPermissions() // the user may come from the system settings
 		if onPhone() {
 			s.goBackground(s.wifiCheck) // iOS tells of no change it slept through

@@ -64,6 +64,25 @@ func buildArgs(spec Spec) []string {
 	return append(args, controllerArgs(spec)...)
 }
 
+// withoutProxyEnv strips proxy-related environment variables inherited from
+// the parent process so Mihomo's direct dials, delay checks, and provider
+// fetches never route through a stale or unintended environment proxy.
+func withoutProxyEnv(env []string) []string {
+	out := make([]string, 0, len(env))
+	for _, kv := range env {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok && (strings.EqualFold(k, "HTTP_PROXY") ||
+			strings.EqualFold(k, "HTTPS_PROXY") ||
+			strings.EqualFold(k, "ALL_PROXY") ||
+			strings.EqualFold(k, "NO_PROXY") ||
+			strings.EqualFold(k, "CGI_HTTP_PROXY")) {
+			continue
+		}
+		out = append(out, kv)
+	}
+	return out
+}
+
 // withDefaultCoreMemEnv injects conservative Go GC defaults for the Mihomo
 // subprocess when the user/environment did not explicitly configure GOGC or
 // GOMEMLIMIT, cutting steady-state core RSS without limiting burst throughput.
@@ -115,7 +134,7 @@ func (r *execRunner) Start(ctx context.Context, spec Spec) error {
 
 	cmd := exec.Command(spec.Bin, buildArgs(spec)...)
 	cmd.Dir = spec.WorkDir
-	cmd.Env = withDefaultCoreMemEnv(append(append(os.Environ(), extraEnv()...), spec.Env...))
+	cmd.Env = withDefaultCoreMemEnv(append(append(withoutProxyEnv(os.Environ()), extraEnv()...), spec.Env...))
 	cmd.Stdout = logf
 	cmd.Stderr = logf
 	cmd.SysProcAttr = sysProcAttr()
