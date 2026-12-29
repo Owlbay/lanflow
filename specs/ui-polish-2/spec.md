@@ -1,5 +1,5 @@
 # 界面美化第二期
-状态：已定稿
+状态：已完成，遗留和没验证的见文末「完成情况」
 
 ## 目标
 第一期（分支 `fix/ui-polish`）修完了明确的界面缺陷。剩下两类要先定设计：
@@ -103,3 +103,10 @@ func SegmentStrip(c *ui.Context, key string, i *int, scroll *ui.ScrollState, lab
 - [ ] `TestEnglishHeaderStatus`：1000 宽英文窗口下 Capture、Connections 页头状态文字未被截断
 - [ ] `TestRuleTypeLabel`：GeoSite、DomainSuffix、IPCIDR、RULE-SET、未知类型的转换结果符合设计，规则、统计、连接三页显示一致
 - [ ] 运行 `LANFLOW_SNAP_DIR=<目录> go test -run 'Snapshots$' ./internal/view`，对照前后截图，没有新的截断或重叠
+
+## 完成情况
+2026-12-29 对照代码、测试和提交记录核对，代码已落地。任务卡等过程文件已删除，需要时查 Git 历史：`git show c2610ddc:specs/ui-polish-2/`。
+
+- 缺口：`TestEnglishHeaderStatus` 在 8fc2d059 重做抓包页时删除，没有找到等价的检查。
+- `TestPhoneProbeTabsStay` 随检测页三栏合并删除，被 `specs/merge-probe-page` 取代。
+- 没有记录：快照前后对照。

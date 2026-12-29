@@ -751,7 +751,7 @@ func openExit(edit func(*model.ExitInfo)) *ui.Tester {
 	return open(New(e), 1400)
 }
 
-// The exit card says how old a measurement is from a minute on (copy.md), in
+// The exit card says how old a measurement is from a minute on (specs/ui-redesign §7.1), in
 // words that read as one phrase in both languages.
 func TestExitAge(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })

@@ -12,7 +12,7 @@ import (
 )
 
 // vpnSnapshots are a phone's and a tablet's 概览 while the VPN has yet to be
-// allowed (specs/permission-on-use/refs, 11 to 14, 20 and 24).
+// allowed (specs/permission-on-use).
 var vpnSnapshots = []snapshot{
 	{name: "vpn-first", page: env.Overview, prep: vpnAt(perm.NotAsked, false)},
 	{name: "vpn-waiting", page: env.Overview, prep: vpnAt(perm.NotAsked, true)},

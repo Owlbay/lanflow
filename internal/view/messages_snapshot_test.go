@@ -85,7 +85,7 @@ func closedMessages(tell func(*testing.T, *fake.Fake)) func(*testing.T, *fake.Fa
 
 const aDay = 24 * time.Hour
 
-// usualMessages are those of the design (specs/notifications/refs/05-消息.webp).
+// usualMessages are those of the design (specs/notifications).
 func usualMessages(t *testing.T, api *fake.Fake) {
 	t.Helper()
 	tellBefore(api, app.NewNotice(app.EvCoreUpdated, i18n.Tf("内核已更新到 %s", "1.19.30"), ""), 3*aDay)
