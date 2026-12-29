@@ -35,10 +35,8 @@ func (f *failing) SaveOverrideEntry(o model.Override) (model.Override, error) {
 
 // settle lets a layer of a dialog arrive: it takes no click before.
 func settle(tt *ui.Tester) {
-	for range 3 {
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
+	tt.Frame()
+	envtest.Pass(tt, time.Second)
 }
 
 func button(t *testing.T, tt *ui.Tester, name string) ui.AccessInfo {
@@ -67,7 +65,7 @@ func syncChoicePage(t *testing.T, form env.Form, manual bool) (*fake.Fake, *Page
 	}
 	p := New(e)
 	p.tab = tabSync
-	tt := ui.NewTester(p.View, w, 1400)
+	tt := envtest.NewSketchTester(t, p.View, w, 1400)
 	if manual {
 		p.syncNow(model.SyncDirBoth)
 	} else {
@@ -180,7 +178,7 @@ func TestSyncBannerButtons(t *testing.T) {
 	e, r := testEnv(f)
 	p := New(e)
 	p.tab = tabSync
-	tt := ui.NewTester(p.View, 1000, 1600)
+	tt := envtest.NewSketchTester(t, p.View, 1000, 1600)
 	settle(tt)
 	for _, name := range []string{"查看差异", "加载", "用本机配置覆盖文件", "预览差异", "保留当前文件", "保留此副本"} {
 		if b := button(t, tt, name); b.Disabled {
@@ -213,7 +211,7 @@ func TestBackupDialogErrors(t *testing.T) {
 	e.API = &failing{Fake: f, err: errors.New("401 Unauthorized")}
 	p := New(e)
 	p.tab = tabSync
-	tt := ui.NewTester(p.View, 1000, 1600)
+	tt := envtest.NewSketchTester(t, p.View, 1000, 1600)
 	clickRole(t, tt, ui.RoleButton, "配置…")
 	settle(tt)
 	clickRole(t, tt, ui.RoleButton, "测试连接")
@@ -264,7 +262,7 @@ func TestOverrideLinkRows(t *testing.T) {
 	e.API = api
 	p := New(e)
 	p.tab = tabOverride
-	tt := ui.NewTester(p.View, 1000, 900)
+	tt := envtest.NewSketchTester(t, p.View, 1000, 900)
 	tt.SetClipboard("https://example.com/a.yaml")
 	p.openOverrideLink()
 	settle(tt)
@@ -360,7 +358,7 @@ func davDialog(t *testing.T, hold bool) (*davServer, *Page, *ui.Tester, *rec) {
 	}
 	p := New(e)
 	p.tab = tabSync
-	tt := ui.NewTester(view(p), 1000, 1600)
+	tt := envtest.NewSketchTester(t, view(p), 1000, 1600)
 	p.f2.davOpen = true
 	settle(tt)
 	return api, p, tt, r
@@ -458,7 +456,7 @@ func TestSavingFieldsOfTheRest(t *testing.T) {
 		e, _ := testEnv(f)
 		p := New(e)
 		p.tab = tabAbout
-		tt = ui.NewTester(p.View, 1000, 1600)
+		tt = envtest.NewSketchTester(t, p.View, 1000, 1600)
 		p.fbk.open = true
 		settle(tt)
 		for _, text := range []string{"fb.example.com", "fb.example.org"} {
@@ -629,7 +627,7 @@ func TestPhoneOverrideName(t *testing.T) {
 	e.SetForm(env.FormPhone)
 	p := New(e)
 	p.tab = tabOverride
-	tt := ui.NewTester(p.View, 390, 2600)
+	tt := envtest.NewSketchTester(t, p.View, 390, 2600)
 	names := func() (out []string) {
 		for _, o := range f.OverrideList() {
 			out = append(out, o.Name)
@@ -707,7 +705,7 @@ func TestPhoneEditorsAreRows(t *testing.T) {
 		e.SetForm(env.FormPhone)
 		p := New(e)
 		p.tab = tc.tab
-		tt := ui.NewTester(p.View, 390, 3000)
+		tt := envtest.NewSketchTester(t, p.View, 390, 3000)
 		settle(tt)
 		if err := tt.Click(tc.row); err != nil {
 			t.Fatal(tc.row, err)
@@ -734,7 +732,7 @@ func TestBypassDialogDefault(t *testing.T) {
 		e.SetForm(form)
 		p := New(e)
 		p.tab = tabProxy
-		tt := ui.NewTester(p.View, 1100, 1600)
+		tt := envtest.NewSketchTester(t, p.View, 1100, 1600)
 		settle(tt)
 		was := f.Settings().Bypass
 		p.bypass.start("example.com")
@@ -762,7 +760,7 @@ func TestHostsDialogButton(t *testing.T) {
 		e.SetForm(form)
 		p := New(e)
 		p.tab = tabDNS
-		tt := ui.NewTester(p.View, 1100, 1600)
+		tt := envtest.NewSketchTester(t, p.View, 1100, 1600)
 		settle(tt)
 		p.hosts.start("router.lan 192.168.1.1")
 		settle(tt)

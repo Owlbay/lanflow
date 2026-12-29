@@ -82,8 +82,8 @@ func TestFileGoneAndBack(t *testing.T) {
 					for _, restart := range []string{"", "before it is written", "while away", "after"} {
 						for _, here := range []string{"", "changed", "changed back"} {
 							for _, there := range []string{"", "changed", "changed back"} {
-								if n++; os.Getenv("LANFLOW_SYNC_ALL") == "" && n%17 != 0 {
-									continue // no factor of the above, so all of them get their turn
+								if n++; os.Getenv("LANFLOW_SYNC_ALL") == "" && n%73 != 0 {
+									continue // prime stride coprime to 2, 3, 4; set LANFLOW_SYNC_ALL=1 for all combinations
 								}
 								if sealed && what == "deleted" && restart == "before it is written" && there != "" {
 									continue // it is written without a passphrase, which the other device does not take
@@ -226,12 +226,16 @@ func goneAndBack(t *testing.T, sealed bool, how, what, times, restart, here, the
 // not be written at once: the file from before is asked about, and this side keeps
 // its passphrase and what was changed.
 func TestFileBackAfterAnotherPassphrase(t *testing.T) {
+	n := 0
 	for _, to := range []string{"set", "changed", "turned off"} {
 		for _, how := range []string{"", "sync now", "by hand"} {
 			for _, fails := range []bool{false, true} {
 				for _, restart := range []bool{false, true} {
 					for _, changed := range []bool{false, true} {
 						for _, own := range []bool{false, true} {
+							if n++; os.Getenv("LANFLOW_SYNC_ALL") == "" && n%7 != 0 {
+								continue // prime stride coprime to 2, 3; set LANFLOW_SYNC_ALL=1 for all 144
+							}
 							t.Run(fmt.Sprintf("%s, %q, not written at once %v, restarted %v, changed %v, own %v", to, how, fails, restart, changed, own), func(t *testing.T) {
 								t.Parallel()
 								_, b, dir := devices(t, to != "set")

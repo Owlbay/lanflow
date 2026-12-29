@@ -22,12 +22,27 @@ type dialogTest struct {
 
 func newDialogTest(form env.Form, w, h int, o ui.TesterOptions, build func(c *ui.Context, open *bool)) *dialogTest {
 	d := &dialogTest{open: true}
-	d.Tester = ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+	view := envtest.Themed(form, func(c *ui.Context) {
 		ui.Box(c).Fill()
 		build(c, &d.open)
-	}), w, h, o)
+	})
+	ready := false
+	d.Tester = ui.NewTesterWith(func(c *ui.Context) {
+		if ready {
+			view(c)
+		}
+	}, w, h, o)
+	d.SetScale(envtest.SketchScale)
+	ready = true
 	d.settle()
 	return d
+}
+
+// fullImage renders the current frame at 1 pixel per DIP for pixel checks.
+func (d *dialogTest) fullImage() *image.RGBA {
+	d.SetScale(1)
+	defer d.SetScale(envtest.SketchScale)
+	return d.Image()
 }
 
 func (d *dialogTest) settle() {
@@ -512,10 +527,10 @@ func TestDialogHead(t *testing.T) {
 		if d.Clipboard() != "全文" {
 			t.Errorf("form %v: copied %q", form, d.Clipboard())
 		}
-		before := d.Image()
+		before := d.fullImage()
 		d.Advance(2 * time.Second)
 		d.Frame()
-		if same(before, d.Image(), copied) {
+		if same(before, d.fullImage(), copied) {
 			t.Errorf("form %v: no tick, or one that stays", form)
 		}
 		_, can := d.AccessByRole(ui.RoleButton, "放大窗口")
@@ -569,7 +584,7 @@ func TestDialogLines(t *testing.T) {
 			})
 			p, title, yes := d.at(t, ui.RoleDialog, "长表单"), d.at(t, ui.RoleHeading, "长表单"), d.at(t, ui.RoleButton, "保存")
 			lines := func() (top, bottom bool) {
-				img, x := d.Image(), int(p.X+8) // beside all content
+				img, x := d.fullImage(), int(p.X+8) // beside all content
 				find := func(from, to float32) bool {
 					for y := int(from); y < int(to); y++ {
 						if c := img.RGBAAt(x, y); (ui.Color{R: c.R, G: c.G, B: c.B, A: c.A}) == k.FloatHair {
@@ -695,7 +710,7 @@ func TestOneScrim(t *testing.T) {
 			})
 			p := d.at(t, ui.RoleDialog, "表单")
 			look := func() (page, panel color.RGBA) {
-				img := d.Image()
+				img := d.fullImage()
 				return img.RGBAAt(4, 4), img.RGBAAt(int(p.X+p.W/2), int(p.Y+p.H-8))
 			}
 			page, panel := look()

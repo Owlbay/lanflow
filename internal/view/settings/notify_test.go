@@ -54,7 +54,7 @@ func newNotifyPage(t *testing.T, form env.Form, onPhone bool, look mobile.Look, 
 	if form == env.FormPhone {
 		w = 390
 	}
-	n := &notifyPage{api, e, r, ui.NewTester(envtest.Themed(form, p.View), w, 2400)}
+	n := &notifyPage{api, e, r, envtest.NewSketchTester(t, envtest.Themed(form, p.View), w, 2400)}
 	n.frames()
 	return n
 }

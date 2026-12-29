@@ -23,11 +23,11 @@
 7/3 lanflow/internal/platform/helper/service
 
 369/269 lanflow/internal/app
-176/37 lanflow/internal/app TestFolderNotMounted
-93/5 lanflow/internal/app TestFileBackAfterStartingWithout
+45/10 lanflow/internal/app TestFolderNotMounted
+20/2 lanflow/internal/app TestFileBackAfterStartingWithout
 67/17 lanflow/internal/app TestFileOnlyWrittenOnceMore
-53/45 lanflow/internal/app TestFileGoneAndBack
-51/38 lanflow/internal/app TestFileBackAfterAnotherPassphrase
+15/12 lanflow/internal/app TestFileGoneAndBack
+10/6 lanflow/internal/app TestFileBackAfterAnotherPassphrase
 31/47 lanflow/internal/app TestFileBackOnBothDevices
 42/25 lanflow/internal/app TestPasswordByCase
 40/15 lanflow/internal/app TestCancelChangesNothing
@@ -105,18 +105,17 @@
 3/3 lanflow/internal/app TestSyncWaitsForNewKey
 
 608/100 lanflow/internal/view
-426/57 lanflow/internal/view TestLongNodeNames
-318/17 lanflow/internal/view TestTrayPanelLargeText
-0.1/306 lanflow/internal/view TestAccentLeavesNothingOver
-265/31 lanflow/internal/view TestTrayPanelMenuRoom
-258/23 lanflow/internal/view TestDialogCloseWords
+160/20 lanflow/internal/view TestLongNodeNames
+90/6 lanflow/internal/view TestTrayPanelLargeText
+0.1/25 lanflow/internal/view TestAccentLeavesNothingOver
+45/5 lanflow/internal/view TestTrayPanelMenuRoom
+180/18 lanflow/internal/view TestDialogButtons
 0.1/164 lanflow/internal/view TestSnapshotsTranslated
-163/26 lanflow/internal/view TestDialogMaxTwoButtons
 140/10 lanflow/internal/view TestLargeText
 132/6 lanflow/internal/view TestNoteTouched
-116/10 lanflow/internal/view TestPhoneAggregateTouchTargets
+85/8 lanflow/internal/view TestPhoneAggregateTouchTargets
 102/6 lanflow/internal/view TestNoteSwipeFromButton
-99/14 lanflow/internal/view TestPhoneStatsReadingTwoLines
+30/4 lanflow/internal/view TestPhoneStatsReadingTwoLines
 97/25 lanflow/internal/view TestDialogsOpenPastTitleButtons
 97/10 lanflow/internal/view TestNoteFits
 96/5 lanflow/internal/view TestTabletForms
@@ -125,13 +124,13 @@
 89/6 lanflow/internal/view TestConfirmationAfterAnother
 87/23 lanflow/internal/view TestTrayPanelManySubscriptions
 86/28 lanflow/internal/view TestTrayPanelSnapshots
-84/17 lanflow/internal/view TestMessagesFit
-83/9 lanflow/internal/view TestTrayPanelFits
+20/4 lanflow/internal/view TestMessagesFit
+35/4 lanflow/internal/view TestTrayPanelFits
 79/8 lanflow/internal/view TestShellNamesWhole
 78/8 lanflow/internal/view TestTrayPanelRowIsWhole
 78/4 lanflow/internal/view TestDisclaimerScrollsUnderButton
-77/6 lanflow/internal/view TestClearMessagesTwiceNotes
-74/12 lanflow/internal/view TestPhoneStatsReadingInTitle
+15/2 lanflow/internal/view TestClearMessagesTwiceNotes
+20/3 lanflow/internal/view TestPhoneStatsReadingInTitle
 69/6 lanflow/internal/view TestTranslatedUIHasNoChinese
 61/2 lanflow/internal/view TestAgentPressHeld
 60/3 lanflow/internal/view TestNoteDoubleClick
@@ -293,9 +292,9 @@
 5/0.3 lanflow/internal/view TestTrayPanelNodeOneClick
 
 126/22 lanflow/internal/view/env
-275/41 lanflow/internal/view/env TestPickGone
-261/22 lanflow/internal/view/env TestTapBesideFieldNoEditMenu
-245/36 lanflow/internal/view/env TestPickMoves
+35/4 lanflow/internal/view/env TestPickGone
+25/3 lanflow/internal/view/env TestTapBesideFieldNoEditMenu
+35/4 lanflow/internal/view/env TestPickMoves
 216/34 lanflow/internal/view/env TestDialogLayerSettles
 208/22 lanflow/internal/view/env TestPick
 167/19 lanflow/internal/view/env TestPickDoubleTap
@@ -304,8 +303,8 @@
 87/10 lanflow/internal/view/env TestPickFar
 77/11 lanflow/internal/view/env TestRowChoiceMany
 74/7 lanflow/internal/view/env TestAlertSettles
-72/7 lanflow/internal/view/env TestTapInPickNoEditMenu
-61/14 lanflow/internal/view/env TestRowsFit
+15/2 lanflow/internal/view/env TestTapInPickNoEditMenu
+15/2 lanflow/internal/view/env TestRowsFit
 57/8 lanflow/internal/view/env TestRowErrorsOfOtherForms
 52/14 lanflow/internal/view/env TestDialogAboveKeyboard
 51/3 lanflow/internal/view/env TestDialogCloseAsks
@@ -362,9 +361,9 @@
 5/0.8 lanflow/internal/view/env TestRowPressComposed
 
 55/8 lanflow/internal/view/proxies
-409/44 lanflow/internal/view/proxies TestProtocolByMistake
-342/45 lanflow/internal/view/proxies TestAddEveryProtocol
-280/38 lanflow/internal/view/proxies TestChainLayers
+35/4 lanflow/internal/view/proxies TestProtocolByMistake
+35/4 lanflow/internal/view/proxies TestAddEveryProtocol
+30/4 lanflow/internal/view/proxies TestChainLayers
 139/13 lanflow/internal/view/proxies TestChainHopMended
 75/10 lanflow/internal/view/proxies TestChainHopMenu
 66/5 lanflow/internal/view/proxies TestOptionSwitches
@@ -394,7 +393,7 @@
 5/0.9 lanflow/internal/view/proxies TestManualNodeDialogDelete
 
 57/9 lanflow/internal/view/probe
-374/15 lanflow/internal/view/probe TestOpeningAsksNothing
+30/3 lanflow/internal/view/probe TestOpeningAsksNothing
 140/10 lanflow/internal/view/probe TestLargeText
 61/6 lanflow/internal/view/probe TestProbePageFits
 57/6 lanflow/internal/view/probe TestNarrow
@@ -412,12 +411,12 @@
 5/0.3 lanflow/internal/view/probe TestKeepsExitWhileRunning
 
 173/21 lanflow/internal/view/settings
-133/12 lanflow/internal/view/settings TestSavingFieldsOfTheRest
-95/8 lanflow/internal/view/settings TestWiFiRuleManySubs
-76/7 lanflow/internal/view/settings TestSavingFieldKeepsWhatIsWrong
+15/2 lanflow/internal/view/settings TestSavingFieldsOfTheRest
+12/2 lanflow/internal/view/settings TestWiFiRuleManySubs
+10/1 lanflow/internal/view/settings TestSavingFieldKeepsWhatIsWrong
 68/9 lanflow/internal/view/settings TestBackupTestResultComesLate
 49/4 lanflow/internal/view/settings TestBackupTestResultIsOfWhatShows
-43/7 lanflow/internal/view/settings TestNotifySwitchesTogether
+10/1 lanflow/internal/view/settings TestNotifySwitchesTogether
 37/1 lanflow/internal/view/settings TestNotifySwitchTurns
 35/2 lanflow/internal/view/settings TestLongDialogsInsidePhone
 31/3 lanflow/internal/view/settings TestHostsDialogButton
@@ -494,9 +493,9 @@
 5/0.5 lanflow/internal/view/overview TestCancelAndConnectAgain
 
 46/5 lanflow/internal/view/subs
-84/5 lanflow/internal/view/subs TestBatchDialogRemove
-70/9 lanflow/internal/view/subs TestClipboardReadByPasteOnly
-42/5 lanflow/internal/view/subs TestEditDialogSaving
+12/2 lanflow/internal/view/subs TestBatchDialogRemove
+8/2 lanflow/internal/view/subs TestClipboardReadByPasteOnly
+8/1 lanflow/internal/view/subs TestEditDialogSaving
 37/6 lanflow/internal/view/subs TestDialogsAboveKeyboard
 33/3 lanflow/internal/view/subs TestAggregateTapWithKeyboard
 28/2 lanflow/internal/view/subs TestPasteWithoutLink

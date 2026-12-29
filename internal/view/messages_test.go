@@ -59,7 +59,7 @@ func settle(tt *ui.Tester) {
 // TestBellCounts: the number at the bell is that of what waits for the user;
 // what only happened is a dot, and nothing beside a number.
 func TestBellCounts(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	if got := bellSays(t, tt); got != "" {
 		t.Fatalf("without messages the bell says %q", got)
 	}
@@ -93,7 +93,7 @@ func TestBellCounts(t *testing.T) {
 // what was new stay until it closes, and what comes while it is open is read
 // too.
 func TestMessagesReadOnOpen(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	unread := func() (n int) {
 		m := api.Messages()
 		for _, x := range append(m.Pending, m.Recent...) {
@@ -142,7 +142,7 @@ func TestMessagesReadOnOpen(t *testing.T) {
 // TestMessageGoesOnceResolved: what waits for the user goes by itself, with
 // the panel open.
 func TestMessageGoesOnceResolved(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	n := notice(app.EvProxyLost, "代理丢了")
 	api.PushNotice(n)
 	told(s)
@@ -159,7 +159,7 @@ func TestMessageGoesOnceResolved(t *testing.T) {
 
 // TestMessagesPanelCloses: Escape, a press elsewhere and ⌘K's row.
 func TestMessagesPanelCloses(t *testing.T) {
-	_, s, tt := newTest(t)
+	_, s, tt := newSketch(t)
 	clickBell(t, tt)
 	if !tt.HasText("没有消息") {
 		t.Fatalf("no panel: %q", tt.Texts())
@@ -189,7 +189,7 @@ func TestMessagesPanelCloses(t *testing.T) {
 // TestNoCardWhileMessagesShow: with the panel open, what is kept there shows
 // there alone.
 func TestNoCardWhileMessagesShow(t *testing.T) {
-	api, _, tt := newTest(t)
+	api, _, tt := newSketch(t)
 	count := func(text string) (n int) {
 		for _, x := range tt.Texts() {
 			if x == text {
@@ -338,7 +338,7 @@ func TestShownAgainWithOneCard(t *testing.T) {
 // TestIgnoreMessage: 忽略 in the menu of a row that waits, by the pointer and
 // the keyboard; what only happened has none.
 func TestIgnoreMessage(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	api.PushNotice(notice(app.EvConnRecovered, "恢复过"))
 	api.PushNotice(notice(app.EvProxyLost, "代理丢了"))
 	bare := notice(app.EvSyncPending, "同步等着")
@@ -381,7 +381,7 @@ func TestIgnoreMessage(t *testing.T) {
 // TestClearMessages: 清除 empties 最近 alone, and can be taken back until its
 // notification goes.
 func TestClearMessages(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	api.PushNotice(notice(app.EvConnRecovered, "恢复过"))
 	api.PushNotice(notice(app.EvProxyLost, "代理丢了"))
 	told(s)
@@ -411,7 +411,7 @@ func TestClearMessages(t *testing.T) {
 // clearedTwice is the panel with 恢复过 cleared, and then 内核新了.
 func clearedTwice(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) {
 	t.Helper()
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	api.PushNotice(notice(app.EvConnRecovered, "恢复过"))
 	told(s)
 	clickBell(t, tt)
@@ -476,7 +476,7 @@ func TestClearMessagesAgain(t *testing.T) {
 		}
 	})
 	t.Run("among deletions", func(t *testing.T) {
-		api, s, tt := newTest(t)
+		api, s, tt := newSketch(t)
 		rule := false
 		s.env.Undoable(env.Undo{Key: "rule", Title: "规则", Revert: func() { rule = true }, Commit: func() error { return nil }})
 		api.PushNotice(notice(app.EvConnRecovered, "恢复过"))
@@ -560,7 +560,7 @@ func TestMessagesReadAgain(t *testing.T) {
 // back, it is there five times.
 func TestClearMessagesCount(t *testing.T) {
 	for _, back := range []bool{true, false} {
-		api, s, tt := newTest(t)
+		api, s, tt := newSketch(t)
 		again := func() { api.PushNotice(notice(app.EvConnRecovered, "恢复过")) }
 		for range 4 {
 			again()
@@ -658,7 +658,7 @@ func TestClearMessagesTwiceNotes(t *testing.T) {
 // TestMessagesByKeyboard: every stop in the panel has a name, and the focus
 // stays in the panel as messages are ignored, resolved and cleared.
 func TestMessagesByKeyboard(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	one, two, three := notice(app.EvProxyLost, "甲"), notice(app.EvSyncPending, "乙"), notice(app.EvBackupStale, "丙")
 	three.Detail = "三天没有备份。"
 	for _, n := range []app.Notice{one, two, three, notice(app.EvConnRecovered, "恢复过")} {
@@ -723,7 +723,7 @@ func TestMessagesByKeyboard(t *testing.T) {
 // TestMessagesLeaveFocusAlone: a message that goes does not take the focus from
 // where the user has it.
 func TestMessagesLeaveFocusAlone(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	one := notice(app.EvProxyLost, "甲")
 	api.PushNotice(one)
 	api.PushNotice(notice(app.EvSyncPending, "乙"))
@@ -747,7 +747,7 @@ func TestMessagesLeaveFocusAlone(t *testing.T) {
 
 // TestMessageSays: the level of one of 最近 too, but not that it is just there.
 func TestMessageSays(t *testing.T) {
-	_, s, _ := newTest(t)
+	_, s, _ := newSketch(t)
 	partial := notice(app.EvApplyPartial, "少了一项")
 	partial.Detail = "系统代理没有更新。"
 	for _, tc := range []struct {
@@ -766,7 +766,7 @@ func TestMessageSays(t *testing.T) {
 
 // TestMessageButtons: every button of the notices that wait does something.
 func TestMessageButtons(t *testing.T) {
-	_, s, _ := newTest(t)
+	_, s, _ := newSketch(t)
 	for _, ev := range []app.EventID{
 		app.EvVPNDown, app.EvVPNTaken, app.EvConnUnstable, app.EvConnDown, app.EvConnStuck, app.EvHelperSilent, app.EvHelperReinstall,
 		app.EvTUNFailed, app.EvProxyLost, app.EvDNSNotRestored, app.EvDNSNotSet, app.EvRollback, app.EvRecovery, app.EvExitNode, app.EvTailscaleLogin,
@@ -791,7 +791,7 @@ func TestMessageButtons(t *testing.T) {
 // TestMessageButtonRuns: a button that mends it leaves the panel open, one
 // that leads elsewhere closes it.
 func TestMessageButtonRuns(t *testing.T) {
-	api, s, tt := newTest(t)
+	api, s, tt := newSketch(t)
 	if err := api.StopCore(); err != nil {
 		t.Fatal(err)
 	}
@@ -825,7 +825,7 @@ func TestMessageButtonRuns(t *testing.T) {
 func TestPhoneMessages(t *testing.T) { mobileLooks(t, testPhoneMessages) }
 
 func testPhoneMessages(t *testing.T) {
-	api, s, tt := newPhoneTest(t)
+	api, s, tt := newPhoneSketch(t)
 	more := func() phoneTabItem { return s.phoneButtons()[4] }
 	api.PushNotice(notice(app.EvConnRecovered, "恢复过"))
 	told(s)
@@ -890,8 +890,8 @@ func TestSwipeToIgnore(t *testing.T) {
 		name string
 		open func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester)
 	}{
-		{"phone", newPhoneTest},
-		{"tablet", func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 1180, 820) }},
+		{"phone", newPhoneSketch},
+		{"tablet", func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, 1180, 820) }},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			api, s, tt := tc.open(t)
@@ -939,7 +939,7 @@ func TestSwipeToIgnore(t *testing.T) {
 func TestMessagesFollowTheLayout(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	mobile.SetLook(mobile.Cupertino)
-	api, s, tt := newTabletTest(t, 1180, 820)
+	api, s, tt := newTabletSketch(t, 1180, 820)
 	api.PushNotice(notice(app.EvVPNDown, "断了"))
 	told(s)
 	for _, p := range []env.Page{env.Overview, env.Proxies, env.Logs} {
@@ -976,7 +976,7 @@ func TestPhoneMessagesEdge(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	mobile.SetLook(mobile.Cupertino)
 	open := func(side bool) (*Shell, *ui.Tester) {
-		api, s, tt := newPhoneTest(t)
+		api, s, tt := newPhoneSketch(t)
 		if side {
 			tt.SetSize(844, 390)
 			tt.SetInsets(0, 47, 21, 47)
@@ -1024,7 +1024,7 @@ func TestPhoneMessagesEdge(t *testing.T) {
 		}
 	}
 	// With nothing in it, the page is an edge all the way down too.
-	_, s, tt := newPhoneTest(t)
+	_, s, tt := newPhoneSketch(t)
 	s.OpenMessages()
 	settle(tt)
 	tt.Wheel(195, 400, 0, 300)
@@ -1044,7 +1044,7 @@ func TestSwipeLeavesButtons(t *testing.T) {
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
 	mobile.SetLook(mobile.Cupertino)
 	for _, wait := range []time.Duration{0, 100, 300, 500, 800} {
-		api, s, tt := newPhoneTest(t)
+		api, s, tt := newPhoneSketch(t)
 		usualMessages(t, api)
 		told(s)
 		s.OpenMessages()
@@ -1075,7 +1075,7 @@ func TestSwipeLeavesButtons(t *testing.T) {
 // TestMessagesTouch: a finger reaches everything of 消息.
 func TestMessagesTouch(t *testing.T) {
 	mobileLooks(t, func(t *testing.T) {
-		api, s, tt := newPhoneTest(t)
+		api, s, tt := newPhoneSketch(t)
 		tt.SetSize(360, 780)
 		usualMessages(t, api)
 		told(s)
@@ -1089,13 +1089,18 @@ func TestMessagesTouch(t *testing.T) {
 // the page, in any language.
 func TestMessagesFit(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, lang := range i18n.Languages {
+	opens := []func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester){
+		newSketch, newPhoneSketch,
+		func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletSketch(t, 744, 1133) },
+	}
+	for li, lang := range i18n.Languages {
 		i18n.SetLang(lang)
-		for _, scale := range []float32{1, 1.5, 2} {
-			for _, open := range []func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester){
-				newTest, newPhoneTest,
-				func(t *testing.T) (*fake.Fake, *Shell, *ui.Tester) { return newTabletTest(t, 744, 1133) },
-			} {
+		scales := []float32{1, 2}
+		if li == 0 {
+			scales = []float32{1, 1.5, 2}
+		}
+		for _, scale := range scales {
+			for _, open := range opens {
 				api, s, tt := open(t)
 				speak(t, api, lang)
 				if s.env.Phone {

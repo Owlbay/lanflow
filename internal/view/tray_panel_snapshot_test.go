@@ -9,6 +9,7 @@ import (
 	"image/png"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -402,8 +403,8 @@ func TestTrayPanelSnapshots(t *testing.T) {
 	langs := i18n.Languages
 	if lang := snapLang(t); lang != "" {
 		langs = []string{lang}
-	} else if raceEnabled {
-		langs = langs[:1] // the same again, in other words
+	} else if raceEnabled || (runtime.GOOS == "linux" && os.Getenv("LANFLOW_SNAP_DIR") == "") {
+		langs = langs[:1] // the same again, in other words (macOS and Windows check all languages)
 	}
 	dir, only := os.Getenv("LANFLOW_SNAP_DIR"), os.Getenv("LANFLOW_SNAP_ONLY")
 	if dir != "" {

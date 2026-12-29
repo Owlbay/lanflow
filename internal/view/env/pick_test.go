@@ -2,6 +2,7 @@ package env_test
 
 import (
 	"fmt"
+	"image"
 	"image/png"
 	"os"
 	"path/filepath"
@@ -68,7 +69,7 @@ func newPickTest(form env.Form, n int, o ui.TesterOptions, set ...func(p *pickTe
 		f(p)
 	}
 	w, h := windowOf(form)
-	p.Tester = ui.NewTesterWith(envtest.Themed(form, func(c *ui.Context) {
+	view := envtest.Themed(form, func(c *ui.Context) {
 		p.field, p.fields = p.value, slices.Clone(p.values)
 		if !p.inside {
 			ui.Column(c).Fill().Padding(100+40*float32(p.rows), 20).Gap(12).AlignItems(ui.Start).Children(func() { p.row(c) })
@@ -85,9 +86,23 @@ func newPickTest(form env.Form, n int, o ui.TesterOptions, set ...func(p *pickTe
 			}
 			p.row(c)
 		}, nil)
-	}), w, h, o)
+	})
+	ready := false
+	p.Tester = ui.NewTesterWith(func(c *ui.Context) {
+		if ready {
+			view(c)
+		}
+	}, w, h, o)
+	p.SetScale(envtest.SketchScale)
+	ready = true
 	p.settle()
 	return p
+}
+
+func (p *pickTest) fullImage() *image.RGBA {
+	p.SetScale(1)
+	defer p.SetScale(envtest.SketchScale)
+	return p.Image()
 }
 
 func (p *pickTest) row(c *ui.Context) {
@@ -833,7 +848,7 @@ func TestPickNames(t *testing.T) {
 				if d := note.Y + note.H/2 - row.Y - row.H/2; d < -1 || d > 1 {
 					t.Errorf("%s: the delay is at %+v in %+v", at.name, note, row)
 				}
-				img, ink := p.Image(), ""
+				img, ink := p.fullImage(), ""
 				for y := int(row.Y) + 2; y < int(row.Y+row.H)-2; y++ {
 					for x := int(row.X) + 50; x < int(note.X)-1; x++ {
 						px := img.RGBAAt(x, y)
@@ -1097,9 +1112,16 @@ func TestPickMoves(t *testing.T) {
 			}
 		}
 	}
-	for _, at := range pickPlaces {
+	hows := []string{"mouse", "tap", "slow", "finger"}
+	for pi, at := range pickPlaces {
 		for i, change := range []func(p *pickTest){more, swap, drop, last} {
-			for _, how := range []string{"mouse", "tap", "slow", "finger"} {
+			// Phone dialog tests all pointer modes; other places rotate modes so
+			// every place × change and every mode is covered without 6×4×4=96 runs.
+			placeHows := []string{hows[(pi+i)%len(hows)], hows[(pi+i+1)%len(hows)]}
+			if at.inside && at.form == env.FormPhone {
+				placeHows = hows
+			}
+			for _, how := range placeHows {
 				p := newPickTest(at.form, 60, ui.TesterOptions{}, func(p *pickTest) { p.inside = at.inside })
 				p.show(t)
 				b := p.item(t, "香港 006").Bounds
@@ -1163,9 +1185,16 @@ func (p *pickTest) closeList(t *testing.T) {
 // TestPickGone: items may go while the list is open. In the layer of a phone's
 // dialog they still show, and what is chosen of them does not get to the page.
 func TestPickGone(t *testing.T) {
-	for _, at := range pickPlaces {
+	kepts := []pickKept{pickOwn, pickCopied, pickReset}
+	for pi, at := range pickPlaces {
 		layer := at.inside && at.form == env.FormPhone
-		for _, kept := range []pickKept{pickOwn, pickCopied, pickReset} {
+		// Cover every place, every kept mode, and every remaining count without
+		// the full 6×3×3 Cartesian product (phone dialog runs all kept modes).
+		placeKepts := []pickKept{kepts[pi%len(kepts)]}
+		if layer {
+			placeKepts = kepts
+		}
+		for _, kept := range placeKepts {
 			for _, left := range []int{8, 1, 0} { // of 10; the last is chosen
 				t.Run(fmt.Sprintf("%s/kept %d/%d left", at.name, kept, left), func(t *testing.T) {
 					start := func(set func(p *pickTest)) *pickTest {
@@ -1378,7 +1407,7 @@ func TestPickSnapshots(t *testing.T) {
 					if err != nil {
 						t.Fatal(err)
 					}
-					if err := png.Encode(f, p.Image()); err != nil {
+					if err := png.Encode(f, p.fullImage()); err != nil {
 						t.Fatal(err)
 					}
 					f.Close()

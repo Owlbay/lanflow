@@ -56,13 +56,13 @@ func TestDialogsAboveKeyboard(t *testing.T) {
 				e.SetForm(env.FormPhone)
 				p := New(e)
 				d.open(p)
-				tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), sc.w, sc.h)
+				tt := envtest.NewSketchTester(t, envtest.Themed(env.FormPhone, p.View), sc.w, sc.h)
 				check := func(bottom float32) {
 					t.Helper()
 					tt.SetInsets(sc.top, 0, bottom, 0)
 					for range 3 {
 						tt.Frame()
-						tt.Advance(time.Second)
+						envtest.Pass(tt, time.Second)
 					}
 					inside := func(what string, b ui.Rect) {
 						t.Helper()
@@ -105,17 +105,17 @@ func TestDialogErrorShows(t *testing.T) {
 	e.SetForm(env.FormPhone)
 	p := New(e)
 	p.imp = importDialog{open: true, advanced: true, url: "example.com"}
-	tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), 375, 667)
+	tt := envtest.NewSketchTester(t, envtest.Themed(env.FormPhone, p.View), 375, 667)
 	tt.SetInsets(20, 0, 260, 0)
 	tt.Frame()
-	tt.Advance(time.Second)
+	envtest.Pass(tt, time.Second)
 	tt.Frame()
 	if err := tt.Click("导入"); err != nil {
 		t.Fatal(err)
 	}
 	for range 3 {
 		tt.Frame()
-		tt.Advance(time.Second)
+		envtest.Pass(tt, time.Second)
 	}
 	msg, ok := tt.Find(p.imp.err)
 	ok2 := false
@@ -152,7 +152,7 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 			e.SetForm(env.FormPhone)
 			p := New(e)
 			open := d.open(p)
-			tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), w, h)
+			tt := envtest.NewSketchTester(t, envtest.Themed(env.FormPhone, p.View), w, h)
 			// The keyboard is up while a field takes text.
 			follow := func() bool {
 				up, _ := tt.TextInputActive()
@@ -162,12 +162,12 @@ func TestDialogTapKeepsKeyboard(t *testing.T) {
 					tt.SetInsets(top, 0, home, 0)
 				}
 				tt.Frame()
-				tt.Advance(time.Second)
+				envtest.Pass(tt, time.Second)
 				return up
 			}
 			field := d.field
 			tt.Frame()
-			tt.Advance(time.Second)
+			envtest.Pass(tt, time.Second)
 			if follow() {
 				t.Fatal("the dialog brings the keyboard by itself")
 			}
@@ -239,7 +239,7 @@ func TestAggregateTapWithKeyboard(t *testing.T) {
 					const url = "https://air.example.com/"
 					d.sources[0].url = url
 					d.name = "我的"
-					tt := ui.NewTester(envtest.Themed(x.form, p.View), x.w, x.h)
+					tt := envtest.NewSketchTester(t, envtest.Themed(x.form, p.View), x.w, x.h)
 					// The keyboard is up while a field takes text.
 					follow := func() bool {
 						up := false
@@ -250,7 +250,7 @@ func TestAggregateTapWithKeyboard(t *testing.T) {
 								tt.SetInsets(24, 0, 20, 0)
 							}
 							tt.Frame()
-							tt.Advance(time.Second)
+							envtest.Pass(tt, time.Second)
 						}
 						return up
 					}
@@ -330,7 +330,7 @@ func TestAggregateSearchLeftComposing(t *testing.T) {
 		{"搜索节点", func(c *ui.Context) { p.phoneSearch(c, "q", &d.nodeQ, "", "搜索节点") }, func() string { return d.nodeQ }},
 		{"搜索成员", func(c *ui.Context) { p.aggGroupMembers(c, g) }, func() string { return d.memberQ["组"] }},
 	} {
-		tt := ui.NewTester(envtest.Themed(env.FormTablet, func(c *ui.Context) {
+		tt := envtest.NewSketchTester(t, envtest.Themed(env.FormTablet, func(c *ui.Context) {
 			ui.Column(c).Children(func() {
 				env.Input(c.Key("other"), new(string), "").Label("名称")
 				x.draw(c)
@@ -386,7 +386,7 @@ func TestLinkLeftComposing(t *testing.T) {
 						link = &p.agg.sources[0].url
 					}
 					p.SetAsync(func(fn func()) { fn() }, nil)
-					tt := ui.NewTester(envtest.Themed(x.form, p.View), x.w, x.h)
+					tt := envtest.NewSketchTester(t, envtest.Themed(x.form, p.View), x.w, x.h)
 					step := func() {
 						for range 3 {
 							bottom := float32(20)
@@ -395,7 +395,7 @@ func TestLinkLeftComposing(t *testing.T) {
 							}
 							tt.SetInsets(24, 0, bottom, 0)
 							tt.Frame()
-							tt.Advance(time.Second)
+							envtest.Pass(tt, time.Second)
 						}
 					}
 					tap := func(role ui.Role, name string) {

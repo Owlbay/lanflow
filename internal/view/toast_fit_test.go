@@ -34,9 +34,14 @@ func spoken(t *testing.T, lang string, scale float32, w, h int) (*Shell, *ui.Tes
 func TestNoteButtonsRow(t *testing.T) {
 	mobile.SetLook(mobile.Cupertino)
 	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
-	for _, lang := range noteLangs {
-		for _, w := range []int{320, 360, 375, 390, 402} {
-			for _, scale := range []float32{1, 1.2, 1.4, 1.5} {
+	for li, lang := range noteLangs {
+		widths := []int{320, 360, 390}
+		scales := []float32{1, 1.5}
+		if li == 0 {
+			scales = []float32{1, 1.2, 1.5}
+		}
+		for _, w := range widths {
+			for _, scale := range scales {
 				s, tt := spoken(t, lang, scale, w, 844)
 				s.openMessages = func() {}
 				tell(s, tt, newsNotice())

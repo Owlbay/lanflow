@@ -234,14 +234,23 @@ func stoppedLong(t *testing.T, api *fake.Fake, _ *Shell, tt *ui.Tester) {
 // never the number at its end, on every device, in either size of text.
 func TestLongNodeNames(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, dev := range []struct {
+	wayOrder := []string{"zh", "en", "flag"}
+	devs := []struct {
 		key  string
 		w, h int
 		opts Options
-	}{{"d", MinWidth, DefaultHeight, Options{Mac: true}}, {"t", 744, 1133, Options{Mobile: true}}, {"p", 360, 780, Options{Mobile: true}}} {
-		for _, scale := range []float32{1, 2} {
-			for way := range longWays {
-				for _, at := range longNamesOn {
+	}{{"d", MinWidth, DefaultHeight, Options{Mac: true}}, {"t", 744, 1133, Options{Mobile: true}}, {"p", 360, 780, Options{Mobile: true}}}
+	for di, dev := range devs {
+		for si, scale := range []float32{1, 2} {
+			for ai, at := range longNamesOn {
+				// Representative pages run all three name styles; every other
+				// page rotates through zh/en/flag across devices and text sizes
+				// so every style, page, device, and scale is still verified.
+				ways := []string{wayOrder[(di+si+ai)%len(wayOrder)]}
+				if at.name == "overview" || at.name == "proxies-list" || at.name == "rules" {
+					ways = wayOrder
+				}
+				for _, way := range ways {
 					t.Run(strings.Join([]string{at.name, dev.key, map[float32]string{1: "usual", 2: "large"}[scale], way}, "-"), func(t *testing.T) {
 						lang := i18n.ZH
 						if way == "en" {

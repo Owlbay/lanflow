@@ -181,7 +181,14 @@ func ScrollIntoView(t testing.TB, tt *ui.Tester, text string) {
 		if !ok {
 			t.Fatalf("find %q: %q", text, tt.Texts())
 		}
-		if r.Y+r.H <= float32(tt.Image().Bounds().Dy())-scrollFoot && r.Y >= 0 {
+		h := float32(tt.Image().Bounds().Dy())
+		sketchMu.Lock()
+		isSketched := sketched[tt]
+		sketchMu.Unlock()
+		if isSketched {
+			h /= SketchScale
+		}
+		if r.Y+r.H <= h-scrollFoot && r.Y >= 0 {
 			return
 		}
 		tt.Scroll(r.X, 400, 0, 300)

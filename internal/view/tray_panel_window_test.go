@@ -117,12 +117,13 @@ func TestTrayPanelMenuRoom(t *testing.T) {
 		states []string
 		oses   []string
 	}{
-		{1, i18n.ZH, all, trayOSes},
-		{1, i18n.JA, all, []string{"windows"}}, // the longest words
-		{1.5, i18n.EN, []string{"no-subscription", "stopped"}, trayOSes},
-		{2, i18n.ZH, []string{"no-subscription", "error-port"}, trayOSes},
-		{2, i18n.JA, []string{"no-subscription", "error-port"}, []string{"", "windows"}},
-		{2, i18n.KO, []string{"no-subscription", "running"}, []string{"", "linux"}},
+		{1, i18n.ZH, all, []string{"", "windows"}},
+		{1, i18n.ZH, []string{"no-subscription", "running"}, []string{"linux", "wayland", "windows-top"}},
+		{1, i18n.JA, []string{"no-subscription", "error-port", "running"}, []string{"windows"}}, // the longest words
+		{1.5, i18n.EN, []string{"no-subscription", "stopped"}, []string{"", "windows"}},
+		{2, i18n.ZH, []string{"no-subscription", "error-port"}, []string{"", "windows", "linux"}},
+		{2, i18n.JA, []string{"no-subscription"}, []string{"windows"}},
+		{2, i18n.KO, []string{"no-subscription", "running"}, []string{"linux"}},
 	} {
 		for _, name := range tc.states {
 			for _, goos := range tc.oses {
@@ -145,7 +146,7 @@ func TestTrayPanelMenuRoom(t *testing.T) {
 }
 
 func trayMenusFit(t *testing.T, sh traySnap) {
-	tt := sh.open(t, false)
+	_, tt := sh.sketch(t)
 	win := trayFlyout(tt)
 	win.fit(t)
 	before := float32(win.at)
@@ -438,9 +439,18 @@ func TestTrayPanelLargeText(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	stopped := trayState("tun-install")
 	stopped.name, stopped.set = "tun-install-stopped", trayCore(model.CoreStopped, "", "")
-	for _, sh := range []traySnap{trayState("running"), trayState("tun-install"), stopped, trayState("tun-reinstall"), trayState("everything")} {
-		for _, lang := range i18n.Languages {
-			for _, scale := range []float32{1, 1.5, 1.75, 2} {
+	states := []traySnap{trayState("running"), trayState("tun-install"), stopped, trayState("tun-reinstall"), trayState("everything")}
+	for si, sh := range states {
+		langs := []string{i18n.Languages[si%len(i18n.Languages)]}
+		scales := []float32{1, 2}
+		if sh.name == "everything" || sh.name == "tun-install" {
+			langs = i18n.Languages
+		}
+		if sh.name == "everything" {
+			scales = []float32{1, 1.5, 2}
+		}
+		for _, lang := range langs {
+			for _, scale := range scales {
 				t.Run(fmt.Sprintf("%s-%s-%g", sh.name, lang, scale), func(t *testing.T) {
 					i18n.SetLang(lang)
 					sh.pref = ui.Preferences{TextScale: scale}

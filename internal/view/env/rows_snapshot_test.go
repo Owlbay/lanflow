@@ -120,7 +120,7 @@ func TestRowsSnapshot(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if err := png.Encode(f, d.Image()); err != nil {
+			if err := png.Encode(f, d.fullImage()); err != nil {
 				t.Fatal(err)
 			}
 			if err := f.Close(); err != nil {

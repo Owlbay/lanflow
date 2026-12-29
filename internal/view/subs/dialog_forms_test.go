@@ -34,7 +34,7 @@ func clipPage(t *testing.T, form env.Form, clip string) (p *Page, tt *ui.Tester,
 	if form == env.FormPhone {
 		w, h = 390, 844
 	}
-	tt = ui.NewTester(envtest.Themed(form, p.View), w, h)
+	tt = envtest.NewSketchTester(t, envtest.Themed(form, p.View), w, h)
 	tt.SetClipboard(clip)
 	tt.Frame()
 	return p, tt, reads
@@ -88,11 +88,8 @@ func arg(p *Page, a string) {
 }
 
 func settle(tt *ui.Tester) {
-	for range 3 {
-		tt.Frame()
-		tt.Advance(500 * time.Millisecond)
-	}
 	tt.Frame()
+	envtest.Pass(tt, time.Second)
 }
 
 // TestClipboardReadInOnePlace: nothing in this package but Page.readClip reads
@@ -292,7 +289,7 @@ func TestEditDialogSaving(t *testing.T) {
 			if form == env.FormPhone {
 				w, h = 390, 844
 			}
-			tt := ui.NewTester(envtest.Themed(form, p.View), w, h)
+			tt := envtest.NewSketchTester(t, envtest.Themed(form, p.View), w, h)
 			settle(tt)
 			finish := func() {
 				t.Helper()

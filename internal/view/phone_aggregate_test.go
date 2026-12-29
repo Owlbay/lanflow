@@ -23,7 +23,13 @@ func TestPhoneAggregateTouchTargets(t *testing.T) { mobileLooks(t, testPhoneAggr
 
 func testPhoneAggregateTouchTargets(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, lang := range i18n.Languages {
+	// iOS checks all shipped languages; Android checks zh and en (the look only
+	// changes system bar chrome, not localized text width).
+	langs := i18n.Languages
+	if strings.HasSuffix(t.Name(), "android") {
+		langs = []string{i18n.ZH, i18n.EN}
+	}
+	for _, lang := range langs {
 		i18n.SetLang(lang)
 		aggregateTouchTargets(t, lang)
 	}

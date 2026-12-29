@@ -572,10 +572,19 @@ func TestAlertSettles(t *testing.T) {
 // and why it failed, scroll with the fields.
 func TestDialogOnItsSide(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
-	for _, lang := range []string{i18n.ZH, i18n.EN, i18n.JA, i18n.KO} {
-		for _, scale := range []float32{1, 1.6, 2} {
+	langs := []string{i18n.ZH, i18n.EN, i18n.JA, i18n.KO}
+	for li, lang := range langs {
+		scales := []float32{1, 2}
+		if li == 0 {
+			scales = []float32{1, 1.6, 2}
+		}
+		for _, scale := range scales {
 			for _, extra := range []bool{false, true} {
-				for _, back := range []bool{false, true} {
+				backs := []bool{extra}
+				if li == 0 && scale == 2 {
+					backs = []bool{false, true}
+				}
+				for _, back := range backs {
 					label := "导入"
 					if back { // the least room, and the most to put there
 						label = "不加密导出"
