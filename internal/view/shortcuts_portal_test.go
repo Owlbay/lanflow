@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -474,6 +475,46 @@ func TestWaylandClearedBeforeSave(t *testing.T) {
 	// The same one again waits as it did.
 	pt.save(map[string]string{tun: tunKeys})
 	pt.state(perm.NotAsked)
+}
+
+// watchedAPI calls onSettings, while armed, each time the settings are read.
+type watchedAPI struct {
+	app.API
+	onSettings func()
+	armed      atomic.Bool
+}
+
+func (a *watchedAPI) Settings() model.Settings {
+	if a.armed.CompareAndSwap(true, false) { // what onSettings does reads them too
+		a.onSettings()
+		a.armed.Store(true)
+	}
+	return a.API.Settings()
+}
+
+// While a refused shortcut is being cleared, whoever asks finds it refused or
+// gone, never as one that waits for 启用: a request for the permission that ends
+// with it would say so.
+func TestWaylandNeverWaitsWhileCleared(t *testing.T) {
+	const tun = model.ShortcutTUN
+	pt := newPortalTest(t)
+	var seen []perm.State
+	api := &watchedAPI{API: pt.api, onSettings: func() {
+		seen = append(seen, perm.System()[perm.Shortcuts].Query(context.Background()))
+	}}
+	pt.b.api = api // before the answer, which is still being saved as answer returns
+	pt.record(tun, tunKeys)
+	pt.p.answer(t, false)
+	pt.state(perm.Denied)
+	api.armed.Store(true)
+	if err := pt.b.SetShortcut(tun, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) == 0 || slices.Contains(seen, perm.NotAsked) {
+		t.Errorf("seen %v", seen)
+	}
+	api.armed.Store(false)
+	pt.state(perm.Allowed)
 }
 
 // A desktop that never answers: the others stay as they are, recording more
