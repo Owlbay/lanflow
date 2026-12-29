@@ -302,11 +302,12 @@ func TestListFiles(t *testing.T) {
 	if runtime.GOOS == other {
 		other = "darwin"
 	}
-	here, err := listFiles("", []string{"-race"})
+	// Without -race, which go list refuses where cgo is off, as on Windows.
+	here, err := listFiles("", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	there, err := listFiles(other, []string{"-race"})
+	there, err := listFiles(other, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
