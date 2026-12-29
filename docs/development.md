@@ -164,6 +164,6 @@ Lanflow 用 MyGo 的签名更新（`mygo.Updater`）：「设置 › 关于」�
 - 对应的私钥是仓库 secret `MYGO_UPDATER_PRIVATE_KEY`，发布流程用它为更新包和清单签名。私钥**不要**放进仓库，另在密码管理器里留一份：丢了就无法再向已安装的应用推送更新，泄露则任何人都能向用户下发代码。需要重新生成时用 `go tool mygo keygen`，但换了公钥之后，旧版本不会接受新密钥签名的更新。
 - 本地构建若要产出更新包，在构建时提供私钥：`MYGO_UPDATER_PRIVATE_KEY="$(cat /path/to/mygo-update.key)" scripts/build-app.sh darwin arm64`。
 - 开发构建（`mygo dev`、`go run`）和由包管理器安装的副本不会自更新；去掉 `updates` 块的构建在「关于」里显示「此版本未配置更新源」。
-- 更新窗口里的更新说明来自仓库根目录的 `CHANGELOG.md` 中对应版本的小节（如 `## 1.0.0`）。仓库目前没有这个文件，所以更新清单里不带更新说明，说明只在 GitHub 的 Release 页面上；若以后添加该文件，每个发布的版本都必须有对应小节，否则构建失败。
+- 更新窗口里的更新说明来自仓库根目录的 `CHANGELOG.md` 中对应版本的小节（如 `## 1.0.0`），每个发布的版本都必须有，写法见「发布」的步骤。
 
 改用自己的服务器、S3/R2 存放更新，以及清单格式、增量更新等细节，见 [MyGo 文档](https://github.com/egoist/mygo/blob/main/docs/updates.md)。
