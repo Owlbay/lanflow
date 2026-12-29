@@ -1,5 +1,5 @@
 # 新版本提示与更新内容弹窗
-状态：已定稿
+状态：已完成，遗留和没验证的见文末「完成情况」
 
 ## 目标
 现在每天启动时会自动检查一次新版本。发现新版本后只弹一个 4 秒的提示条，错过就只能自己到「设置 › 常规 › 关于」里找，也看不到新版本改了什么。
@@ -142,3 +142,9 @@ func ReleasePageURL(version string) string   // repoURL + "/releases/tag/v" + ve
 - [ ] `go vet ./internal/view/... ./internal/i18n`；`GOOS=windows go build ./...`、`GOOS=linux go build ./...`、`GOOS=android GOARCH=arm64 go build ./internal/view/...` 通过。
 - [ ] 在 `CHANGELOG.md` 删掉 `## 0.1.38` 一节后，本地运行 validate 新步骤用到的脚本（`scripts/check-changelog.sh 0.1.38`）退出码非 0，并输出提示；恢复后退出码为 0、输出这一节的内容。
 - [ ] 在 Parallels「macOS」虚拟机里，用一个把 `mygo.json` 版本改低的构建（或假的更新清单）启动 Lanflow：侧栏顶部出现「NEW」，点它弹出带说明的弹窗，「前往发布页」打开 `…/releases/tag/v<版本>`。
+
+## 完成情况
+2026-12-29 对照代码、测试和提交记录核对，代码已落地。任务卡等过程文件已删除，需要时查 Git 历史：`git show c2610ddc:specs/update-notes-dialog/`。
+
+- 没有记录：虚拟机里点「NEW」。
+- 与本文不同：手机上的标记在「更多」标签上，不在「设置」。安卓的编译命令要带 cgo，见 `docs/phone-android.md`「构建」。

@@ -79,6 +79,12 @@ JAVA_HOME=<JDK 17> go tool mygo build -platform android/arm64
 
 三步合在 `scripts/build-android.sh` 里，产物为 `build/android/lanflow-<版本>-android-arm64.apk`，最后用 `apksigner` 打出签名证书。CI 的「Android build」每次用 runner 的调试密钥跑一遍这个脚本，发布时同一个脚本用发布密钥签名。
 
+只检查 Go 代码能否编译时，不用跑完整构建，但要带 cgo 和 NDK 的 clang，否则依赖会报未定义：
+
+```bash
+CGO_ENABLED=1 GOOS=android GOARCH=arm64 CC=<NDK>/toolchains/llvm/prebuilt/darwin-x86_64/bin/aarch64-linux-android29-clang go build ./internal/view/...
+```
+
 ## 发布
 
 发布流程（`.github/workflows/release.yml` 的 Build Android）把 APK 附在 Release 上。手机只接受与已安装版本**同一把密钥**签名的更新，所以所有版本必须用同一把发布密钥：调试密钥每台机器（每个 CI runner）都不一样，用它签的版本以后无法覆盖升级。仓库里没有发布密钥时，Release 照常发出桌面版，只是没有 APK，运行页上有一条警告。

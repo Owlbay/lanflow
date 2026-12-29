@@ -1,7 +1,7 @@
 # 菜单栏面板重做
-状态：已定稿
+状态：已完成，遗留和没验证的见文末「完成情况」
 
-> 设计稿：[refs/tray.html](refs/tray.html)（可点），截图在 [refs/](refs/)。总览看 [00-before-after](refs/00-before-after.webp)。
+> 设计稿和截图已从仓库删除，在 Git 历史里：`git show c2610ddc:specs/tray-panel/refs/tray.html`，截图在同一目录。
 > 截图与本文不一致时以本文为准。以下代码路径省略 `internal/view/`。
 
 ## 目标
@@ -206,6 +206,12 @@ Linux 的主要入口仍是系统菜单，所以系统菜单要保留全部功�
 - [ ] `TestTrayPanelKeyboard`：⌘F 打开搜索，↑↓ 移动不切换节点，回车切换，Esc 按 §4 的顺序逐层关闭
 - [ ] `TestTrayPanelContrast` 覆盖浅色、深色、增强对比度
 - [ ] 四种语言下 352 宽没有文字压到开关或按钮
-- [ ] 离屏快照 `LANFLOW_SNAP_DIR` 能输出面板各状态，与 [refs/](refs/) 对照
+- [ ] 离屏快照 `LANFLOW_SNAP_DIR` 能输出面板各状态，与设计稿对照
 - [ ] 在 macOS 虚拟机里打开面板：箭头、圆角、材质、高度变化正常
 - [ ] `docs/design.md` 第 7 节与实现一致
+
+## 完成情况
+2026-12-29 对照代码、测试和提交记录核对，代码已落地。任务卡等过程文件已删除，需要时查 Git 历史：`git show c2610ddc:specs/tray-panel/`。
+
+- 没有做：虚拟机里看箭头、圆角、材质（见 `docs/limitations.md`）。
+- 与本文不同：决策 2 和正文写「退出」收进 ⋯，314145ea 改成了底栏的红色「退出」按钮；国旗和卡片样式是之后加的。现状以 `docs/design.md` 为准。

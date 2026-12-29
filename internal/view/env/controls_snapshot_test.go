@@ -13,8 +13,8 @@ import (
 	"lanflow/internal/view/env/envtest"
 )
 
-// controlSheet draws every control in every state, as refs/Spec.webp and
-// refs/SpecMotion.webp of specs/ui-redesign do.
+// controlSheet draws every control in every state, as the sheets Spec
+// and SpecMotion of the design (specs/ui-redesign) did.
 func controlSheet(c *ui.Context) {
 	kit := view.NewKit()
 	k := env.Tokens(c)

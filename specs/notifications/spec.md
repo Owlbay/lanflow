@@ -1,7 +1,7 @@
 # 通知重做
-状态：已定稿
+状态：已完成，遗留和没验证的见文末「完成情况」
 
-> 设计稿：[refs/notify.html](refs/notify.html)（可点），截图在 [refs/](refs/)。系统通知的图是示意。
+> 设计稿和截图已从仓库删除，在 Git 历史里：`git show c2610ddc:specs/notifications/refs/notify.html`，截图在同一目录。
 > 截图与本文不一致时以本文为准。行号按提交 `c86377b`，之后有移动，按函数名找。路径省略 `internal/`。
 
 ## 目标
@@ -187,7 +187,7 @@
 **文案。** 标题写发生了什么，说明写现在怎样，按钮写下一步。不写内核原始报错、字段名、「请」。原始报错放进「查看详情」，可复制。
 
 ### 4. 手机
-图在 [refs/notify.html](refs/notify.html)「手机」和 [refs/](refs/)，iPhone 与安卓、浅色与深色都有。
+图在设计稿「手机」和截图里，iPhone 与安卓、浅色与深色都有。
 
 | 情形 | 规定 |
 |---|---|
@@ -485,7 +485,7 @@ permission-on-use/T03a 要等代理认证的安全修复合入主分支；没合
 - [ ] `TestNotifyWithoutPermission`：未授权时发送函数一次都不被调用
 - [ ] `TestAgentDeadline`：从可见时计时，系统框期间暂停，2 分钟封顶；无通知权限时打开窗口
 - [ ] 手机文案里不出现「系统代理」；崩溃提示不含内核日志
-- [ ] 离屏快照覆盖 [refs/](refs/) 中 iPhone、安卓、平板、电脑的浅色和深色；360 宽、横屏、键盘、大字号、四种语言没有溢出
+- [ ] 离屏快照覆盖设计稿中 iPhone、安卓、平板、电脑的浅色和深色；360 宽、横屏、键盘、大字号、四种语言没有溢出
 - [ ] `go test ./internal/app ./internal/split ./internal/rpc ./internal/view/...` 通过
 - [ ] 虚拟机里 macOS、Windows 各发一条系统通知：能替换、撤回、点击直达；真机验证 iOS、安卓断开通知
 - [ ] `docs/notifications.md`、`docs/design.md`、`DESIGN.md` 与实现一致
@@ -525,3 +525,10 @@ permission-on-use/T03a 要等代理认证的安全修复合入主分支；没合
 - 导出 → 胶囊加「在访达中显示」：`feedback.go:381`
 - 反馈已发送 → 消息卡片，说明写报告 ID：`feedback.go:355`
 - 失败 → 卡片：`importlink.go:88`；`shell_dialogs.go:238`，标题「系统代理没有恢复」，原文进详情
+
+## 完成情况
+2026-12-29 对照代码、测试和提交记录核对，代码已落地。任务卡等过程文件已删除，需要时查 Git 历史：`git show c2610ddc:specs/notifications/`。
+
+- 没有做：虚拟机和真机上的通知验证（见 `docs/limitations.md`）。
+- 没有记录：快照与设计稿的人工对照。
+- 「实施顺序」里的卡号指已删除的任务卡。

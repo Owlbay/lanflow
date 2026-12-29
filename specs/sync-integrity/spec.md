@@ -1,5 +1,5 @@
 # 同步完整性：lanflow.yaml 认证、数据包清单认证、无钥匙串兜底密钥
-状态：已定稿
+状态：已完成，遗留和没验证的见文末「完成情况」
 
 对应 issue：#141（H-1）、#144 中的 M-4、L-1。审计基线 fe56459，本 spec 基于分支 `fix/sync-security-hardening`（PR #145）之上的代码。
 
@@ -165,3 +165,8 @@ ConfirmSyncFile(hash string) (model.ConfigApplyResult, error)
 - [ ] `go test ./internal/rpc ./internal/mcp ./internal/i18n ./internal/view/settings ./internal/app/remote -count=1` 通过；`ConfirmSyncFile` 为 `LevelUI`，MCP 工具列表里没有它
 - [ ] `go vet ./internal/syncfile ./internal/app ./internal/rpc ./internal/view/...` 无输出；`GOOS=windows go build ./...`、`GOOS=linux go build ./...` 通过
 - [ ] `docs/config-sync.md` 说明：口令文件的 MAC 与序号、挂起确认、混合版本的影响、清单认证、兜底密码文件 v3
+
+## 完成情况
+2026-12-29 对照代码、测试和提交记录核对，代码已落地。任务卡等过程文件已删除，需要时查 Git 历史：`git show c2610ddc:specs/sync-integrity/`。
+
+- 已知限制：换到另一个同步文件夹、而那里的数据包代数较小时，会被当成回滚，确认一次即可（见 `docs/limitations.md`）。
