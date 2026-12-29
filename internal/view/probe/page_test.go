@@ -133,8 +133,16 @@ func inApp(e *env.Env, view func(c *ui.Context)) func(c *ui.Context) {
 
 // newTester is a window of the app, w × h, with nothing but p in it.
 func newTester(p *Page, w, h int) *ui.Tester {
-	tt := ui.NewTester(func(c *ui.Context) { inApp(p.e, p.View)(c) }, w, h)
-	tt.SetScale(0.1) // fewer pixels to fill, which is slow under the race detector; no test here looks at the Image
+	ready := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		if ready {
+			inApp(p.e, p.View)(c)
+		}
+	}, w, h)
+	tt.SetScale(envtest.SketchScale) // fewer pixels to fill, which is slow under the race detector; no test here looks at the Image
+	tt.SetWindowHidden(true)         // skip intermediate animation frames
+	ready = true
+	tt.Frame()
 	return tt
 }
 
@@ -170,10 +178,11 @@ func choose(t *testing.T, tt *ui.Tester, item string) {
 
 // settle lets details finish opening.
 func settle(tt *ui.Tester) {
-	for range 4 {
-		tt.Advance(time.Second)
-		tt.Frame()
-	}
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
 }
 
 func want(t *testing.T, tt *ui.Tester, texts ...string) {

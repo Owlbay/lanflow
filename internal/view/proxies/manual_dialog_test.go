@@ -18,7 +18,7 @@ func TestManualNodeDialogAllProtocolsAndCRUD(t *testing.T) {
 	api := fake.NewInstant()
 	e, toasts := testEnv(api)
 	p := New(e)
-	tt := ui.NewTester(p.View, 900, 720)
+	tt := envtest.NewSketchTester(t, p.View, 900, 720)
 
 	if err := tt.Click("添加节点"); err != nil {
 		t.Fatalf("click 添加节点: %v", err)
@@ -94,7 +94,7 @@ func TestManualNodeImportFromClipboard(t *testing.T) {
 		return n.Level == env.Attention && n.Title == "节点没有导入" && n.Detail == why && n.Raw == ""
 	}
 	p := New(e)
-	tt := ui.NewTester(p.View, 900, 720)
+	tt := envtest.NewSketchTester(t, p.View, 900, 720)
 
 	// 1. Empty clipboard shows error toast and keeps dialog closed.
 	tt.SetClipboard("   ")
@@ -189,11 +189,11 @@ func TestManualNodeDialogDelete(t *testing.T) {
 	e, _ := testEnv(api)
 	e.Confirm = func(title, _, _ string, _ bool, _ func()) { t.Errorf("asked %q", title) }
 	p := New(e)
-	tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 900, 720)
+	tt := envtest.NewSketchTester(t, envtest.Themed(env.FormDesktop, p.View), 900, 720)
 	for _, back := range []bool{true, false} {
 		p.openManualNode(node)
 		tt.Frame()
-		tt.Advance(time.Second)
+		envtest.Pass(tt, time.Second)
 		if err := tt.Click("删除"); err != nil {
 			t.Fatal(err)
 		}
@@ -216,22 +216,22 @@ func TestManualNodeDialogDelete(t *testing.T) {
 func TestManualNodeDialogUnsaved(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
 	p := New(e)
-	tt := ui.NewTester(envtest.Themed(env.FormDesktop, p.View), 900, 720)
+	tt := envtest.NewSketchTester(t, envtest.Themed(env.FormDesktop, p.View), 900, 720)
 	p.openAddManualNodeOfType(model.ProxyTypeSS)
 	tt.Frame()
-	tt.Advance(time.Second)
+	envtest.Pass(tt, time.Second)
 	tt.ClickAt(5, 5)
-	tt.Advance(time.Second)
+	envtest.Pass(tt, time.Second)
 	if p.manual.open {
 		t.Fatal("an untouched form stays")
 	}
 	p.openAddManualNodeOfType(model.ProxyTypeSS)
 	tt.Frame()
-	tt.Advance(time.Second)
+	envtest.Pass(tt, time.Second)
 	p.manual.server = "example.com"
 	tt.Frame()
 	tt.ClickAt(5, 5)
-	tt.Advance(time.Second)
+	envtest.Pass(tt, time.Second)
 	if !p.manual.open || !tt.HasText("放弃修改？") {
 		t.Fatalf("open=%v texts=%q", p.manual.open, tt.Texts())
 	}
@@ -245,7 +245,7 @@ func TestManualNodeDialogPhoneScroll(t *testing.T) {
 	e.SetForm(env.FormPhone)
 	p := New(e)
 	for _, o := range protoOptions {
-		tt := ui.NewTester(envtest.Themed(env.FormPhone, p.View), w, h)
+		tt := envtest.NewSketchTester(t, envtest.Themed(env.FormPhone, p.View), w, h)
 		tt.SetInsets(top, 0, keyboard, 0)
 		p.openAddManualNodeOfType(o.typ)
 		p.manual.advanced = true
@@ -253,13 +253,13 @@ func TestManualNodeDialogPhoneScroll(t *testing.T) {
 		p.manual.tls = true
 		p.manual.ssOptsEnabled = true
 		tt.Frame()
-		tt.Advance(time.Second)
+		envtest.Pass(tt, time.Second)
 		inSight := func(r ui.Rect) bool {
 			return r.X >= 0 && r.X+r.W <= w && r.Y >= top && r.Y+r.H <= h-keyboard+0.5
 		}
 		for range 20 {
 			tt.Scroll(w/2, 350, 0, 600)
-			tt.Advance(time.Second)
+			envtest.Pass(tt, time.Second)
 		}
 		var last ui.AccessInfo
 		for _, a := range tt.AccessAll() {
@@ -288,10 +288,10 @@ func TestManualNodeDialogFieldErrors(t *testing.T) {
 		e, _ := testEnv(api)
 		e.SetForm(form)
 		p := New(e)
-		tt := ui.NewTester(envtest.Themed(form, p.View), 390, 700)
+		tt := envtest.NewSketchTester(t, envtest.Themed(form, p.View), 390, 700)
 		p.openAddManualNodeOfType(model.ProxyTypeTrojanGo)
 		tt.Frame()
-		tt.Advance(time.Second)
+		envtest.Pass(tt, time.Second)
 		d := &p.manual
 		d.name, d.server, d.password, d.ssOptsPassword = "n", "example.com", "pw", "pw"
 		d.ssOptsEnabled = true
@@ -302,7 +302,7 @@ func TestManualNodeDialogFieldErrors(t *testing.T) {
 			if err := tt.Click("保存"); err != nil {
 				t.Fatal(err)
 			}
-			tt.Advance(time.Second)
+			envtest.Pass(tt, time.Second)
 			a, ok := tt.AccessByRole(ui.RoleTextField, label)
 			if !ok || !a.Invalid || !a.Focused || d.err != "" || !tt.HasText(msg) {
 				t.Fatalf("form %d, %s: %+v (%v), form error %q", form, label, a, ok, d.err)
@@ -339,10 +339,10 @@ func TestManualOptionSize(t *testing.T) {
 		e, _ := testEnv(fake.NewInstant())
 		e.SetForm(form)
 		p := New(e)
-		tt := ui.NewTester(envtest.Themed(form, p.View), 900, 900)
+		tt := envtest.NewSketchTester(t, envtest.Themed(form, p.View), 900, 900)
 		p.openAddManualNodeOfType(model.ProxyTypeSS)
 		tt.Frame()
-		tt.Advance(time.Second)
+		envtest.Pass(tt, time.Second)
 		if a, ok := tt.AccessByRole(ui.RoleSwitch, "启用 UDP"); !ok || a.Bounds.H != want {
 			t.Errorf("form %d: %+v (%v), want %v high", form, a.Bounds, ok, want)
 		}
@@ -357,7 +357,7 @@ func TestOptionSwitches(t *testing.T) {
 		e, _ := testEnv(fake.NewInstant())
 		e.SetForm(form)
 		p := New(e)
-		tt := ui.NewTester(envtest.Themed(form, p.View), 390, 844)
+		tt := envtest.NewSketchTester(t, envtest.Themed(form, p.View), 390, 844)
 		for _, x := range []struct {
 			label string
 			open  func()
@@ -372,7 +372,7 @@ func TestOptionSwitches(t *testing.T) {
 		} {
 			x.open()
 			tt.Frame()
-			tt.Advance(time.Second)
+			envtest.Pass(tt, time.Second)
 			start := x.on()
 			check := func(how string, want bool) {
 				t.Helper()
@@ -410,7 +410,7 @@ func TestOptionSwitches(t *testing.T) {
 			x.save(false)
 			x.shut()
 			tt.Frame()
-			tt.Advance(time.Second)
+			envtest.Pass(tt, time.Second)
 		}
 	}
 }
@@ -447,13 +447,13 @@ func TestManualPortErrorFits(t *testing.T) {
 			e, _ := testEnv(fake.NewInstant())
 			e.SetForm(form)
 			p := New(e)
-			tt := ui.NewTester(envtest.Themed(form, p.View), 390, 844)
+			tt := envtest.NewSketchTester(t, envtest.Themed(form, p.View), 390, 844)
 			p.openAddManualNodeOfType(model.ProxyTypeSOCKS5)
 			p.manual.name, p.manual.server, p.manual.port = "n", "example.com", "abc"
 			tt.Frame()
 			p.saveManualNode()
 			tt.Frame()
-			tt.Advance(time.Second)
+			envtest.Pass(tt, time.Second)
 			r, ok := tt.Find(p.manual.bad.msg)
 			line, ok2 := tt.Find(i18n.T("端口|节点")) // one line of the same size
 			if !ok || !ok2 || r.H > line.H*1.5 {

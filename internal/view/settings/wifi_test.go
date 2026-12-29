@@ -52,8 +52,7 @@ func newWiFiView(t *testing.T, form env.Form, prep func(v *wifiView)) *wifiView 
 	if form == env.FormPhone {
 		w = 390
 	}
-	v.Tester = ui.NewTester(envtest.Themed(form, v.p.View), w, 1400)
-	v.Frame()
+	v.Tester = envtest.NewSketchTester(t, envtest.Themed(form, v.p.View), w, 1400)
 	return v
 }
 
@@ -65,8 +64,7 @@ func (v *wifiView) press(role ui.Role, name string) {
 
 func (v *wifiView) settle() {
 	v.Frame()
-	v.Advance(500 * time.Millisecond) // a dialog takes no click as it comes
-	v.Frame()
+	envtest.Pass(v.Tester, 500*time.Millisecond) // a dialog takes no click as it comes
 }
 
 func (v *wifiView) add()    { v.t.Helper(); v.press(ui.RoleButton, wifiAddLabel) }

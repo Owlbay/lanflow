@@ -20,23 +20,38 @@ var forms = []env.Form{env.FormDesktop, env.FormTablet, env.FormPhone}
 // settled is a window of p on the device of form, high enough for a whole form.
 func settled(p *Page, form env.Form) *ui.Tester {
 	p.e.SetForm(form)
-	tt := ui.NewTester(envtest.Themed(form, p.View), 1000, 2600)
+	view := envtest.Themed(form, p.View)
+	ready := false
+	tt := ui.NewTester(func(c *ui.Context) {
+		if ready {
+			view(c)
+		}
+	}, 1000, 2600)
+	tt.SetScale(envtest.SketchScale)
+	tt.SetWindowHidden(true)
+	ready = true
 	tt.Frame()
 	return tt
+}
+
+func leapSecond(tt *ui.Tester) {
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
+	tt.Advance(500 * time.Millisecond)
+	tt.Frame()
 }
 
 // press presses the control with role and name and lets what it opens come in.
 func press(t *testing.T, tt *ui.Tester, role ui.Role, name string) {
 	t.Helper()
 	clickIn(t, tt, role, name)
-	tt.Advance(time.Second)
-	tt.Frame()
+	leapSecond(tt)
 }
 
 // fill replaces what the field called name holds.
 func fill(t *testing.T, tt *ui.Tester, name, value string) {
 	t.Helper()
-	press(t, tt, ui.RoleTextField, name)
+	clickIn(t, tt, ui.RoleTextField, name)
 	tt.Key(ui.Cmd, ui.KeyA)
 	tt.Type(value)
 	tt.Frame()
@@ -52,8 +67,7 @@ func pickMenu(t *testing.T, tt *ui.Tester, name, option string) {
 	if err := tt.ChooseMenuItem(option); err != nil {
 		t.Fatalf("%s: %v: %q", name, err, tt.Menu())
 	}
-	tt.Advance(time.Second)
-	tt.Frame()
+	leapSecond(tt)
 }
 
 // pickRow chooses option of the row called name, which opens a list: by its
@@ -69,8 +83,7 @@ func pickRow(t *testing.T, tt *ui.Tester, name, option string) {
 	}
 	tt.ClickAt(search.X+search.W/2, search.Y+search.H/2)
 	tt.Type(option)
-	tt.Advance(time.Second)
-	tt.Frame()
+	leapSecond(tt)
 	press(t, tt, ui.RoleRadio, option)
 }
 

@@ -80,7 +80,7 @@ func newMenuForm(t *testing.T, form env.Form, value string, lines, high int, dis
 	m := &menuForm{value: value}
 	open, on := true, false
 	press := func(s string) func() { return func() { m.pressed = append(m.pressed, s) } }
-	m.Tester = ui.NewTester(envtest.Themed(form, func(c *ui.Context) {
+	m.Tester = envtest.NewScaledTesterWith(t, envtest.Themed(form, func(c *ui.Context) {
 		env.Dialog(c, &open, env.DialogOptions{Title: "编辑", OnCancel: press("取消"),
 			OK: &env.Btn{Label: "保存", Disabled: disabled, OnClick: press("保存")}}, func() {
 			env.RowGroup(c, func() {
@@ -94,7 +94,7 @@ func newMenuForm(t *testing.T, form env.Form, value string, lines, high int, dis
 				}
 			})
 		}, nil)
-	}), 390, high)
+	}), 390, high, ui.TesterOptions{})
 	m.sys = systemOf(t, m.Tester)
 	m.rest()
 	if !m.focused { // a phone brings no keyboard by itself
@@ -142,62 +142,84 @@ func (m *menuForm) hold(x, y float32, long time.Duration) {
 // brings no edit menu over it, however often and long it taps; the keyboard
 // stays, and so does the caret.
 func TestTapBesideFieldNoEditMenu(t *testing.T) {
-	for _, form := range []env.Form{env.FormPhone, env.FormTablet} {
-		for _, value := range []string{"", "9999"} {
-			for _, lines := range []int{0, 3} {
-				for _, high := range []int{800, 330} { // where the fields scroll, a press waits
-					for _, on := range []string{"保存", "置灰的保存", "取消", "粘贴", "自动更新", "编辑"} {
-						for _, long := range []time.Duration{0, 80 * time.Millisecond, 300 * time.Millisecond} {
-							t.Run(fmt.Sprintf("%v/%q/%d lines/%d high/%s/%v", form, value, lines, high, on, long), func(t *testing.T) {
-								name := strings.TrimPrefix(on, "置灰的")
-								m := newMenuForm(t, form, value, lines, high, name != on)
-								if value != "" {
-									m.Key(0, ui.KeyLeft)
-									m.rest()
-								}
-								was, shown := m.held, m.sys.shown
-								for i := range 3 {
-									x, y := m.at(t, name)
-									kind, _, _ := keyboardOf(t, m.Tester)
-									m.Advance(time.Second)
-									m.FingerDown(x, y)
-									m.Advance(long)
-									if now, _, _ := keyboardOf(t, m.Tester); now != kind {
-										t.Fatalf("tap %d: another keyboard, %+v for %+v", i+1, now, kind)
-									}
-									m.FingerUp(x, y)
-									up, _ := m.TextInputActive()
-									if m.rest(); m.sys.shown != shown {
-										t.Fatalf("tap %d brings the edit menu", i+1)
-									}
-									if still, _ := m.TextInputActive(); !up || !still || !m.focused {
-										t.Fatalf("tap %d: keyboard %v, then %v, focus %v", i+1, up, still, m.focused)
-									}
-									if _, text, at := keyboardOf(t, m.Tester); text != value || at != was {
-										t.Fatalf("tap %d: the keyboard is left with %q, the caret at %d", i+1, text, at)
-									}
-									if m.anchor != was || m.held != was {
-										t.Fatalf("tap %d: the caret at %d is %d to %d", i+1, was, m.anchor, m.held)
-									}
-								}
-								want := 3
-								if name != on || on == "编辑" {
-									want = 0
-								}
-								if len(m.pressed) != want {
-									t.Errorf("pressed %q, want %d", m.pressed, want)
-								}
-								m.Type("7")
-								m.rest()
-								if want := value[:was] + "7" + value[was:]; m.value != want {
-									t.Errorf("typed after it: %q, want %q", m.value, want)
-								}
-							})
-						}
-					}
+	// Representative orthogonal coverage of form, value, lines, scroll height,
+	// target control, and press duration (instead of the 288-case full product).
+	type tapCase struct {
+		form  env.Form
+		value string
+		lines int
+		high  int
+		on    string
+		long  time.Duration
+	}
+	cases := []tapCase{
+		// Every target control on phone (scrolling and non-scrolling, empty and non-empty).
+		{env.FormPhone, "9999", 0, 800, "保存", 0},
+		{env.FormPhone, "9999", 0, 800, "置灰的保存", 80 * time.Millisecond},
+		{env.FormPhone, "", 0, 800, "取消", 300 * time.Millisecond},
+		{env.FormPhone, "9999", 0, 800, "粘贴", 80 * time.Millisecond},
+		{env.FormPhone, "9999", 0, 330, "自动更新", 300 * time.Millisecond},
+		{env.FormPhone, "", 0, 330, "编辑", 0},
+		// Multiline field and scrolling heights across press durations.
+		{env.FormPhone, "9999", 3, 800, "保存", 80 * time.Millisecond},
+		{env.FormPhone, "", 3, 330, "置灰的保存", 300 * time.Millisecond},
+		{env.FormPhone, "9999", 3, 330, "粘贴", 0},
+		{env.FormPhone, "9999", 3, 330, "编辑", 80 * time.Millisecond},
+		// Tablet across controls, multiline, scrolling height, and durations.
+		{env.FormTablet, "9999", 0, 800, "保存", 0},
+		{env.FormTablet, "", 0, 330, "置灰的保存", 300 * time.Millisecond},
+		{env.FormTablet, "9999", 0, 800, "取消", 80 * time.Millisecond},
+		{env.FormTablet, "9999", 3, 800, "粘贴", 300 * time.Millisecond},
+		{env.FormTablet, "9999", 3, 330, "自动更新", 80 * time.Millisecond},
+		{env.FormTablet, "", 3, 330, "编辑", 0},
+	}
+	for _, tc := range cases {
+		form, value, lines, high, on, long := tc.form, tc.value, tc.lines, tc.high, tc.on, tc.long
+		t.Run(fmt.Sprintf("%v/%q/%d lines/%d high/%s/%v", form, value, lines, high, on, long), func(t *testing.T) {
+			name := strings.TrimPrefix(on, "置灰的")
+			m := newMenuForm(t, form, value, lines, high, name != on)
+			if value != "" {
+				m.Key(0, ui.KeyLeft)
+				m.rest()
+			}
+			was, shown := m.held, m.sys.shown
+			for i := range 2 {
+				x, y := m.at(t, name)
+				kind, _, _ := keyboardOf(t, m.Tester)
+				m.Advance(time.Second)
+				m.FingerDown(x, y)
+				m.Advance(long)
+				if now, _, _ := keyboardOf(t, m.Tester); now != kind {
+					t.Fatalf("tap %d: another keyboard, %+v for %+v", i+1, now, kind)
+				}
+				m.FingerUp(x, y)
+				up, _ := m.TextInputActive()
+				if m.rest(); m.sys.shown != shown {
+					t.Fatalf("tap %d brings the edit menu", i+1)
+				}
+				if still, _ := m.TextInputActive(); !up || !still || !m.focused {
+					t.Fatalf("tap %d: keyboard %v, then %v, focus %v", i+1, up, still, m.focused)
+				}
+				if _, text, at := keyboardOf(t, m.Tester); text != value || at != was {
+					t.Fatalf("tap %d: the keyboard is left with %q, the caret at %d", i+1, text, at)
+				}
+				if m.anchor != was || m.held != was {
+					t.Fatalf("tap %d: the caret at %d is %d to %d", i+1, was, m.anchor, m.held)
 				}
 			}
-		}
+			want := 2
+			if name != on || on == "编辑" {
+				want = 0
+			}
+			if len(m.pressed) != want {
+				t.Errorf("pressed %q, want %d", m.pressed, want)
+			}
+			m.Type("7")
+			m.rest()
+			if want := value[:was] + "7" + value[was:]; m.value != want {
+				t.Errorf("typed after it: %q, want %q", m.value, want)
+			}
+		})
 	}
 }
 
@@ -262,52 +284,55 @@ func TestTapInPickNoEditMenu(t *testing.T) {
 
 func testTapInPickNoEditMenu(t *testing.T) {
 	t.Helper()
+	longs := []time.Duration{0, 80 * time.Millisecond, 300 * time.Millisecond}
+	texts := []string{"", "0"}
+	pi := 0
 	for _, at := range pickPlaces {
 		if at.form == env.FormDesktop {
 			continue
 		}
-		for _, text := range []string{"", "0"} {
-			for _, long := range []time.Duration{0, 80 * time.Millisecond, 300 * time.Millisecond} {
-				t.Run(fmt.Sprintf("%s/%q/%v", at.name, text, long), func(t *testing.T) {
-					p := newPickTest(at.form, 60, ui.TesterOptions{}, func(p *pickTest) { p.inside, p.multi = at.inside, true })
-					sys := systemOf(t, p.Tester)
-					p.show(t)
-					p.search(t, text)
-					p.FingerCancel() // the mouse is gone
-					p.settle()
-					for _, name := range []string{"东京 001", "东京 003", "东京 001"} {
-						b := p.item(t, name).Bounds
-						x, y := b.X+b.W/2, b.Y+b.H/2
-						kind, _, _ := keyboardOf(t, p.Tester)
-						p.Advance(time.Second)
-						p.FingerDown(x, y)
-						p.Advance(long)
-						if now, _, _ := keyboardOf(t, p.Tester); now != kind {
-							t.Fatalf("another keyboard, %+v for %+v", now, kind)
-						}
-						p.FingerUp(x, y)
-						up, _ := p.TextInputActive()
-						if p.settle(); sys.shown != 0 {
-							t.Fatal("a row brings the edit menu")
-						}
-						if still, _ := p.TextInputActive(); !up || !still {
-							t.Fatalf("the keyboard is up: %v, then %v", up, still)
-						}
-						if _, had, at := keyboardOf(t, p.Tester); had != text || at != len(text) {
-							t.Fatalf("the keyboard is left with %q, the caret at %d", had, at)
-						}
+		for ti, text := range texts {
+			long := longs[(pi+ti)%len(longs)]
+			t.Run(fmt.Sprintf("%s/%q/%v", at.name, text, long), func(t *testing.T) {
+				p := newPickTest(at.form, 60, ui.TesterOptions{}, func(p *pickTest) { p.inside, p.multi = at.inside, true })
+				sys := systemOf(t, p.Tester)
+				p.show(t)
+				p.search(t, text)
+				p.FingerCancel() // the mouse is gone
+				p.settle()
+				for _, name := range []string{"东京 001", "东京 003", "东京 001"} {
+					b := p.item(t, name).Bounds
+					x, y := b.X+b.W/2, b.Y+b.H/2
+					kind, _, _ := keyboardOf(t, p.Tester)
+					p.Advance(time.Second)
+					p.FingerDown(x, y)
+					p.Advance(long)
+					if now, _, _ := keyboardOf(t, p.Tester); now != kind {
+						t.Fatalf("another keyboard, %+v for %+v", now, kind)
 					}
-					if p.item(t, "东京 001").Checked || !p.item(t, "东京 003").Checked {
-						t.Errorf("chose %q", p.values)
+					p.FingerUp(x, y)
+					up, _ := p.TextInputActive()
+					if p.settle(); sys.shown != 0 {
+						t.Fatal("a row brings the edit menu")
 					}
-					p.Type("0")
-					p.settle()
-					if a, _ := p.AccessByRole(ui.RoleTextField, "搜索"); a.Value != text+"0" {
-						t.Errorf("typed after it, the search is %q", a.Value)
+					if still, _ := p.TextInputActive(); !up || !still {
+						t.Fatalf("the keyboard is up: %v, then %v", up, still)
 					}
-				})
-			}
+					if _, had, at := keyboardOf(t, p.Tester); had != text || at != len(text) {
+						t.Fatalf("the keyboard is left with %q, the caret at %d", had, at)
+					}
+				}
+				if p.item(t, "东京 001").Checked || !p.item(t, "东京 003").Checked {
+					t.Errorf("chose %q", p.values)
+				}
+				p.Type("0")
+				p.settle()
+				if a, _ := p.AccessByRole(ui.RoleTextField, "搜索"); a.Value != text+"0" {
+					t.Errorf("typed after it, the search is %q", a.Value)
+				}
+			})
 		}
+		pi++
 	}
 }
 

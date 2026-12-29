@@ -52,7 +52,7 @@ func TestNothingCutOff(t *testing.T) {
 			}
 			natural := make([]float32, len(want))
 			view := New(e).View
-			tt := ui.NewTester(envtest.Themed(tc.form, func(c *ui.Context) {
+			tt := envtest.NewSketchTester(t, envtest.Themed(tc.form, func(c *ui.Context) {
 				for i, x := range want {
 					size, weight := env.TextStyle(c, x.level)
 					span := ui.Span{Text: x.s, Size: size, Weight: weight, Features: "tnum"}
@@ -83,7 +83,7 @@ func TestNothingCutOff(t *testing.T) {
 // height.
 func TestShortWindowScrolls(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
-	tt := ui.NewTester(New(e).View, 788, 500)
+	tt := envtest.NewSketchTester(t, New(e).View, 788, 500)
 	tt.Frame()
 	tt.Frame()
 	before, ok := tt.Find("今天的流量")
@@ -99,7 +99,7 @@ func TestShortWindowScrolls(t *testing.T) {
 // TestLargeTextStacks: with enlarged text the small cards go under each other.
 func TestLargeTextStacks(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
-	tt := ui.NewTester(envtest.Themed(env.FormDesktop, New(e).View), 968, 780)
+	tt := envtest.NewSketchTester(t, envtest.Themed(env.FormDesktop, New(e).View), 968, 780)
 	tt.SetPreferences(ui.Preferences{TextScale: 1.5})
 	tt.Frame()
 	tt.Frame()
@@ -114,7 +114,7 @@ func TestLargeTextStacks(t *testing.T) {
 // and can cover the width of the map, so its buttons are at its top.
 func TestZoomButtonsAwayFromToasts(t *testing.T) {
 	e, _ := testEnv(fake.NewInstant())
-	tt := ui.NewTester(New(e).View, 799, 680)
+	tt := envtest.NewSketchTester(t, New(e).View, 799, 680)
 	tt.Frame()
 	tt.Frame()
 	globe, ok := tt.Find("出口地图")
@@ -136,7 +136,7 @@ func TestDirectMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	e, _ := testEnv(f)
-	tt := ui.NewTester(New(e).View, 968, 780)
+	tt := envtest.NewSketchTester(t, New(e).View, 968, 780)
 	tt.Frame()
 	tt.Frame()
 	if !tt.HasText("流量不经过节点") || tt.HasText("出口 IP") || tt.HasText("86 ms") {
@@ -149,7 +149,7 @@ func TestFlagKeepsSize(t *testing.T) {
 	size := func(scale float32) ui.Rect {
 		t.Helper()
 		e, _ := testEnv(fake.NewInstant())
-		tt := ui.NewTester(envtest.Themed(env.FormPhone, func(c *ui.Context) {
+		tt := envtest.NewSketchTester(t, envtest.Themed(env.FormPhone, func(c *ui.Context) {
 			p := New(e)
 			p.heroNode(c, e.API.Status(), nil)
 		}), 390, 400)

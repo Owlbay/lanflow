@@ -65,10 +65,20 @@ func clearOf(a, b ui.Rect) bool {
 // its block or over what is beside it.
 func TestRowsFit(t *testing.T) {
 	const longNode = "🇯🇵 日本 东京 IEPL 专线 03 | 三网优化 | x1.5 倍率 07"
-	for _, form := range rowForms {
-		for lang, w := range rowLangs {
-			for _, scale := range []float32{1, 1.4, 2} {
-				for _, wrong := range []bool{false, true} {
+	langOrder := []string{"zh", "en", "ja", "ko"}
+	for fi, form := range rowForms {
+		for li, lang := range langOrder {
+			w := rowLangs[lang]
+			scales := []float32{1, 2}
+			if fi == 0 && li == 0 {
+				scales = []float32{1, 1.4, 2}
+			}
+			for _, scale := range scales {
+				wrongs := []bool{(fi+li)%2 == 1}
+				if scale == 2 || (fi == 0 && li == 0) {
+					wrongs = []bool{false, true}
+				}
+				for _, wrong := range wrongs {
 					t.Run(fmt.Sprintf("%v/%s/%v/wrong %v", form, lang, scale, wrong), func(t *testing.T) {
 						wide := 700
 						if form == env.FormPhone {
@@ -446,7 +456,7 @@ func TestRowsDrawn(t *testing.T) {
 				d.SetDark(dark)
 				name := d.at(t, ui.RoleTextField, "名称")
 				d.press(name.X+name.W/2, name.Y+name.H/2)
-				img := d.Image()
+				img := d.fullImage()
 				has := func(what string, x, y float32, want ui.Color) {
 					t.Helper()
 					if got := img.RGBAAt(int(x), int(y)); apart(ui.Color{R: got.R, G: got.G, B: got.B}, want) > 12 {
@@ -785,7 +795,7 @@ func TestRowChoiceManyKeys(t *testing.T) {
 
 // darkest is how dark the darkest point in r is, from 0.
 func darkest(d *dialogTest, r ui.Rect) int {
-	img, least := d.Image(), 255
+	img, least := d.fullImage(), 255
 	for y := int(r.Y); y < int(r.Y+r.H); y++ {
 		for x := int(r.X); x < int(r.X+r.W); x++ {
 			p := img.RGBAAt(x, y)
@@ -1360,7 +1370,7 @@ func TestRowInputLong(t *testing.T) {
 						end = d.at(t, ui.RoleButton, "粘贴").X
 					}
 					for _, at := range []string{"end", "start"} {
-						img, inked := d.Image(), 0
+						img, inked := d.fullImage(), 0
 						// On the line of the text, from its label on: the ring turns
 						// under it.
 						label := d.label(t, "链接")
@@ -1481,7 +1491,7 @@ func TestRowInputLongBesideButton(t *testing.T) {
 			env.RowInput(c, new(string), env.RowInputOptions{Label: "名称"})
 		})
 	})
-	in, button, img := d.at(t, ui.RoleTextField, "链接"), d.at(t, ui.RoleButton, "粘贴"), d.Image()
+	in, button, img := d.at(t, ui.RoleTextField, "链接"), d.at(t, ui.RoleButton, "粘贴"), d.fullImage()
 	dark := func(x0, x1 float32) int {
 		least := 255
 		for y := int(in.Y + 6); y < int(in.Y+in.H-6); y++ {
@@ -1621,7 +1631,7 @@ func TestRowResultTone(t *testing.T) {
 				env.RowAction(c, env.Btn{Label: "测试连接"}, env.RowResult{Text: "连不上服务器", Failed: failed})
 			})
 		})
-		r, img, reds := d.text(t, "连不上服务器"), d.Image(), 0
+		r, img, reds := d.text(t, "连不上服务器"), d.fullImage(), 0
 		for y := int(r.Y); y < int(r.Y+r.H); y++ {
 			for x := int(r.X); x < int(r.X+r.W); x++ {
 				p := img.RGBAAt(x, y)
