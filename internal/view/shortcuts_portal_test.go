@@ -6,6 +6,7 @@ import (
 	"maps"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -476,17 +477,17 @@ func TestWaylandClearedBeforeSave(t *testing.T) {
 	pt.state(perm.NotAsked)
 }
 
-// watchedAPI calls onSettings, once armed, each time the settings are read.
+// watchedAPI calls onSettings, while armed, each time the settings are read.
 type watchedAPI struct {
 	app.API
 	onSettings func()
+	armed      atomic.Bool
 }
 
 func (a *watchedAPI) Settings() model.Settings {
-	if fn := a.onSettings; fn != nil {
-		a.onSettings = nil // what fn does reads them too
-		defer func() { a.onSettings = fn }()
-		fn()
+	if a.armed.CompareAndSwap(true, false) { // what onSettings does reads them too
+		a.onSettings()
+		a.armed.Store(true)
 	}
 	return a.API.Settings()
 }
@@ -497,22 +498,22 @@ func (a *watchedAPI) Settings() model.Settings {
 func TestWaylandNeverWaitsWhileCleared(t *testing.T) {
 	const tun = model.ShortcutTUN
 	pt := newPortalTest(t)
+	var seen []perm.State
+	api := &watchedAPI{API: pt.api, onSettings: func() {
+		seen = append(seen, perm.System()[perm.Shortcuts].Query(context.Background()))
+	}}
+	pt.b.api = api // before the answer, which is still being saved as answer returns
 	pt.record(tun, tunKeys)
 	pt.p.answer(t, false)
 	pt.state(perm.Denied)
-	var seen []perm.State
-	api := &watchedAPI{API: pt.api}
-	api.onSettings = func() {
-		seen = append(seen, perm.System()[perm.Shortcuts].Query(context.Background()))
-	}
-	pt.b.api = api
+	api.armed.Store(true)
 	if err := pt.b.SetShortcut(tun, ""); err != nil {
 		t.Fatal(err)
 	}
 	if len(seen) == 0 || slices.Contains(seen, perm.NotAsked) {
 		t.Errorf("seen %v", seen)
 	}
-	pt.b.api = pt.api
+	api.armed.Store(false)
 	pt.state(perm.Allowed)
 }
 
