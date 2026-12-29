@@ -18,8 +18,8 @@ const TraceURL = "https://www.cloudflare.com/cdn-cgi/trace"
 // SelectFunc switches the hidden LANFLOW-PROBE group to node (via the controller).
 type SelectFunc func(ctx context.Context, node string) error
 
-// Locator caches probe results (24 h) in a JSON file and looks IPs up in
-// the core's GeoIP (MMDB, country) and ASN databases.
+// Locator caches probe results (24 h, their places for good) in a JSON file
+// and looks IPs up in the core's GeoIP (MMDB, country) and ASN databases.
 type Locator struct{ l *locator }
 
 // New returns a Locator. cachePath is a JSON file; mmdbPath and asnPath are
@@ -29,12 +29,13 @@ func New(cachePath, mmdbPath, asnPath string) *Locator {
 	return &Locator{newLocator(cachePath, mmdbPath, asnPath)}
 }
 
-// Guess answers without network: a probe cached within 24 h, else the
-// node-name guess (Source LocateName), else LocateUnknown.
+// Guess answers without network: a probe cached within 24 h, else the place an
+// older one found or the node-name guess (Source LocateName), else
+// LocateUnknown.
 func (l *Locator) Guess(node string) model.ExitInfo { return l.l.guess(node) }
 
-// Countries are the ISO codes of the countries that the nodes probed within
-// 24 h exit in, by node.
+// Countries are the ISO codes of the countries that nodes were last measured
+// to exit in, however long ago, by node.
 func (l *Locator) Countries() map[string]string { return l.l.countries() }
 
 // Probe measures node: selects it in LANFLOW-PROBE via sel, fetches
@@ -72,8 +73,7 @@ func (l *Locator) MeasurePastVPN(client func(ctx context.Context, timeout time.D
 
 // Reset forgets every cached probe (memory and file). Results are cached by
 // node name: after a subscription update the same name may be a different
-// server, whose exit and probe time the old entry would still describe for
-// up to 24 h.
+// server, which the old entry would still describe until it is probed again.
 func (l *Locator) Reset() error { return l.l.reset() }
 
 // Lookup resolves an IP offline (country place + ISP + ASN).

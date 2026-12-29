@@ -122,8 +122,8 @@ type Proxy struct {
 	DelayHistory []int `json:"delayHistory,omitempty"` // recent latency samples (ms, -1 = timeout), newest last
 	Testing      bool
 	Provider     string // proxy-provider name, "" for inline
-	// ExitCountry is the ISO code of the country its exit was measured in
-	// lately, "" when it was not. Its name may say another.
+	// ExitCountry is the ISO code of the country its exit was last measured
+	// in, "" when it never was. Its name may say another.
 	ExitCountry string `json:",omitempty"`
 }
 
@@ -406,7 +406,7 @@ type LocateSource string
 
 const (
 	LocateProbe   LocateSource = "probe" // measured via Cloudflare trace
-	LocateName    LocateSource = "name"  // guessed from the node name
+	LocateName    LocateSource = "name"  // guessed from the node name, or measured too long ago
 	LocateUnknown LocateSource = "unknown"
 )
 
