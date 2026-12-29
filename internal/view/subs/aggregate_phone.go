@@ -198,9 +198,18 @@ func (p *Page) phoneMore(c *ui.Context, name string, menu func(m *ui.Menu)) {
 // phoneItem is a row of a group: title over desc, and a ⋯ with menu unless
 // it is nil.
 func (p *Page) phoneItem(c *ui.Context, key, title, desc string, mono bool, menu func(m *ui.Menu)) ui.Element {
+	return p.phoneItemFlag(c, key, title, desc, "", mono, menu)
+}
+
+func (p *Page) phoneItemFlag(c *ui.Context, key, title, desc, flagCode string, mono bool, menu func(m *ui.Menu)) ui.Element {
 	return ui.Row(c.Key(key)).FillWidth().MinHeight(env.Sizes(c).SettingRow).Gap(4).Padding(4, 4, 4, 16).AlignItems(ui.Center).Children(func() {
 		ui.Column(c).Gap(2).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
-			env.Text(c, env.TextBodyStrong, title)
+			ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+				if flagCode != "" && env.HasFlag(flagCode) {
+					env.FlagIcon(c, flagCode, 16)
+				}
+				env.Text(c, env.TextBodyStrong, title).Shrink(1).MinWidth(0)
+			})
 			if desc != "" {
 				tx := aggNote(c, desc)
 				if mono {
@@ -371,7 +380,7 @@ func (p *Page) phoneNodes(c *ui.Context) {
 			if n.Port > 0 {
 				desc += " · :" + strconv.Itoa(n.Port)
 			}
-			row := p.phoneItem(c, "node-"+n.Name, n.Name, desc, false, func(m *ui.Menu) {
+			row := p.phoneItemFlag(c, "node-"+n.Name, n.Name, desc, aggNodeCountry(n.Name), false, func(m *ui.Menu) {
 				// The neighbours of a search's results are not theirs.
 				if i > 0 && env.Item(m, i18n.T("上移")).Disabled(q != "").Chosen() {
 					act = func() { d.moveNode(n.Name, -1) }

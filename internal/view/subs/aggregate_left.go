@@ -8,11 +8,22 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
+
+// aggNodeCountry returns the ISO country code guessed from a node's name,
+// empty for builtins or unknown names.
+func aggNodeCountry(name string) string {
+	if name == "" || name == "DIRECT" || name == "REJECT" {
+		return ""
+	}
+	at, _ := geo.FromName(name)
+	return at.Country
+}
 
 // The left column of the aggregate editor: the 配置生成器.
 
@@ -468,6 +479,9 @@ func (p *Page) aggNodes(c *ui.Context) {
 			}
 			item.Children(func() {
 				k.Tag(c, env.ProtoName(strings.ToUpper(n.Type)), "gray")
+				if code := aggNodeCountry(n.Name); code != "" && env.HasFlag(code) {
+					env.FlagIcon(c, code, 16)
+				}
 				env.NodeName(c, env.Text(c, env.TextBody, n.Name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Selectable().Tooltip(env.Shown(n.Name))
 				if n.Relay != "" {
 					k.Tag(c, "⇢ "+n.Relay, "accent")

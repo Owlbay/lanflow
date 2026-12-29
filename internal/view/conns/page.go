@@ -11,6 +11,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/colwidth"
@@ -96,9 +97,10 @@ type Page struct {
 
 	// exits and nodes are what gives each node its color, read with the
 	// lists; colors is of this build.
-	exits  []model.ExitRoute
-	nodes  []string
-	colors map[string]ui.Color
+	exits   []model.ExitRoute
+	proxies model.ProxySnapshot
+	nodes   []string
+	colors  map[string]ui.Color
 
 	// hay caches each connection's search text, lowercased, by ID
 	// (haystack); kept only while a query is typed.
@@ -431,6 +433,7 @@ func (p *Page) View(c *ui.Context) {
 		p.paused = false
 	}
 	active, closed, nActive := p.lists(st)
+	p.proxies = e.API.Proxies()
 	p.colors = env.RouteColorsFor(c.Theme(), p.exits, p.nodes...)
 
 	if env.PhoneUI && e.Phone {
@@ -829,6 +832,22 @@ func contains(s, q string) bool {
 func textWidth(c *ui.Context, level env.TextLevel, s string) float32 {
 	size, weight := env.TextStyle(c, level)
 	return colwidth.Weighted(c, "", size, weight, 0, env.Shown(s))
+}
+
+// connCountry resolves the ISO country code of a connection's exit node:
+// ProxySnapshot.ExitCountry first, then node-name guess.
+func (p *Page) connCountry(cn model.Connection) string {
+	node, _ := exitParts(cn)
+	if node == "" || node == "DIRECT" || node == "REJECT" || node == "REJECT-DROP" {
+		return ""
+	}
+	if cc := p.proxies.Proxies[node].ExitCountry; cc != "" {
+		return cc
+	}
+	if at, ok := geo.FromName(node); ok && at.Country != "" {
+		return at.Country
+	}
+	return ""
 }
 
 // dot marks a node's route, in the color the overview and the statistics

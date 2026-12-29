@@ -363,9 +363,11 @@ func (p *Page) heroNode(c *ui.Context, st model.Status, rs []route) {
 	case node == "":
 		name = "—"
 	default:
-		if rt := mainRoute(rs); rt != nil && rt.Node == node && rt.place != nil {
+		if rt := mainRoute(rs); rt != nil && rt.Node == node && rt.place != nil && rt.place.Country != "" {
 			code = rt.place.Country
-		} else if at, ok := geo.FromName(node); ok {
+		} else if cc := delay.ExitCountry; cc != "" {
+			code = cc
+		} else if at, ok := geo.FromName(node); ok && at.Country != "" {
 			code = at.Country
 		}
 	}

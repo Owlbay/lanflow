@@ -101,7 +101,7 @@ func (p *Page) detailBody(c *ui.Context, cn model.Connection, active, phone bool
 			p.kv(c, i18n.T("进程"), env.Dash(cn.Process), cn.ProcessPath)
 			kv(i18n.T("规则"), ruleName(cn))
 			kv(i18n.T("规则载荷"), env.Dash(cn.RulePayload))
-			kv(i18n.T("链路"), chain(cn))
+			p.kvChain(c, i18n.T("链路"), chain(cn), p.connCountry(cn))
 			kv(i18n.T("下行"), i18n.Tf("%s · 共 %s", env.FmtSpeed(cn.DownSpeed), env.FmtBytes(cn.Download)))
 			kv(i18n.T("上行"), i18n.Tf("%s · 共 %s", env.FmtSpeed(cn.UpSpeed), env.FmtBytes(cn.Upload)))
 			lasted := env.FmtDuration(duration(cn))
@@ -131,6 +131,19 @@ func (p *Page) detailBody(c *ui.Context, cn model.Connection, active, phone bool
 
 // kvWidth is the width of the detail's names.
 const kvWidth = 84
+
+func (p *Page) kvChain(c *ui.Context, k, v, code string) {
+	muted := env.Tokens(c).Muted
+	ui.Row(c).Gap(8).AlignItems(ui.Start).Children(func() {
+		env.Text(c, env.TextCaption, k).Width(kvWidth).Shrink(0).TextColor(muted).Unselectable()
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Grow(1).Shrink(1).MinWidth(0).Children(func() {
+			if code != "" && env.HasFlag(code) {
+				env.FlagIcon(c, code, phoneFlagSize)
+			}
+			env.Num(c, env.TextCaption, v).Shrink(1).MinWidth(0)
+		})
+	})
+}
 
 func (p *Page) kv(c *ui.Context, k, v, sub string) {
 	muted := env.Tokens(c).Muted

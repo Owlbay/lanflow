@@ -208,6 +208,9 @@ func (p *Page) aggGraph(c *ui.Context) {
 			}
 			shown++
 			p.aggRow(c.Key("gn-" + n.Name)).Children(func() {
+				if code := aggNodeCountry(n.Name); code != "" && env.HasFlag(code) {
+					env.FlagIcon(c, code, 16)
+				}
 				env.NodeName(c, env.Text(c, env.TextBody, n.Name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Selectable()
 				k.Tag(c, env.ProtoName(strings.ToUpper(n.Type)), "gray")
 			})
@@ -321,6 +324,11 @@ func (p *Page) aggGroupMembers(c *ui.Context, g *model.AggregateGroupView) {
 								ui.Box(c).Size(6, 6).Radius(env.RadiusFull).Background(t.Accent)
 							}
 						})
+					}
+					if m.Kind == model.AggMemberNode {
+						if code := aggNodeCountry(m.Name); code != "" && env.HasFlag(code) {
+							env.FlagIcon(c, code, 16)
+						}
 					}
 					env.NodeName(c, env.Text(c, env.TextBody, name).SingleLine()).Shrink(1).Grow(1).MinWidth(0).Tooltip(env.Shown(name))
 					if typ != "" {

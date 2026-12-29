@@ -5,6 +5,7 @@
 package proxies
 
 import (
+	"cmp"
 	"errors"
 	"image"
 	"maps"
@@ -16,6 +17,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -531,6 +533,8 @@ func (p *Page) stoppedManualSection(c *ui.Context, nodes []model.ManualNode) {
 				menu := func(m *ui.Menu) { p.manualNodeMenu(m, node) }
 				row := ui.Row(c.Key("manual:"+node.ID)).MinHeight(s.TableRow).Padding(4, 8, 4, s.CardPad).Gap(10).AlignItems(ui.Center)
 				env.ContextMenu(c, row, menu).Children(func() {
+					at, _ := geo.FromName(node.Name)
+					ui.Row(c).Shrink(0).IgnoreInput(true).Children(func() { env.FlagTile(c, cmp.Or(at.Country, "–")) })
 					about := func() {
 						env.OneLine(c, env.Text(c, env.TextCaption, protoOptionForType(node.Type).label)).TextColor(k.Muted).Shrink(0)
 						env.OneLine(c, env.Text(c, env.TextCaption, node.Server+":"+strconv.Itoa(node.Port))).TextColor(k.Muted).Shrink(1)
