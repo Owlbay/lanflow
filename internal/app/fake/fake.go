@@ -1158,13 +1158,61 @@ func (f *Fake) testNames(names []string, cancel chan struct{}) error {
 	return nil
 }
 
+func prioritizeFakeNodes(list []string, primary string) []string {
+	if primary == "" || len(list) <= 1 {
+		return list
+	}
+	out := make([]string, 0, len(list))
+	for _, n := range list {
+		if n == primary {
+			out = append(out, n)
+			break
+		}
+	}
+	for _, n := range list {
+		if n != primary {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func (f *Fake) fakeSelectedLeaf(px model.ProxySnapshot, start string) string {
+	byGroup := make(map[string]model.ProxyGroup, len(px.Groups))
+	for _, g := range px.Groups {
+		byGroup[g.Name] = g
+	}
+	cur := start
+	for i := 0; i < 16; i++ {
+		g, ok := byGroup[cur]
+		if !ok {
+			return cur
+		}
+		next := g.Fixed
+		if next == "" {
+			next = g.Now
+		}
+		if next == "" || next == cur {
+			return ""
+		}
+		cur = next
+	}
+	return ""
+}
+
 func (f *Fake) TestGroupDelay(group string) error {
-	return f.testDelays(f.Proxies().GroupNodes(group))
+	px := f.Proxies()
+	list := prioritizeFakeNodes(px.GroupNodes(group), f.fakeSelectedLeaf(px, group))
+	return f.testDelays(list)
 }
 func (f *Fake) TestProxyDelay(name string) error {
 	return f.testDelays(f.Proxies().GroupNodes(name))
 }
-func (f *Fake) TestAllDelays() error { return f.testDelays(nodes) }
+func (f *Fake) TestAllDelays() error {
+	px := f.Proxies()
+	list := prioritizeFakeNodes(nodes, f.fakeSelectedLeaf(px, px.MainGroup))
+	return f.testDelays(list)
+}
 func (f *Fake) pprov(name string) *model.ProxyProvider {
 	for i := range f.pprovs {
 		if f.pprovs[i].Name == name {

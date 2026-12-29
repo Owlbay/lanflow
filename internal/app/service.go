@@ -115,6 +115,7 @@ type Service struct {
 	hasExtState   bool
 
 	probeMu    sync.Mutex // debounces the automatic main-exit probe
+	autoDelay  autoDelayState
 	selMu      sync.Mutex // guards selections (selections.go)
 	selections map[string]map[string]string
 	// selPrev is each group's selection before the current one, per
@@ -695,6 +696,7 @@ func (s *Service) waitHelperProbe() {
 // run starts the background work: crash watcher, subscription scheduler,
 // sleep/network watcher, one-off startup tasks and the automatic core start.
 func (s *Service) run() {
+	s.autoDelay.enabled.Store(true)
 	s.initHelperProbeDone()
 	s.goBackground(s.watchCrashes)
 	s.goBackground(s.autoUpdateLoop)
@@ -824,6 +826,7 @@ func (s *Service) bootstrap() {
 
 	if s.takeOver() {
 		s.goBackground(func() { _ = s.RefreshNetwork() })
+		s.scheduleAutoDelayCheck("foreground")
 		return // the previous run's core carries on, or was restarted as it ran
 	}
 	s.mu.Lock()

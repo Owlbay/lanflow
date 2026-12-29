@@ -647,3 +647,29 @@ func waitFor(t *testing.T, cond func() bool) {
 	}
 	t.Fatal("condition not met in time")
 }
+
+func TestWithoutProxyEnv(t *testing.T) {
+	in := []string{
+		"PATH=/usr/bin",
+		"HTTP_PROXY=http://127.0.0.1:7890",
+		"http_proxy=http://127.0.0.1:7890",
+		"HTTPS_PROXY=http://127.0.0.1:7890",
+		"https_proxy=http://127.0.0.1:7890",
+		"ALL_PROXY=socks5://127.0.0.1:7891",
+		"all_proxy=socks5://127.0.0.1:7891",
+		"NO_PROXY=localhost",
+		"no_proxy=127.0.0.1",
+		"CGI_HTTP_PROXY=http://127.0.0.1:7892",
+		"HOME=/tmp/home",
+	}
+	got := withDefaultCoreMemEnv(withoutProxyEnv(in))
+	want := []string{"PATH=/usr/bin", "HOME=/tmp/home", "GOGC=40", "GOMEMLIMIT=96MiB"}
+	if len(got) != len(want) {
+		t.Fatalf("got %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("got[%d] = %q, want %q (all=%v)", i, got[i], want[i], got)
+		}
+	}
+}

@@ -937,6 +937,7 @@ func (s *Service) tunLogFile() string {
 // when a helper-run (root) core went away, so the next start waits long
 // enough for its TIME_WAIT sockets (portwait.go).
 func (s *Service) noteCoreStopped() {
+	s.cancelAutoDelayRetry()
 	s.endProbeRunsFor(endedByStop)
 	s.youWithoutVPN()
 	s.mu.Lock()
@@ -1516,6 +1517,8 @@ func (s *Service) afterConfigChange() {
 	// groups populate as soon as Mihomo finishes applying its config.
 	if s.running() && !s.hasProxyGroups() {
 		s.goBackground(s.retryInitialProxies)
+	} else if s.running() {
+		s.scheduleAutoDelayCheck("startup")
 	}
 }
 
@@ -1552,6 +1555,7 @@ func (s *Service) retryInitialProxies() {
 			s.refreshRules()
 			s.refreshProviders()
 			s.rebuildRoutes()
+			s.scheduleAutoDelayCheck("startup")
 			return
 		}
 	}

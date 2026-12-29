@@ -84,6 +84,23 @@ func (s *Service) rememberSelection(group, name string) {
 	}
 }
 
+// currentSelections returns a copy of the remembered selections for the
+// current subscription. Never call while holding Service.mu.
+func (s *Service) currentSelections() map[string]string {
+	key := s.selectionKey()
+	s.selMu.Lock()
+	defer s.selMu.Unlock()
+	src := s.loadSelectionsLocked()[key]
+	if len(src) == 0 {
+		return nil
+	}
+	out := make(map[string]string, len(src))
+	for g, n := range src {
+		out[g] = n
+	}
+	return out
+}
+
 // restoreSelections re-selects the remembered members of the current
 // subscription's select groups where the core shows something else.
 // Groups or members that are gone are skipped.
