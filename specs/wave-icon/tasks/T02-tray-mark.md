@@ -8,7 +8,7 @@
 - 不许碰：`internal/view/tray.go`、`internal/view/settings/menubar.go`、`scripts/icon/`、安卓资源
 - 可参照：`git show 18b97e05:internal/view/trayart/trayart.go`（家燕之前的波浪画法，没有圆环）
 完成标准：
-- [ ] `CGO_ENABLED=0 go test -shuffle=on ./internal/view/trayart/ ./internal/view/settings/ ./internal/view/` 通过，其中 `TestAskRing`、`TestWindowsMark` 不改断言就通过
+- [ ] `CGO_ENABLED=0 go test -shuffle=on ./internal/view/trayart/ ./internal/view/settings/ ./internal/view/` 通过。`TestWindowsMark` 不改断言；`TestAskRing` 里「只改左下角」的断言不改，检查空心的两个取样点跟着圆环移到 (6, 32) 和 (3, 32)
 - [ ] 新增的淡色测试先看它失败一次：把深色栏的值临时改回 0.34，测试失败；改回后通过
 - [ ] `TRAY_PREVIEW=<一个 .png 路径> go test -run TestPreview ./internal/view/trayart/`，打开生成的图，各状态与 `specs/wave-icon/refs/menubar.png` 一致
 - [ ] `git grep -n -i -E 'swallow|燕' -- internal/view/trayart docs/design.md` 无输出
