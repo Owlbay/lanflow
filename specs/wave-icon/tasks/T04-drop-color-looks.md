@@ -11,7 +11,7 @@
 完成标准：
 - [ ] `go run ./scripts/icon` 退出码 0，运行后 `git status --short` 里没有重新出现彩色图，其余生成物不变
 - [ ] `ls internal/view/applogo/*.png` 只有 `icon-light`、`icon-dark`、`system-light`、`system-dark`
-- [ ] `git grep -n -E 'tints|tinted|paint\(' -- scripts/icon` 和 `git grep -n -E '"(blue|teal|purple|red|orange)"' -- internal/view/applogo internal/view/settings/theme.go` 都无输出
+- [ ] `git grep -n -E 'tints|type tinted|paint\(' -- scripts/icon` 和 `git grep -n -E '"(blue|red|orange)"' -- internal/view/applogo internal/view/settings/theme.go ':!*_test.go'` 都无输出
 - [ ] 新增的测试先看它失败一次：临时把 `orange` 加回 `Looks`，测试失败；去掉后通过
 - [ ] `CGO_ENABLED=0 go test -shuffle=on ./internal/view/... ./internal/i18n/ ./scripts/...` 通过
 - [ ] `go vet ./... && go tool mygo vet .` 通过

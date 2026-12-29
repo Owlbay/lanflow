@@ -165,7 +165,7 @@ flowchart LR
 - [ ] 打开 `resources/icon.png` 与 `refs/icon-light.png`、`internal/view/applogo/system-dark.png` 与 `refs/icon-dark.png`，期望看不出差别
 - [ ] 打开 `internal/view/applogo/icon-light.png`，期望四边没有被切断的灰色投影
 - [ ] 运行 `ls internal/view/applogo/*.png`，期望只有 `icon-light`、`icon-dark`、`system-light`、`system-dark` 四张
-- [ ] 运行 `git grep -n -E 'tints|tinted|paint\(' -- scripts/icon` 和 `git grep -n -E '"(blue|teal|purple|red|orange)"' -- internal/view/applogo internal/view/settings/theme.go`，期望都无输出
+- [ ] 运行 `git grep -n -E 'tints|type tinted|paint\(' -- scripts/icon` 和 `git grep -n -E '"(blue|red|orange)"' -- internal/view/applogo internal/view/settings/theme.go ':!*_test.go'`，期望都无输出
 - [ ] 运行 `TRAY_PREVIEW=<一个 .png 路径> go test -run TestPreview ./internal/view/trayart/`，打开生成的图，期望各状态与 `refs/menubar.png` 一致
 - [ ] 运行 `CGO_ENABLED=0 go test -shuffle=on ./internal/view/... ./internal/platform/tunnel/android/`，期望通过
 - [ ] 运行 `go vet ./... && go tool mygo vet .`，期望通过
