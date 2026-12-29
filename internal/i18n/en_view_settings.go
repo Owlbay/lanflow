@@ -507,8 +507,8 @@ func init() {
 			"启用快捷键":                "Turn On Shortcuts",
 			"Windows 询问时，允许「专用网络」": "When Windows asks, allow “Private networks”",
 
-			"阻止代理 QUIC (HTTP/3)":                        "Block proxied QUIC (HTTP/3)",
-			"对代理的 UDP 443 流量返回拒绝，促使浏览器立即回退到 HTTP/2 (TCP)": "Reject proxied UDP 443 so browsers fall back immediately to HTTP/2 (TCP)",
+			"阻止海外 QUIC (HTTP/3)":                                   "Block non-CN QUIC (HTTP/3)",
+			"对非中国大陆及非局域网的 UDP 443 流量返回拒绝，促使浏览器立即回退到 HTTP/2 (TCP)": "Reject non-CN and non-LAN UDP 443 so browsers fall back immediately to HTTP/2 (TCP)",
 			"保留 SSH 与活跃长连接":                             "Keep SSH and active long connections",
 			"切换节点时保留 SSH、RDP、VNC 及高速非网页长连接":             "Keep SSH, RDP, VNC, and high-throughput non-web flows alive on switch",
 			"以下设置整体替换订阅中的嗅探设置":                          "These settings replace the subscription’s sniffer settings",

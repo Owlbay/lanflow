@@ -234,6 +234,7 @@ func inputsOf(in profile.Input, set model.Settings) map[string]string {
 	adv := in.Advanced
 	adv.Authentication = nil
 	adv.PACMode, adv.PACDirectCN, adv.PACPort = false, false, 0 // not for the core
+	adv.KeepLongConnsOnSwitch = false                          // app-only preference (disconnectGroup)
 	mg := in.Managed
 	mg.TUN, mg.ProbePort = false, 0
 	geo := set.Geo              // in has it by way of the download mirror, which nothing reloads for

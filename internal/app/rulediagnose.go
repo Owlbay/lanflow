@@ -33,7 +33,7 @@ func AnalyzeCustomRules(rules []model.CustomRule) []model.CustomRuleIssue {
 				})
 				break
 			}
-			if ruleCovers(ri, rj) {
+			if strictlyCovers(ri, rj) {
 				issues = append(issues, model.CustomRuleIssue{
 					RuleID:     rules[j].ID,
 					Index:      j,
@@ -55,13 +55,15 @@ func SortAndDedupeCustomRules(rules []model.CustomRule) []model.CustomRule {
 	if len(rules) <= 1 {
 		return slices.Clone(rules)
 	}
-	// Step 1: drop exact duplicate matchers (same normalized type+payload).
+	// Step 1: drop exact duplicate rules (same normalized type, payload, and
+	// target), keeping the first occurrence. Rules with identical matchers but
+	// different targets are kept so fallback targets stay intact.
 	seen := make(map[string]bool, len(rules))
 	out := make([]model.CustomRule, 0, len(rules))
 	norm := make([]model.CustomRule, 0, len(rules))
 	for _, r := range rules {
 		nr := normRuleForDiag(r)
-		key := nr.Type + "\x00" + nr.Payload
+		key := nr.Type + "\x00" + nr.Payload + "\x00" + nr.Target
 		if nr.Type != "" && nr.Payload != "" && seen[key] {
 			continue
 		}
@@ -117,7 +119,10 @@ func normRuleForDiag(r model.CustomRule) model.CustomRule {
 	t := strings.ToUpper(strings.TrimSpace(r.Type))
 	p := strings.TrimSpace(r.Payload)
 	if t == "DOMAIN" || t == "DOMAIN-SUFFIX" || t == "DOMAIN-KEYWORD" {
-		p = strings.ToLower(strings.TrimSuffix(p, "."))
+		p = strings.ToLower(p)
+	}
+	if t == "DOMAIN" || t == "DOMAIN-SUFFIX" {
+		p = strings.TrimSuffix(p, ".")
 	}
 	if t == "DOMAIN-SUFFIX" {
 		p = strings.TrimLeft(p, ".")

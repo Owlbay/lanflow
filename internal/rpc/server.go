@@ -453,7 +453,7 @@ func (ss *session) enqueueBytes(wire []byte, topic string, wait bool) *outMsg {
 	}
 	ss.queue = append(ss.queue, om)
 	ss.qbytes += len(om.b)
-	over := len(ss.queue) > maxQueued || ss.qbytes > maxQueuedBytes
+	over := len(ss.queue) > maxQueued || (len(ss.queue) > 1 && ss.qbytes > maxQueuedBytes)
 	ss.qmu.Unlock()
 	if over {
 		log.Printf("lanflow: local api: %s does not read its messages: connection closed", ss.label())

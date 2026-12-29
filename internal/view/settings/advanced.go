@@ -285,7 +285,7 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 			p.boundSwitchRow(c, "adv-ipv6", "IPv6", "", &f.ipv6, false)
 			p.boundSwitchRow(c, "adv-unified", i18n.T("统一延迟"), i18n.T("测速结果扣除握手时间，不同协议的节点更可比"), &f.unifiedDelay, false)
 			p.boundSwitchRow(c, "adv-tcpc", i18n.T("TCP 并发"), i18n.T("同时连接多个地址，用最快的"), &f.tcpConcurrent, false)
-			p.boundSwitchRow(c, "adv-block-quic", i18n.T("阻止代理 QUIC (HTTP/3)"), i18n.T("对代理的 UDP 443 流量返回拒绝，促使浏览器立即回退到 HTTP/2 (TCP)"), &f.blockQUIC, false)
+			p.boundSwitchRow(c, "adv-block-quic", i18n.T("阻止海外 QUIC (HTTP/3)"), i18n.T("对非中国大陆及非局域网的 UDP 443 流量返回拒绝，促使浏览器立即回退到 HTTP/2 (TCP)"), &f.blockQUIC, false)
 			p.boundSwitchRow(c, "adv-keep-long", i18n.T("保留 SSH 与活跃长连接"), i18n.T("切换节点时保留 SSH、RDP、VNC 及高速非网页长连接"), &f.keepLongConns, false)
 			if !android {
 				def := i18n.T("默认（总是）") // profile.defaultFindProcess

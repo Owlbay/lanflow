@@ -81,9 +81,9 @@ var DefaultSnifferSkipDomains = []string{
 // of being dialed. In global mode rules are skipped and such a connection
 // goes to the proxy, which is still not a leak from this machine.
 const (
-	TUNInet6Address      = "fdfe:dcba:9876::1/126" // Mihomo's default, made explicit
-	ipv6RejectRule       = "IP-CIDR6,::/0,REJECT,no-resolve"
-	blockProxiedQUICRule = "AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,cn))),(NOT,((GEOIP,CN,no-resolve))),(NOT,((GEOIP,LAN,no-resolve)))),REJECT"
+	TUNInet6Address    = "fdfe:dcba:9876::1/126" // Mihomo's default, made explicit
+	ipv6RejectRule     = "IP-CIDR6,::/0,REJECT,no-resolve"
+	blockNonCNQUICRule = "AND,((NETWORK,UDP),(DST-PORT,443),(NOT,((GEOSITE,cn))),(NOT,((GEOIP,CN,no-resolve))),(NOT,((GEOIP,LAN,no-resolve)))),REJECT"
 )
 
 // composer carries the document being built and the layer attribution.
@@ -633,7 +633,7 @@ func compose(in Input) (Output, error) {
 
 	if in.Advanced.BlockQUIC {
 		rs := c.seq("rules")
-		rs.Content = append([]*yaml.Node{c.mark(strNode(blockProxiedQUICRule))}, rs.Content...)
+		rs.Content = append([]*yaml.Node{c.mark(strNode(blockNonCNQUICRule))}, rs.Content...)
 	}
 
 	c.layer = layerManualNodes

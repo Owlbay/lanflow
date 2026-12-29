@@ -160,7 +160,7 @@ var searchSections = []searchSection{
 		{label: "允许局域网连接", keywords: "allow-lan lan", on: desktopOnly},
 		{label: "不走代理的地址", keywords: "bypass skip-proxy", on: desktopOnly},
 		{label: "实测节点出口位置", keywords: "exit probe"},
-		{label: "阻止代理 QUIC (HTTP/3)", keywords: "quic http3 udp 443"},
+		{label: "阻止海外 QUIC (HTTP/3)", keywords: "quic http3 udp 443"},
 	}, everywhere},
 	{tabProxy, "延迟测试", []searchRow{
 		{label: "测速地址", keywords: "delay url latency"},
@@ -277,7 +277,7 @@ var searchSections = []searchSection{
 		{label: "IPv6", keywords: "ipv6 aaaa"},
 		{label: "统一延迟", keywords: "unified-delay"},
 		{label: "TCP 并发", keywords: "tcp-concurrent"},
-		{label: "阻止代理 QUIC (HTTP/3)", keywords: "quic http3 udp 443"},
+		{label: "阻止海外 QUIC (HTTP/3)", keywords: "quic http3 udp 443"},
 		{label: "保留 SSH 与活跃长连接", keywords: "ssh rdp vnc keep long connections switch"},
 		{label: "进程匹配", keywords: "find-process-mode", on: notAndroid},
 		{label: "禁用 TCP 保活", keywords: "disable-keep-alive"},

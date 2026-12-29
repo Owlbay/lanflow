@@ -31,8 +31,8 @@ func TestComposeBlockQUICAndCustomIPCIDR(t *testing.T) {
 	if rules[0] != "IP-CIDR,198.51.100.0/24,DIRECT,no-resolve" {
 		t.Errorf("rules[0] = %v, want IP-CIDR with no-resolve", rules[0])
 	}
-	if rules[1] != blockProxiedQUICRule {
-		t.Errorf("rules[1] = %v, want %s", rules[1], blockProxiedQUICRule)
+	if rules[1] != blockNonCNQUICRule {
+		t.Errorf("rules[1] = %v, want %s", rules[1], blockNonCNQUICRule)
 	}
 }
 

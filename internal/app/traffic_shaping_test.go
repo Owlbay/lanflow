@@ -66,12 +66,15 @@ func TestPassiveHealthDetector(t *testing.T) {
 		t.Fatalf("got %v, want [node-a]", got)
 	}
 
-	// Within 60s cooldown, another burst does not re-trigger.
+	// Within 60s cooldown, another burst does not re-trigger and does not grow fails slice.
 	for i := range 5 {
 		at := at4.Add(time.Duration(i+1) * time.Second)
 		if got := p.observe([]model.Connection{makeConn(at.Add(-time.Second), at, "node-a", 0, 0)}, at); len(got) != 0 {
 			t.Fatalf("re-triggered during cooldown: %v", got)
 		}
+	}
+	if n := len(p.nodes["node-a"].fails); n != 0 {
+		t.Fatalf("expected cooldown to skip accumulating failure history, got %d entries", n)
 	}
 
 	// After cooldown, a new burst triggers again.
@@ -135,6 +138,53 @@ func TestAnalyzeAndOptimizeCustomRules(t *testing.T) {
 	}
 	if after := AnalyzeCustomRules(opt); len(after) != 0 {
 		t.Fatalf("expected 0 issues after optimize, got %+v", after)
+	}
+
+	// Preserve literal trailing dots in DOMAIN-KEYWORD and preserve distinct targets.
+	distinct := []model.CustomRule{
+		{ID: "k1", Type: "DOMAIN-KEYWORD", Payload: "api.", Target: "DIRECT"},
+		{ID: "k2", Type: "DOMAIN-KEYWORD", Payload: "api", Target: "REJECT"},
+		{ID: "d1", Type: "DOMAIN", Payload: "same.example.com", Target: "DIRECT"},
+		{ID: "d2", Type: "DOMAIN", Payload: "same.example.com", Target: "PROXY"},
+	}
+	gotDistinct := SortAndDedupeCustomRules(distinct)
+	if len(gotDistinct) != 4 {
+		t.Fatalf("expected distinct keyword dots and distinct targets to be preserved, got %+v", gotDistinct)
+	}
+	if issues := AnalyzeCustomRules(distinct); len(issues) != 0 {
+		t.Fatalf("expected 0 actionable issues for distinct dots/targets, got %+v", issues)
+	}
+}
+
+func TestRecordPassiveDelayPreservesUserTesting(t *testing.T) {
+	h := newHarness(t, nil)
+	h.s.mu.Lock()
+	h.s.state.rawProxy = map[string]controller.Proxy{
+		"node-a": {Name: "node-a", History: []controller.DelayHistory{{Delay: 50}}},
+	}
+	h.s.state.testing["node-a"] = true
+	h.s.mu.Unlock()
+
+	h.s.recordPassiveDelay("node-a", 0)
+
+	h.s.mu.RLock()
+	stillTesting := h.s.state.testing["node-a"]
+	histLen := len(h.s.state.rawProxy["node-a"].History)
+	h.s.mu.RUnlock()
+	if !stillTesting {
+		t.Fatal("recordPassiveDelay cleared active user testing flag")
+	}
+	if histLen != 1 {
+		t.Fatalf("recordPassiveDelay overwrote history during active user test: len=%d", histLen)
+	}
+}
+
+func TestKeepLongConnsOnSwitchSkipsReload(t *testing.T) {
+	old := defaultSettings().Advanced
+	next := old
+	next.KeepLongConnsOnSwitch = !old.KeepLongConnsOnSwitch
+	if advancedNeedsReload(old, next) {
+		t.Fatal("KeepLongConnsOnSwitch should not trigger a core reload")
 	}
 }
 

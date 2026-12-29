@@ -4,6 +4,7 @@ import (
 	"sync"
 	"time"
 
+	"lanflow/internal/controller"
 	"lanflow/internal/model"
 )
 
@@ -87,6 +88,9 @@ func (p *passiveHealth) recordLockedFree(node string, now time.Time) bool {
 		st = &passiveNodeState{}
 		p.nodes[node] = st
 	}
+	if !st.lastHealed.IsZero() && now.Sub(st.lastHealed) < passiveCooldown {
+		return false
+	}
 	cutoff := now.Add(-passiveFailWindow)
 	kept := st.fails[:0]
 	for _, t := range st.fails {
@@ -95,15 +99,40 @@ func (p *passiveHealth) recordLockedFree(node string, now time.Time) bool {
 		}
 	}
 	st.fails = append(kept, now)
-	if len(st.fails) < passiveFailThreshold {
-		return false
+	if len(st.fails) > passiveFailThreshold {
+		copy(st.fails, st.fails[len(st.fails)-passiveFailThreshold:])
+		st.fails = st.fails[:passiveFailThreshold]
 	}
-	if !st.lastHealed.IsZero() && now.Sub(st.lastHealed) < passiveCooldown {
+	if len(st.fails) < passiveFailThreshold {
 		return false
 	}
 	st.fails = st.fails[:0]
 	st.lastHealed = now
 	return true
+}
+
+// recordPassiveDelay records a background passive-health probe result without
+// clearing or overwriting an active user-initiated delay test.
+func (s *Service) recordPassiveDelay(name string, delay int) {
+	s.mu.Lock()
+	if s.state.testing[name] {
+		s.mu.Unlock()
+		return
+	}
+	if p, ok := s.state.rawProxy[name]; ok {
+		const maxHistory = 8
+		p.History = append(p.History, controller.DelayHistory{Time: s.d.now(), Delay: delay})
+		if len(p.History) > maxHistory {
+			p.History = append([]controller.DelayHistory(nil), p.History[len(p.History)-maxHistory:]...)
+		}
+		s.state.rawProxy[name] = p
+	}
+	pending := s.state.snapPending
+	s.state.snapPending = true
+	s.mu.Unlock()
+	if !pending {
+		s.afterFunc(coalesceWindow, s.flushSnapshot)
+	}
 }
 
 func isBuiltinPolicy(name string) bool {
@@ -122,17 +151,23 @@ func (s *Service) healStalledNode(node string) {
 	if !s.autoDelay.enabled.Load() || !s.running() || s.rootCtx.Err() != nil {
 		return
 	}
+	s.mu.RLock()
+	userTesting := s.state.testing[node]
+	s.mu.RUnlock()
+	if userTesting {
+		return
+	}
 	delayURL, delayTimeout := s.delayParams()
 	ctx, cancel := s.ctrlCtx(s.rootCtx, delayTimeout+5*time.Second)
 	d, err := s.d.ctrl.ProxyDelay(ctx, node, delayURL, delayTimeout)
 	cancel()
 	if err == nil && d > 0 {
-		s.finishDelay(node, d)
+		s.recordPassiveDelay(node, d)
 		return
 	}
 
 	s.alog.Warnf("passive health: node %q failed stall check, triggering group re-probe", node)
-	s.finishDelay(node, 0)
+	s.recordPassiveDelay(node, 0)
 
 	var autoGroups []string
 	var candidates []string
@@ -151,7 +186,7 @@ func (s *Service) healStalledNode(node string) {
 				if len(candidates) >= passiveMaxCandidates {
 					break
 				}
-				if seenCand[m] || isBuiltinPolicy(m) {
+				if seenCand[m] || isBuiltinPolicy(m) || s.state.testing[m] {
 					continue
 				}
 				seenCand[m] = true
@@ -188,7 +223,7 @@ func (s *Service) healStalledNode(node string) {
 				if cerr != nil || cd <= 0 {
 					cd = 0
 				}
-				s.finishDelay(name, cd)
+				s.recordPassiveDelay(name, cd)
 			}(cand)
 		}
 		wg.Wait()
