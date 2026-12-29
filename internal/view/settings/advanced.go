@@ -283,7 +283,11 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 			p.boundSwitchRow(c, "adv-unified", i18n.T("统一延迟"), i18n.T("测速结果扣除握手时间，不同协议的节点更可比"), &f.unifiedDelay, false)
 			p.boundSwitchRow(c, "adv-tcpc", i18n.T("TCP 并发"), i18n.T("同时连接多个地址，用最快的"), &f.tcpConcurrent, false)
 			if !android {
-				fpOpts := []string{i18n.T("默认"), i18n.T("关闭|开关"), i18n.T("严格"), i18n.T("总是")}
+				def := i18n.T("默认（总是）") // profile.defaultFindProcess
+				if e.Mobile {
+					def = i18n.T("默认")
+				}
+				fpOpts := []string{def, i18n.T("关闭|开关"), i18n.T("严格"), i18n.T("总是")}
 				fpVals := []string{"", "off", "strict", "always"}
 				p.selectRow(c, i18n.T("进程匹配"), i18n.T("供进程规则和连接页使用；关闭可省资源"), mapName(f.findProcess, fpVals, fpOpts), fpOpts, func(v string) {
 					f.findProcess = mapValue(v, fpOpts, fpVals)

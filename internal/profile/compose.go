@@ -81,9 +81,16 @@ type composer struct {
 	// customNodes are the nodes addCustomRules made, one per custom rule
 	// in order.
 	customNodes []*yaml.Node
+	// findProcessOverridden: an override wrote find-process-mode, so the
+	// default leaves it (applyAdvanced). Not read from keySrc, which has no
+	// scripts with SkipLines and goes by names the user may choose.
+	findProcessOverridden bool
 }
 
 func (c *composer) touched(key string, replaced bool) {
+	if key == findProcessKey {
+		c.findProcessOverridden = true
+	}
 	if replaced || c.keySrc[key] == "" {
 		c.keySrc[key] = c.layer
 	}
@@ -185,6 +192,11 @@ func (c *composer) applyScriptLayer(l Layer) error {
 		restoreOrder(c.root, before)
 	}
 	c.restoreAttribution(a, l.Name)
+	if v := mapGet(c.root, findProcessKey); v != nil {
+		if was := mapGet(before, findProcessKey); was == nil || fingerprint(was) != fingerprint(v) {
+			c.findProcessOverridden = true
+		}
+	}
 	return nil
 }
 

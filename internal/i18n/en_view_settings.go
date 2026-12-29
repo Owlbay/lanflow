@@ -5,9 +5,10 @@ func init() {
 	registerEN(func() map[string]string {
 		return map[string]string{
 			// internal/view/settings/advanced.go
-			"默认": "Default",
-			"严格": "Strict",
-			"总是": "Always",
+			"默认":     "Default",
+			"严格":     "Strict",
+			"总是":     "Always",
+			"默认（总是）": "Default (always)",
 			"%s须为 1–65535 之间的数字，或留空":              "%s must be a number from 1 to 65535, or empty",
 			"%s不能与代理端口 %d 相同":                     "%s cannot equal the proxy port %d",
 			"%s须为 %d–%d 之间的数字，或留空":                "%s must be a number from %d to %d, or empty",

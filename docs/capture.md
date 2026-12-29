@@ -270,7 +270,7 @@ Lanflow 自身的订阅更新、内核下载不经 Mihomo，不受影响。
 - **窄窗口**：列表依次隐藏耗时、大小、时间、程序，被截断的文字悬停可看全文。打开详情后列表让出宽度，按同样的顺序再隐藏；详情的左边缘可拖动，也可放大到整页。
 - **手机**：列表每条两行，详情和选择范围都是推入页，见 [phone-ui.md](phone-ui.md)。安卓没有抓包页。
 - **暂停记录**：页头「暂停 / 继续」（`CaptureSettings.NoRecord`，`SetCaptureRecording`，写级）。暂停时抓包页不再订阅连接流（页面实现 `Wants` 门控，见 `internal/view/shell.go` `topicGate`），服务不再轮询 agent，agent 对新连接只做回环检查后原样转发（不终止 TLS、不查进程、不存记录）；解密开关与规则不变，继续后立即恢复。
-- **程序列**：记录的程序名来自内核 `/connections` 元数据。Mihomo 默认 `find-process-mode: strict` 只在规则需要时才查进程，纯域名选择的记录因此没有程序名；解密开启期间 compose 把未设置或 `strict` 改为 `always`（`captureFindProcess`），用户显式设为 `off` 时保持并在页面提示。
+- **程序列**：记录的程序名来自内核 `/connections` 元数据。`find-process-mode: strict` 只在规则需要时才查进程，纯域名选择的记录因此没有程序名。电脑端默认已是 `always`（见 [advanced.md](advanced.md)）；用户设为 `strict` 时，解密开启期间 compose 改为 `always`（`captureFindProcess`）；设为 `off` 时保持并在页面提示。
 
 ### 7.3 脱敏
 

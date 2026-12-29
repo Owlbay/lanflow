@@ -1,6 +1,7 @@
 package profile
 
 import (
+	"runtime"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -8,9 +9,26 @@ import (
 	"lanflow/internal/model"
 )
 
+const findProcessKey = "find-process-mode"
+
+// defaultFindProcess is the find-process-mode where the user chose none, ""
+// for what the config has. On a computer the connections page and the
+// statistics name the program of every connection, which Mihomo's own
+// default (strict) only looks up when a rule asks for it. Phones do not let
+// an app look up the others' processes (tunnel.fdConfig, stage.go).
+func defaultFindProcess(goos string) string {
+	switch goos {
+	case "android", "ios":
+		return ""
+	}
+	return "always"
+}
+
 // applyAdvanced writes the 高级 options (model.AdvancedSettings) in the
 // Lanflow layer: only fields that are set are emitted, so a zero value
-// leaves the core on Mihomo's default or Lanflow's usual value. It runs
+// leaves the core on Mihomo's default or Lanflow's usual value; only
+// find-process-mode has a default of its own, which replaces the
+// subscription's value but not an override's. It runs
 // after the managed fields (so it may override the TUN defaults) and
 // before the aTrust layer (so route-exclude-address merges with it). The
 // inbound ports are set by applyAdvancedPorts after the subscription's
@@ -40,7 +58,9 @@ func applyAdvanced(c *composer, a model.AdvancedSettings) {
 		c.set("tcp-concurrent", boolNode(true))
 	}
 	if a.FindProcessMode != "" {
-		c.set("find-process-mode", strNode(a.FindProcessMode))
+		c.set(findProcessKey, strNode(a.FindProcessMode))
+	} else if v := defaultFindProcess(runtime.GOOS); v != "" && (!c.findProcessOverridden || mapGet(c.root, findProcessKey) == nil) {
+		c.set(findProcessKey, strNode(v))
 	}
 	if a.KeepAliveInterval > 0 {
 		c.set("keep-alive-interval", intNode(a.KeepAliveInterval))

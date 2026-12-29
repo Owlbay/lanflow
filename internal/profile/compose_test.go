@@ -126,7 +126,7 @@ func TestComposeStripsAndManages(t *testing.T) {
 	}
 	// Key order: subscription keys first, Lanflow keys appended.
 	keys := topKeys(t, out.YAML)
-	if keys[0] != "mixed-port" || keys[len(keys)-1] != "tun" {
+	if keys[0] != "mixed-port" || keys[len(keys)-2] != "tun" || keys[len(keys)-1] != "find-process-mode" {
 		t.Errorf("unexpected key order: %v", keys)
 	}
 }
