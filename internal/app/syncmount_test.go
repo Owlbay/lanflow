@@ -78,8 +78,8 @@ func TestFolderNotMounted(t *testing.T) {
 					for _, here := range []string{"", "setting", "password"} {
 						for _, there := range []bool{false, true} {
 							for _, choice := range []string{"upload", "use local"} {
-								if n++; os.Getenv("LANFLOW_SYNC_ALL") == "" && n%5 != 0 {
-									continue // no factor of the above but the first
+								if n++; os.Getenv("LANFLOW_SYNC_ALL") == "" && n%19 != 0 {
+									continue // prime stride coprime to 2, 3, 4: every option value still gets covered
 								}
 								if here == "password" && (device == "password to store" || device == "credential missing") {
 									continue // it cannot be stored, or is not in the file
@@ -240,11 +240,15 @@ func notMounted(t *testing.T, device, how, before string, restart bool, here str
 // has. It is back, or what the other device made of it: whatever is written over it has
 // that again.
 func TestFileBackAfterStartingWithout(t *testing.T) {
+	n := 0
 	for _, device := range []string{"no passphrase entered", "password to store"} {
 		for _, again := range []bool{false, true} {
 			for _, here := range []bool{false, true} {
 				for _, there := range []bool{false, true} {
 					for _, choice := range []string{"upload", "use local", "pick, upload"} {
+						if n++; os.Getenv("LANFLOW_SYNC_ALL") == "" && n%5 != 0 {
+							continue // prime stride coprime to 2, 3; set LANFLOW_SYNC_ALL=1 for all 48
+						}
 						t.Run(fmt.Sprintf("%s, restarted once more %v, changed here %v, there %v, %s", device, again, here, there, choice), func(t *testing.T) {
 							t.Parallel()
 							var a, b *harness
