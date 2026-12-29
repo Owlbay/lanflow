@@ -12,7 +12,7 @@ import (
 )
 
 func TestIdentifierMatchesManifest(t *testing.T) {
-	data, err := os.ReadFile("mygo.json")
+	data, err := os.ReadFile("../../mygo.json")
 	if err != nil {
 		t.Fatal(err)
 	}

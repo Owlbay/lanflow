@@ -100,7 +100,7 @@ jobs:
             grep -qF "$ref" THIRD-PARTY-NOTICES.md || { echo "THIRD-PARTY-NOTICES.md does not mention ${ref}" >&2; ok=0; }
           done
           for goos in darwin windows linux; do
-            GOOS="$goos" go list -deps -f '{{with .Module}}{{if .Version}}{{.Path}}{{end}}{{end}}' . ./cmd/lanflow-helper
+            GOOS="$goos" go list -deps -f '{{with .Module}}{{if .Version}}{{.Path}}{{end}}{{end}}' ./cmd/lanflow ./cmd/lanflow-helper
           done | sort -u > "${RUNNER_TEMP}/modules.txt"
           [ -s "${RUNNER_TEMP}/modules.txt" ]
           while read -r mod; do

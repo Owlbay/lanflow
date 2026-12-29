@@ -14,7 +14,7 @@ import (
 // one MyGo's installer makes, named after the app, which its uninstaller
 // deletes; and the installer registers the scheme a click comes by.
 func TestShortcutIsTheInstallers(t *testing.T) {
-	data, err := os.ReadFile("mygo.json")
+	data, err := os.ReadFile("../../mygo.json")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -172,9 +172,9 @@ func sourceLiterals(t *testing.T) []literal {
 			t.Fatal(err)
 		}
 	}
-	mains, err := filepath.Glob(filepath.Join(root, "*.go"))
-	if err != nil {
-		t.Fatal(err)
+	mains, err := filepath.Glob(filepath.Join(root, "cmd", "lanflow", "*.go"))
+	if err != nil || len(mains) == 0 {
+		t.Fatalf("no sources in cmd/lanflow: %v", err)
 	}
 	for _, f := range mains {
 		if !strings.HasSuffix(f, "_test.go") {
