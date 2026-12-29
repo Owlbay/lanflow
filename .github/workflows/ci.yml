@@ -233,14 +233,17 @@ jobs:
   # Race detection covers all core/backend packages (including internal/app) on
   # Linux plus a dedicated pass over UI tests that spawn background goroutines;
   # pure single-threaded UI layout/rendering tests run without -race to avoid
-  # 10-25x software rasterizer overhead.
+  # 10-25x software rasterizer overhead. macOS adds it only for the packages
+  # with files of their own for macOS or Linux (-same linux): the others are
+  # the same code that Linux already runs with it, and building them a second
+  # time for the detector held up the slowest job.
   test:
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, cgo: "1", test_flags: "-plain lanflow/internal/view,lanflow/internal/app -race -shuffle=on" }
+          - { os: macos-15, cgo: "1", test_flags: "-plain lanflow/internal/view,lanflow/internal/app -same linux -race -shuffle=on" }
           - { os: windows-2022, cgo: "0", test_flags: "-shuffle=on" }
           - { os: ubuntu-24.04, cgo: "1", test_flags: "-plain lanflow/internal/view -race -shuffle=on" }
     runs-on: ${{ matrix.os }}
