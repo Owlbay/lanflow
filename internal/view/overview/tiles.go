@@ -347,7 +347,6 @@ func (p *Page) proxyCard(c *ui.Context, st model.Status) {
 // helper.
 func (p *Page) tunCard(c *ui.Context, st model.Status) {
 	note := p.e.TUNNote(i18n.T("接管全部流量"), p.failed)
-	none := !st.TUNAvailable && env.NoTUNHelper(p.e)
 	on := st.TUN
 	if st.Core != model.CoreRunning { // it comes up with the core
 		on = st.TUNAvailable && p.e.API.Settings().TUN
@@ -358,7 +357,7 @@ func (p *Page) tunCard(c *ui.Context, st model.Status) {
 	}
 	p.switchCard(c, switchTile{
 		key: "tun", title: i18n.T("TUN 模式"), label: i18n.T("TUN 模式开关"), note: note.Text, helper: &note, state: way,
-		on: on, disabled: busy || busyCore(st) || none && !on || note.Restricted, set: func(on bool) { env.SetTUN(p.e, on, p.failed) },
+		on: on, disabled: busy || busyCore(st) || note.Restricted, set: func(on bool) { env.SetTUN(p.e, on, p.failed) },
 	})
 }
 

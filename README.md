@@ -51,7 +51,7 @@
 | --- | --- | --- | --- | --- |
 | macOS | 12 及以上 | Apple 芯片选 `arm64.dmg`，Intel 选 `amd64.dmg` | 系统代理、TUN | TUN 在虚拟机中实测过 |
 | Windows | 10 / 11，64 位 | `lanflow-setup-<版本>-amd64.exe` | 系统代理、TUN | 只有自动测试，未在真实桌面上人工验证 |
-| Linux | x64 / arm64 | `.deb`、`.rpm` 或安装脚本 | 仅 GNOME 系统代理，不支持 TUN | 未在真实桌面上运行过 |
+| Linux | x64 / arm64 | `.deb`、`.rpm` 或安装脚本 | 系统代理（GNOME）、TUN（systemd + polkit） | 未在真实桌面上完整验证 |
 | Android | 10 及以上，arm64 | `android-arm64.apk` | 系统 VPN | 主要在模拟器上验证 |
 
 iPhone 和 iPad 版没有提供安装包，需要[自行构建](docs/phone-ios.md)。其他未完成或未验证的部分见[已知限制](docs/limitations.md)。

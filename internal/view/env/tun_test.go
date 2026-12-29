@@ -195,3 +195,22 @@ func TestTUNMissing(t *testing.T) {
 		t.Errorf("installed: %+v", st)
 	}
 }
+
+// Linux desktop uses the privileged helper like macOS and Windows.
+func TestLinuxTUNInstallsHelper(t *testing.T) {
+	w := tunWindow(false)
+	w.Env.Mac, w.Env.Linux = false, true
+	if n := w.TUNNote("idle", nil); n.Text != "首次开启需安装权限组件" {
+		t.Fatalf("TUNNote on Linux = %+v", n)
+	}
+	var told []error
+	env.SetTUN(w.Env, true, func(err error) { told = append(told, err) })
+	if !slices.Equal(w.asked, []string{installAsked}) {
+		t.Fatalf("asked = %q", w.asked)
+	}
+	w.agree()
+	wantCalls(t, w, "agreed on Linux", "request helper")
+	if !w.api.Status().TUN || len(told) != 1 || told[0] != nil {
+		t.Fatalf("TUN = %v, told = %v", w.api.Status().TUN, told)
+	}
+}

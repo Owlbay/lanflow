@@ -339,13 +339,13 @@ func TestTrayPanelRechecksPermissions(t *testing.T) {
 	waitUntil(t, func() bool { return slices.Contains(a.Calls(), "recheck") })
 }
 
-// TestTrayPanelPlatforms: Linux has no TUN, and the system proxy the whole row;
-// the shortcuts are those of the system (specs/tray-panel §5).
+// TestTrayPanelPlatforms: desktop platforms all show TUN beside the system
+// proxy, and the shortcuts match the platform (specs/tray-panel §5).
 func TestTrayPanelPlatforms(t *testing.T) {
 	for _, tc := range []struct {
 		os, quit, open string
 		tun            bool
-	}{{"", "⌘Q", "⌘O", true}, {"windows", "Ctrl+Q", "Ctrl+O", true}, {"linux", "Ctrl+Q", "Ctrl+O", false}} {
+	}{{"", "⌘Q", "⌘O", true}, {"windows", "Ctrl+Q", "Ctrl+O", true}, {"linux", "Ctrl+Q", "Ctrl+O", true}} {
 		_, _, tt := newTrayState(t, newTrayAPI(t), tc.os)
 		if _, ok := tt.AccessByRole(ui.RoleSwitch, "TUN 模式"); ok != tc.tun || tt.HasText("TUN") != tc.tun {
 			t.Errorf("%q: TUN is there: %v, %q", tc.os, ok, tt.Texts())

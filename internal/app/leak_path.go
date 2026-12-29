@@ -223,6 +223,8 @@ func (s *Service) leakRuntime() leakRuntime {
 			rt.device = profile.TUNDevice
 		case "windows":
 			rt.device = profile.WindowsTUNDevice
+		case "linux":
+			rt.device = profile.LinuxTUNDevice
 		default:
 			rt.device = "Meta" // Mihomo's own default
 		}

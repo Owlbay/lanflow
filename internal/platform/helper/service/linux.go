@@ -50,6 +50,7 @@ type linuxInstaller struct {
 	self       func() (string, error)
 	systemctl  func(ctx context.Context, args ...string) error
 	chown      func(path string, uid, gid int) error
+	labelExec  func(ctx context.Context, path string) error
 	waitSocket func(ctx context.Context, d time.Duration) error
 }
 
@@ -72,6 +73,7 @@ func systemInstaller() *linuxInstaller {
 		},
 		systemctl:  systemctl,
 		chown:      os.Chown,
+		labelExec:  labelSELinuxExec,
 		waitSocket: waitForSocket,
 	}
 }
@@ -123,6 +125,14 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 		files.add(tmp, dst)
 		return in.chown(tmp, 0, 0)
 	}
+	label := func(path, name string) {
+		if in.labelExec == nil {
+			return
+		}
+		if lerr := in.labelExec(ctx, path); lerr != nil {
+			logf("selinux label %s: %v", name, lerr)
+		}
+	}
 	if self != in.helperBin {
 		logf("copy %s -> %s", self, in.helperBin)
 		tmp, _, err := stageFile(self, in.helperDir, 0o755, "")
@@ -132,6 +142,9 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 		if err := stage(tmp, in.helperBin); err != nil {
 			return err
 		}
+		label(tmp, in.helperBin)
+	} else {
+		label(in.helperBin, in.helperBin)
 	}
 	src := filepath.Clean(o.CoreBin)
 	logf("copy %s -> %s (sha256 %s)", src, in.coreBin, o.CoreSHA256)
@@ -142,6 +155,7 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 	if err := stage(tmp, in.coreBin); err != nil {
 		return err
 	}
+	label(tmp, in.coreBin)
 	cfg, err := encodeConfig(Config{
 		Version:       ConfigVersion,
 		Core:          in.coreBin,
@@ -232,7 +246,19 @@ func Register(_ context.Context, o InstallOptions, keep string, logf Logf) error
 }
 
 func (in *linuxInstaller) registry() registry {
-	return registry{configPath: in.configPath, coreBin: in.coreBin, own: func(p string) error { return in.chown(p, 0, 0) }}
+	return registry{
+		configPath: in.configPath,
+		coreBin:    in.coreBin,
+		own: func(p string) error {
+			if err := in.chown(p, 0, 0); err != nil {
+				return err
+			}
+			if filepath.Dir(p) == filepath.Dir(in.coreBin) && in.labelExec != nil {
+				_ = in.labelExec(context.Background(), p)
+			}
+			return nil
+		},
+	}
 }
 
 func (in *linuxInstaller) register(o InstallOptions, keep string, logf Logf) error {
@@ -272,7 +298,7 @@ func Uninstall(ctx context.Context, logf Logf) error {
 func systemdUnit(helperBin string) string {
 	return `[Unit]
 Description=Lanflow Privileged TUN Helper
-After=network-online.target
+After=network-online.target nftables.service iptables.service
 Wants=network-online.target
 
 [Service]
@@ -282,7 +308,6 @@ Restart=on-failure
 RestartSec=2
 LimitNOFILE=65536
 ProtectSystem=full
-ProtectKernelModules=yes
 ProtectControlGroups=yes
 RestrictRealtime=yes
 LockPersonality=yes
@@ -290,6 +315,25 @@ LockPersonality=yes
 [Install]
 WantedBy=multi-user.target
 `
+}
+
+// labelSELinuxExec labels an installed executable with SELinux type bin_t so
+// systemd (init_t) can execute it under Enforcing policy on distributions such
+// as Fedora/RHEL where /usr/local/libexec defaults to usr_t. It is a no-op
+// when SELinux is not enabled or chcon is unavailable.
+func labelSELinuxExec(ctx context.Context, path string) error {
+	if _, err := os.Stat("/sys/fs/selinux/enforce"); err != nil {
+		return nil
+	}
+	chcon, err := exec.LookPath("chcon")
+	if err != nil {
+		return nil
+	}
+	out, err := exec.CommandContext(ctx, chcon, "-t", "bin_t", path).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("chcon -t bin_t %s: %v: %s", path, err, strings.TrimSpace(string(out)))
+	}
+	return nil
 }
 
 func systemctl(ctx context.Context, args ...string) error {

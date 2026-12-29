@@ -124,9 +124,6 @@ func (p *Page) tunRow(c *ui.Context, st model.Status) {
 	if n.Tone == env.PermissionWarn && p.e.TUNMissing() {
 		n.Tone, n.Text = env.PermissionMuted, idle // the banner says it
 	}
-	if env.NoTUNHelper(p.e) && !st.TUNAvailable {
-		n.Text = i18n.T("Linux 版暂不支持 TUN 模式，将在后续版本提供；请先使用系统代理")
-	}
 	state, busy := p.e.TUNTurning()
 	turning := state != env.SwitchOff && !n.Waiting
 	if turning {

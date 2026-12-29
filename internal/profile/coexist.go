@@ -18,6 +18,11 @@ const TUNDevice = "utun1700"
 // Windows so it does not collide with other Meta/Mihomo clients.
 const WindowsTUNDevice = "Lanflow"
 
+// LinuxTUNDevice is the interface name Lanflow gives its TUN device on Linux
+// so it does not collide with other Meta/Mihomo clients (which default to
+// "Meta").
+const LinuxTUNDevice = "Lanflow"
+
 // Coexist describes a split-tunnel VPN (Sangfor aTrust) running beside
 // Lanflow and how its traffic is kept out of Lanflow. The app works the
 // lists out from detection and the user's configuration; the zero value

@@ -27,7 +27,8 @@ sh install.sh --uninstall
 
 ## 第一期支持的功能
 
-- **托盘**：用 AppIndicator 显示。GNOME 需要 AppIndicator 扩展（Ubuntu 默认已装）。单击弹出菜单，双击打开窗口；菜单里的「打开快捷面板…」打开快捷面板（不透明底，没有 TUN 开关）。菜单里不显示快捷键。macOS 菜单栏上的流量图和文字在 Linux 上不显示。
+- **托盘**：用 AppIndicator 显示。GNOME 需要 AppIndicator 扩展（Ubuntu 默认已装）。单击弹出菜单，双击打开窗口；菜单里的「打开快捷面板…」打开快捷面板（不透明底）。菜单里不显示快捷键。macOS 菜单栏上的流量图和文字在 Linux 上不显示。
+- **TUN 模式**：通过权限组件 `lanflow-helper` 以 systemd 服务运行（`/etc/systemd/system/lanflow-helper.service`，Unix 套接字 `/var/run/lanflow-helper.sock` + `SO_PEERCRED` 校验），首次开启或卸载时用 `pkexec`（polkit）请求管理员权限；SELinux 强制模式下自动为组件和内核标记 `bin_t` 上下文。默认 TUN 网卡名为 `Lanflow`，Mihomo 默认按 `hijack` 模式通过 D-Bus 接管 `systemd-resolved` DNS 并通过策略路由拦截 53 端口查询。
 - **系统代理**：写入 GNOME 的 `org.gnome.system.proxy`，用 `gsettings`，见 `internal/platform/sysproxy/gnome.go`。GNOME、Cinnamon、Budgie、MATE 以及读这套设置的应用（GLib、Chromium、Firefox 等）都会生效。PAC 模式写入 `autoconfig-url`。GNOME 用同一个 `mode` 在「手动」和「自动」之间切换，所以手动代理和 PAC 不能同时开着：关闭系统代理时只关「手动」，关闭 PAC 时只关「自动」。开启前会记下原来的设置，关闭时还原。找不到 `gsettings` 或 GNOME 的设置项，或者 dconf 不可用（GLib 退回内存后端，写了也不会保存）时，会明确报错，不会假装成功。
 - **开机启动**：写 XDG autostart 的 `.desktop` 文件。开发构建不写。
 - **密钥环**：订阅链接和节点密码的密钥存在密钥环里。密钥环锁着时，用到时才弹解锁框。
@@ -37,9 +38,8 @@ sh install.sh --uninstall
 
 ## 还不支持的功能（第二期）
 
-- **TUN 模式**：需要权限组件以 systemd 服务的形式运行，安装时用 pkexec 请求管理员权限。Linux 上现在没有权限组件，TUN 开关不可用，界面会提示「Linux 版暂不支持」。
-- **系统 DNS**：Ubuntu 上 systemd-resolved 会把查询转给局域网 DNS。等 TUN 能用以后，需要用 `resolvectl` 或 NetworkManager 把 DNS 引到 Lanflow。
-- **网络信息**：读取网关、DNS、Wi-Fi 名称（NetworkManager），以及物理网卡绑定（`SO_BINDTODEVICE`，出口 IP 检测会用到）。
+- **系统 DNS（非 systemd-resolved 环境）**：在启用 `systemd-resolved` 的发行版上，Mihomo 会在 TUN 开启时通过 D-Bus 自动把 DNS 指到 TUN；不使用 `systemd-resolved` 且未开启严格路由时，仍需手动调整系统 DNS 或在「高级 › TUN」开启严格路由。
+- **网络信息**：读取 Wi-Fi 名称（NetworkManager），以及物理网卡绑定（`SO_BINDTODEVICE`，出口 IP 检测会用到）。
 - **KDE 的系统代理**：要用 `kwriteconfig`。现在只写 GNOME 的设置，KDE 应用不会读。
 - **自动安装抓包根证书**：要用 `update-ca-certificates` 和 NSS 的 `certutil`。
 
