@@ -23,7 +23,7 @@ Lanflow 分为后台服务进程（`Lanflow --service`）和窗口进程（默�
 
 开发版（`go run`、`go build`、`mygo dev`）与正式版共用数据目录和本机接口，所以启动时先看接口由谁提供：是另一份可执行文件（通常就是正在用的正式版）时，提示后退出，不结束它，也不碰它的内核和数据；要用真实服务调试，先退出正式版，并等它的进程和内核都结束。自己上一次留下的服务照常复用或替换。`go run` 每次的可执行文件路径都不同，它留下的后台服务也算另一份，要先从托盘退出；反复调试用 `mygo dev`。
 
-模拟数据（`LANFLOW_FAKE=1`）使用单独的本机接口，可以和正式版同时运行，也可以用来试 ctl：`LANFLOW_FAKE=1 go run .`，另开终端 `LANFLOW_FAKE=1 go run . ctl status`。`LANFLOW_SOCKET` 只换接口地址，不换数据目录：真实服务即使另指定了地址，正式版在运行时也不会启动。开发版不改开机启动项和链接（`lanflow://`、`clash://`）的注册，这两项用打包版测试。
+模拟数据（`LANFLOW_FAKE=1`）使用单独的本机接口，可以和正式版同时运行，也可以用来试 ctl：`LANFLOW_FAKE=1 go run ./cmd/lanflow`，另开终端 `LANFLOW_FAKE=1 go run ./cmd/lanflow ctl status`。`LANFLOW_SOCKET` 只换接口地址，不换数据目录：真实服务即使另指定了地址，正式版在运行时也不会启动。开发版不改开机启动项和链接（`lanflow://`、`clash://`）的注册，这两项用打包版测试。
 
 ### 测试与检查
 
@@ -50,7 +50,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 
 | 目录 | 职责 |
 | --- | --- |
-| `main*.go` | 入口：后台服务进程（`--service`）与窗口进程、单进程排障模式、`ctl` / `mcp` / `capture-agent` 子命令 |
+| `cmd/lanflow` | 入口：后台服务进程（`--service`）与窗口进程、单进程排障模式、`ctl` / `mcp` / `capture-agent` 子命令 |
 | `internal/split`、`internal/autostart` | 两个进程的启动、连接与交接；登录时启动后台服务 |
 | `internal/model` | 共享数据类型 |
 | `internal/app` | 服务层（`app.API` 的实现）；`app/remote` 为窗口进程使用的远程客户端；`app/fake` 为界面开发用的模拟数据 |

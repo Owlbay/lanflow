@@ -1,6 +1,6 @@
 # 手机与平板界面（iOS / Android）
 
-iOS 和安卓的入口是 `main_phone.go`，它用 `view.Options{Mobile: true}` 打开窗口。窗口是手机、平板图标栏还是平板侧栏，由 `env.FormFor` 按大小决定。
+iOS 和安卓的入口是 `cmd/lanflow/main_phone.go`，它用 `view.Options{Mobile: true}` 打开窗口。窗口是手机、平板图标栏还是平板侧栏，由 `env.FormFor` 按大小决定。
 手机外壳在 `internal/view/shell_phone.go`，页面通过 `env.Env.Phone` 得知自己是窄屏单列，共用的手机部件在 `internal/view/env/phone.go`。平板见「平板」一节。
 
 手机上一屏一个主操作，单列卡片，大标题，页面的操作是顶栏的图标按钮。颜色、卡片和控件与桌面是同一套。

@@ -35,7 +35,7 @@
 - **可选能力**：`SetBackground`、`Resumed`、`NetworkChanged`、`AppLogWriter` 这些 `api.(interface{...})` 断言，在远程客户端里实现为对应的 RPC 或本地空操作（唤醒与网络事件由服务进程自己监听）。
 - **大数据**：连接列表、日志可能很大，另有 `ConnectionsSince`、`ClosedConnectionsSince`、`LogsSince`、`AppLogsSince` 增量方法（第 9 节）；规则仍整包返回。
 
-客户端：`internal/app/remote` 用 `go generate` 从 `app.API` 生成实现同一接口的客户端，界面代码不变（`main.go` 的 `backend()` 选择本地、远程或模拟后端）。生成器同时产出方法清单，供 ctl/MCP 使用并做兼容检查。
+客户端：`internal/app/remote` 用 `go generate` 从 `app.API` 生成实现同一接口的客户端，界面代码不变（`cmd/lanflow/main.go` 的 `backend()` 选择本地、远程或模拟后端）。生成器同时产出方法清单，供 ctl/MCP 使用并做兼容检查。
 
 版本：握手交换协议版本和 Lanflow 版本；不一致时界面提示重启服务，不做跨版本兼容。
 
@@ -95,8 +95,8 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 | --- | --- |
 | `internal/rpc` | 协议（`protocol.go`）、传输与对端校验（`transport_*.go`、`peer_*.go`）、服务端（`server.go`）、权限（`guard.go`、`levels.go`）、审计（`audit.go`）、撤销（`undo.go`）、agent 专用方法（`agentops.go`）、脱敏（`redact.go`）、通用客户端（`client.go`）；`manifest_gen.go` 是生成的方法清单 |
 | `internal/app/remote` | 生成的 `app.API` 客户端（`client_gen.go`）；生成器在 `apigen/`，`go generate ./internal/app/remote` 同时写出客户端和清单 |
-| `internal/ctl`、`internal/mcp` | 两个子命令；`main_cli.go` 在单实例锁之前分派，不开窗口 |
-| `main_rpc.go` | app 启动时开始服务（模拟后端同样提供），退出时关闭；授权弹窗经 `view.Shell.AskAgentConsent` |
+| `internal/ctl`、`internal/mcp` | 两个子命令；`cmd/lanflow/main_cli.go` 在单实例锁之前分派，不开窗口 |
+| `cmd/lanflow/main_rpc.go` | app 启动时开始服务（模拟后端同样提供），退出时关闭；授权弹窗经 `view.Shell.AskAgentConsent` |
 | `internal/view/agents.go`、`settings/agents.go` | 授权弹窗；「设置 › Agent」：复制 MCP 配置、撤销授权 |
 | `skills/lanflow/SKILL.md` | 配套 skill |
 
@@ -124,10 +124,10 @@ S1 在现有单进程里加了本机接口，界面仍直接调用进程内的 `
 
 | 启动方式 | 模式 | 代码 |
 | --- | --- | --- |
-| `Lanflow --service [--login] [--open=…]` | 服务进程 | `main_split.go` `runService` |
-| `Lanflow [--open=…] [lanflow://…]`（默认） | 界面进程 | `main_split.go` `runWindow` |
-| `LANFLOW_SINGLE=1`，或 `<DataDir>/single-process` 文件存在 | 单进程（拆分前的行为，排障退路；`LANFLOW_SINGLE=0` 优先于文件） | `main.go` `runSingle` |
-| `lanflow ctl …`、`lanflow mcp` | 客户端子命令（不变） | `main_cli.go` |
+| `Lanflow --service [--login] [--open=…]` | 服务进程 | `cmd/lanflow/main_split.go` `runService` |
+| `Lanflow [--open=…] [lanflow://…]`（默认） | 界面进程 | `cmd/lanflow/main_split.go` `runWindow` |
+| `LANFLOW_SINGLE=1`，或 `<DataDir>/single-process` 文件存在 | 单进程（拆分前的行为，排障退路；`LANFLOW_SINGLE=0` 优先于文件） | `cmd/lanflow/main.go` `runSingle` |
+| `lanflow ctl …`、`lanflow mcp` | 客户端子命令（不变） | `cmd/lanflow/main_cli.go` |
 
 - **服务进程**：取单实例锁（拿不到说明已有服务，参数转交后退出），`ActivationPolicyAccessory`（macOS 不显示 Dock 图标，`lsappinfo` 中为 `UIElement`），启动 `app.Service`（`LANFLOW_FAKE=1` 时为模拟后端）、本机接口、托盘、全局快捷键、系统通知、唤醒与网络事件。托盘与快捷键的代码与单进程共用：`internal/view/host.go` 定义 `host` 接口，`Shell`（单进程）和新的 `view.Background`（服务进程，无窗口）各自实现；全局快捷键的注册表抽成 `keys.go`。托盘的切换节点、开关代理、切换模式、订阅、测速直接调服务；「打开 Lanflow」「反馈问题…」以及没有 helper 时开 TUN 会拉起或唤起界面（`--open=feedback|tun|logs|<链接>`）。
 - **界面进程**：`split.Connect` 连服务；`rpc.ErrNotRunning` 时用同一可执行文件带 `--service` 拉起服务（Unix 新会话 `setsid`，Windows `DETACHED_PROCESS`），最多等 20 秒；服务实在起不来时退回单进程，而不是什么都不显示。界面以 `remote.Client` 为 `app.API`，`view.Options.Remote` 只关掉三件事：托盘、全局快捷键（设置页经 `SetShortcut` 让服务注册）和登录项，以及 `System` 提醒的系统通知（由服务发）。
