@@ -852,17 +852,20 @@ func TestDelayPriorityLastUsedFirst(t *testing.T) {
 
 // TestAutoDelayRecoveryWithoutSystemProxy covers the three recovery paths when
 // System Proxy and TUN are both off:
-//  A. startup finds all nodes timed out, retries once, and recovers;
-//  B. offline boot without a baseline recovers on network-up with DNS flush;
-//  C. reopening the window from tray (SetBackground(false)) retests timed-out
-//     nodes immediately and respects foreground cooldown afterwards.
+//
+//	A. startup finds all nodes timed out, retries once, and recovers;
+//	B. offline boot without a baseline recovers on network-up with DNS flush;
+//	C. reopening the window from tray (SetBackground(false)) retests timed-out
+//	   nodes immediately and respects foreground cooldown afterwards.
 func TestAutoDelayRecoveryWithoutSystemProxy(t *testing.T) {
 	n := newNetHarness(t)
 	ctrl := newHealCtrl(n.ctrl)
 	n.s.d.ctrl = ctrl
 	n.s.autoDelay.enabled.Store(true)
+	// The retry never comes by itself: stage A sets it off, once the network
+	// is back. A short delay would race with that on a busy machine.
 	n.s.autoDelay.mu.Lock()
-	n.s.autoDelay.retryDelay = 20 * time.Millisecond
+	n.s.autoDelay.retryDelay = time.Hour
 	n.s.autoDelay.mu.Unlock()
 
 	// Remember a last-used node distinct from the core's default Now (东京 03).
@@ -911,14 +914,21 @@ func TestAutoDelayRecoveryWithoutSystemProxy(t *testing.T) {
 	if n.s.Status().SystemProxy || n.s.Status().TUN {
 		t.Fatalf("expected system proxy and TUN off, got %+v", n.s.Status())
 	}
+	// The retry is set only after the startup check has ended with every
+	// node timed out, so no test of it is still under way.
+	var retry *time.Timer
 	if !waitFor(func() bool {
+		n.s.autoDelay.mu.Lock()
+		defer n.s.autoDelay.mu.Unlock()
+		retry = n.s.autoDelay.retryTimer
+		return retry != nil
+	}) {
 		callsMu.Lock()
 		defer callsMu.Unlock()
-		return len(calls) >= len(allNodes)
-	}) {
-		t.Fatalf("startup auto-check did not run: calls=%v", calls)
+		t.Fatalf("startup auto-check did not schedule a retry: calls=%v", calls)
 	}
 	failCalls.Store(false)
+	retry.Reset(0)
 	if !waitFor(func() bool {
 		px := n.s.Proxies()
 		for _, name := range allNodes {
