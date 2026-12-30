@@ -76,6 +76,9 @@ func TestComposeCoexist(t *testing.T) {
 	if runtime.GOOS == "darwin" && cfg.TUN.Device != TUNDevice {
 		t.Errorf("tun.device = %q, want %q", cfg.TUN.Device, TUNDevice)
 	}
+	if runtime.GOOS == "linux" && cfg.TUN.Device != LinuxTUNDevice {
+		t.Errorf("tun.device = %q, want %q", cfg.TUN.Device, LinuxTUNDevice)
+	}
 	// no company DNS, no direct domains: no policy, no UDP fallback
 	if len(cfg.DNS.Policy) != 0 || len(cfg.DNS.ProxyNS) != 0 {
 		t.Errorf("unexpected DNS policy %v / proxy nameservers %v", cfg.DNS.Policy, cfg.DNS.ProxyNS)

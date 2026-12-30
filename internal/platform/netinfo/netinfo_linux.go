@@ -74,7 +74,23 @@ func linuxDNS(ctx context.Context, iface string) []string {
 	}
 	if len(servers) == 0 || isSystemdResolvedStub(servers) {
 		if out, err := runCommand(ctx, "resolvectl", "dns"); err == nil {
-			if resolved := parseResolvectlDNS(out, iface); len(resolved) > 0 {
+			domainOut, _ := runCommand(ctx, "resolvectl", "domain")
+			if resolved := parseResolvectlEffectiveDNS(out, domainOut, iface); len(resolved) > 0 {
+				return resolved
+			}
+		}
+	}
+	return servers
+}
+
+func linuxPhysicalDNS(ctx context.Context, iface string) []string {
+	var servers []string
+	if data, err := os.ReadFile(resolvConfPath); err == nil {
+		servers = parseResolvConf(string(data))
+	}
+	if len(servers) == 0 || isSystemdResolvedStub(servers) {
+		if out, err := runCommand(ctx, "resolvectl", "dns"); err == nil {
+			if resolved := parseResolvectlPhysicalDNS(out, iface); len(resolved) > 0 {
 				return resolved
 			}
 		}

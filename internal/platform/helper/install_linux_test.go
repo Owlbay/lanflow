@@ -17,7 +17,7 @@ func TestLinuxShellQuoteAndVerifiedExec(t *testing.T) {
 		t.Fatalf("shellQuote = %s", got)
 	}
 	script := verifiedExec("/opt/lanflow/lanflow-helper", "abc123", []string{"install", "--uid", "1000"})
-	for _, want := range []string{"sha256sum", "chmod 0700", "'abc123'", "'install'", "'--uid'", "'1000'"} {
+	for _, want := range []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "cp -- ", "sha256sum", "chmod 0700", "'abc123'", "'install'", "'--uid'", "'1000'"} {
 		if !strings.Contains(script, want) {
 			t.Fatalf("verifiedExec missing %q: %s", want, script)
 		}
@@ -79,5 +79,24 @@ func TestLinuxInstallBuildsPkexecAndMapsErrors(t *testing.T) {
 	execCommand = func(context.Context, string, ...string) ([]byte, error) { called = true; return nil, nil }
 	if err := install(context.Background(), InstallOptions{HelperBin: "relative", CoreBin: coreBin, DataDir: dataDir}); err == nil || called {
 		t.Fatalf("err = %v called = %v", err, called)
+	}
+
+	// Exit code 127 (missing polkit auth agent / not authorized) returns a
+	// clear localized message rather than raw stderr or ErrCanceled.
+	execCommand = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("Error executing command as another user: Not authorized\n"), exec.Command("/bin/sh", "-c", "exit 127").Run()
+	}
+	err = install(context.Background(), InstallOptions{HelperBin: helperBin, CoreBin: coreBin, DataDir: dataDir})
+	if err == nil || errors.Is(err, ErrCanceled) || !strings.Contains(err.Error(), "polkit") {
+		t.Fatalf("exit 127 err = %v, want polkit auth agent message", err)
+	}
+
+	// Real helper exit code 1 containing "dismissed" is not ErrCanceled.
+	execCommand = func(context.Context, string, ...string) ([]byte, error) {
+		return []byte("lanflow-helper: dismissed request\n"), exec.Command("/bin/sh", "-c", "exit 1").Run()
+	}
+	err = install(context.Background(), InstallOptions{HelperBin: helperBin, CoreBin: coreBin, DataDir: dataDir})
+	if err == nil || errors.Is(err, ErrCanceled) {
+		t.Fatalf("exit 1 err = %v, must not be ErrCanceled", err)
 	}
 }

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the app for one platform with mygo, linking in what
-# prepare-resources.sh recorded about the bundled helper (its version and,
-# on macOS, its SHA-256) through MYGO_LDFLAGS. One platform per call: the
+# prepare-resources.sh recorded about the bundled helper (its version and
+# SHA-256) through MYGO_LDFLAGS. One platform per call: the
 # flags differ per platform, and mygo applies MYGO_LDFLAGS to every target.
 # Usage: scripts/build-app.sh <goos> <goarch> [extra mygo build flags]
 set -euo pipefail

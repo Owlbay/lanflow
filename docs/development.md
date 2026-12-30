@@ -62,7 +62,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
 | `internal/platform/sysproxy`、`sysdns`、`netinfo` | 系统代理、系统 DNS、本机网络信息 |
 | `internal/platform/atrust` | 深信服 aTrust 等分隧道 VPN 的检测 |
 | `internal/platform/procicon` | 应用图标 |
-| `internal/platform/helper`、`cmd/lanflow-helper` | TUN 权限组件（macOS LaunchDaemon / Windows 服务） |
+| `internal/platform/helper`、`cmd/lanflow-helper` | TUN 权限组件（macOS LaunchDaemon / Linux systemd 服务 / Windows 服务） |
 | `internal/geo`、`internal/locate` | 节点名识别、Cloudflare trace 实测、中转分析、陆地轮廓数据 |
 | `internal/applog` | Lanflow 运行日志与本地错误收集 |
 | `internal/i18n` | 界面文案（简体中文为源语言，另有英文、日文和韩文） |
@@ -100,7 +100,7 @@ scripts/build-app.sh darwin arm64             # build/darwin-arm64/Lanflow.app �
 
 平台参数可换成 `darwin amd64`；Windows 安装程序要在 Windows 上（Git Bash）用 `windows amd64` 执行这两步。
 
-要用 `scripts/build-app.sh` 而不是直接 `go tool mygo build`：`prepare-resources.sh` 会把权限组件的版本和（macOS 上）它的 SHA-256 写到 `bin/<平台>/app-ldflags`，`build-app.sh` 通过 `MYGO_LDFLAGS` 把它们链接进应用，安装 TUN 权限组件前据此核对。直接构建出的应用没有这层校验，与发布版不一致。
+要用 `scripts/build-app.sh` 而不是直接 `go tool mygo build`：`prepare-resources.sh` 会把权限组件的版本和它的 SHA-256 写到 `bin/<平台>/app-ldflags`，`build-app.sh` 通过 `MYGO_LDFLAGS` 把它们链接进应用，安装 TUN 权限组件前据此核对。直接构建出的应用没有这层校验，与发布版不一致。
 
 应用图标是底板上的三道立体波浪，有浅色和深色两版。底板手工维护，在 `scripts/icon/plate-light.svg` 和 `plate-dark.svg`；波浪和所有投影由 `scripts/icon/waves.go` 按参数画，调明暗只改那里的参数。改动后运行 `go run ./scripts/icon`，重新生成下面这些文件，与源文件一起提交：
 

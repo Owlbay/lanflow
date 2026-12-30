@@ -20,8 +20,8 @@ import (
 // When set, a helper binary with another digest is never run elevated.
 // When empty (development builds) the digest is taken from the binary just
 // before the authorization prompt, which still guarantees that the
-// elevated process runs exactly the bytes the app saw (macOS: root runs a
-// verified private copy; Windows: the file is held open against writers
+// elevated process runs exactly the bytes the app saw (macOS/Linux: root runs
+// a verified private copy; Windows: the file is held open against writers
 // until the elevated process has ended).
 var ExpectedHelperSHA256 string
 

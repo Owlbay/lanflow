@@ -75,6 +75,12 @@ func (r registry) register(o InstallOptions, keep string, logf Logf) (err error)
 		if err := os.Rename(tmp, dst); err != nil {
 			return fmt.Errorf("复制 Mihomo 内核失败: %w", err)
 		}
+	} else if next.Path != dst {
+		// Reusing an intact copy: re-apply ownership/labels in case a previous
+		// install or relabel left stale metadata.
+		if err := r.handOver(next.Path); err != nil {
+			return err
+		}
 	}
 
 	cfg.Core, cfg.CoreSource, cfg.SHA256, cfg.Also = next.Path, next.Source, next.SHA256, kept(others, keep)
@@ -157,14 +163,33 @@ func (r registry) addedCore(sum string) string {
 }
 
 // managed reports whether path is where a core of this helper is, registered
-// or not.
+// or not. Also matches when the parent directory is reached via a symlink
+// (e.g. /usr/local -> ../var/usrlocal on Fedora Atomic/Silverblue).
 func (r registry) managed(path string) bool {
-	if path == r.coreBin {
+	if r.matchesCore(path, r.coreBin) {
+		return true
+	}
+	if realDir, err := filepath.EvalSymlinks(filepath.Dir(r.coreBin)); err == nil && realDir != filepath.Dir(r.coreBin) {
+		return r.matchesCore(path, filepath.Join(realDir, filepath.Base(r.coreBin)))
+	}
+	return false
+}
+
+func (r registry) matchesCore(path, baseCore string) bool {
+	if path == baseCore {
 		return true
 	}
 	sum := strings.TrimSuffix(path, ".exe")
 	sum = sum[max(0, len(sum)-sha256.Size*2):]
-	return validSHA256(sum) && path == r.addedCore(sum)
+	if !validSHA256(sum) {
+		return false
+	}
+	name, exe := strings.CutSuffix(baseCore, ".exe")
+	want := name + "-" + strings.ToLower(sum)
+	if exe {
+		want += ".exe"
+	}
+	return path == want
 }
 
 // prune removes the cores cfg does not name. One that still runs may stay

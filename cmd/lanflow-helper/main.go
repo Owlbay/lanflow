@@ -3,7 +3,7 @@
 //
 // Usage:
 //
-//	lanflow-helper run                                     service entry (launchd / SCM)
+//	lanflow-helper run                                     service entry (launchd / systemd / SCM)
 //	lanflow-helper install --core <path> --core-sha256 <hex> --data-dir <dir> --uid <uid|sid> [--allow-downgrade]
 //	lanflow-helper register --core <path> --core-sha256 <hex> --data-dir <dir> --uid <uid|sid> [--keep <path>]
 //	lanflow-helper uninstall
@@ -11,7 +11,7 @@
 //
 // register adds a core to the installed helper without restarting it. install,
 // register and uninstall must run elevated; the app invokes them through
-// osascript (macOS) or ShellExecute "runas" (Windows). --core names a file
+// osascript (macOS), pkexec (Linux), or ShellExecute "runas" (Windows). --core names a file
 // the user can rewrite, so install and register only accept a copy with the digest
 // the app took before asking for administrator rights (--core-sha256), and
 // refuse to run without one.

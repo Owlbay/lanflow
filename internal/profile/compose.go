@@ -696,6 +696,8 @@ func compose(in Input) (Output, error) {
 		mapSet(tun, "device", strNode(TUNDevice)) // a fixed name tells our utun from aTrust's
 	case "windows":
 		mapSet(tun, "device", strNode(WindowsTUNDevice))
+	case "linux":
+		mapSet(tun, "device", strNode(LinuxTUNDevice))
 	}
 
 	// Probe listener and group are always removed first so that a stale
