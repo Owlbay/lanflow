@@ -31,7 +31,7 @@ Lanflow 分为后台服务进程（`Lanflow --service`）和窗口进程（默�
 go vet ./... && go tool mygo vet .
 CGO_ENABLED=0 go test -shuffle=on ./...
 go test -race -shuffle=on ./...       # 需要 cgo（macOS 自带的工具链即可）
-go run ./scripts/testparts -part 1/8 -race -shuffle=on   # 只跑 CI（Linux）八份里的第 1 份
+go run ./scripts/testparts -part 1/1 -plain lanflow/internal/view -race -shuffle=on   # CI（Linux）的跑法
 go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 go mod tidy -diff
@@ -89,7 +89,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
   - `mygo vet`；对 darwin/arm64、windows/amd64、linux/amd64、windows/arm64 执行 `go vet`，对 linux/amd64、windows/arm64 执行 `go build`。
   - staticcheck、govulncheck：都是必过项，有告警即失败。
 - **Android build**（Linux）：装好 API 36、NDK 29、JDK 17 后运行 `scripts/build-android.sh`（从源码编译内核并打 arm64 APK，用 runner 的调试密钥签名），保证发布时安卓不会编不过。
-- **Test**（macOS、Windows、Linux）：先用 `fetch-core.sh` 下载内核和地理数据（有缓存；仓库变量 `CI_SKIP_CORE=1` 可跳过下载），再跑一遍 `go test`，都带 `-shuffle=on`，Linux 另带 `-race`，macOS 除界面测试（`internal/view/...`）和 `internal/app/...` 外也带（这两处的竞态检测只由 Linux 负责：它们在 macOS 上要占满机器，让多次 CI 互相排队）。测试由 `scripts/testparts` 分成几份同时跑（macOS 2 份、Linux 8 份、Windows 2 份，作业名 `Test part …`）：测试名从源码里读，新测试自动进入某一份；`Test (<系统>)` 再核对每个测试恰好跑过一次、各份都通过。每一份先把测试一次编译好，再按处理器个数同时跑若干个测试进程，耗时长的先跑，界面等大包拆成多个进程。各份的耗时按 `scripts/testparts/costs.txt` 估算（带与不带竞态检测各一个秒数），目标是每份 15 分钟内；某一份明显偏慢时，先看有没有白等或重复做重活的测试，再按 CI 日志改那里；macOS 第 1 份还要编译 iOS 隧道内核，用 `-less` 少分一些测试。失败时完整的测试输出（含界面测试打印的页面元素位置）作为 `test-output-<系统>-<第几份>` 产物保留 14 天；输出里的 `-shuffle=<种子>` 加上同一份的 `-part`，可用来在本地复现同样的顺序。
+- **Test**（macOS、Windows、Linux，各一个作业）：先用 `fetch-core.sh` 下载内核和地理数据（有缓存；仓库变量 `CI_SKIP_CORE=1` 可跳过下载），再由 `scripts/testparts` 跑一遍全部测试（`-part 1/1`），都带 `-shuffle=on`。竞态检测：Linux 除界面测试（`internal/view/...`）外都带 `-race`，界面里用到后台 goroutine 的测试另由「UI concurrency tests (-race)」一步带 `-race` 跑（五个包一次编译、同时运行）；macOS 只对自身有 macOS 或 Linux 专属文件的包带（`-same linux`：其余的包与 Linux 带着跑的是同一份代码），`internal/view/...` 和 `internal/app/...` 不带（它们在 macOS 上要占满机器）；Windows 不带。testparts 从源码里读测试名，新测试自动加入；它先把测试一次编译好，再按处理器个数同时跑若干个测试进程，耗时长的先跑，界面等大包拆成多个进程，最后核对每个测试恰好跑过一次。进程怎么拆按 `scripts/testparts/costs.txt` 估算（带与不带竞态检测各一个秒数）；某个进程明显偏慢时，先看有没有白等或重复做重活的测试，再按 CI 日志改那里。Go 构建缓存（Lint 里还有 staticcheck 的分析状态）跟着 main 走：push 到 main 的运行结束时各存一份新的，所有运行从最新的一份开始，PR 只读不存；旧的由 `cache-cleanup.yml` 在 PR 关闭时删到每种只剩两份。失败时完整的测试输出（含界面测试打印的页面元素位置）作为 `test-output-<系统>` 产物保留 7 天；输出里各进程的 `-test.shuffle <种子>` 可用来在本地复现同样的顺序。
 
 ## 打包
 
@@ -102,18 +102,19 @@ scripts/build-app.sh darwin arm64             # build/darwin-arm64/Lanflow.app �
 
 要用 `scripts/build-app.sh` 而不是直接 `go tool mygo build`：`prepare-resources.sh` 会把权限组件的版本和（macOS 上）它的 SHA-256 写到 `bin/<平台>/app-ldflags`，`build-app.sh` 通过 `MYGO_LDFLAGS` 把它们链接进应用，安装 TUN 权限组件前据此核对。直接构建出的应用没有这层校验，与发布版不一致。
 
-应用图标是一只家燕，源文件是 `scripts/icon/icon.svg`（浅色）和 `icon-dark.svg`（深色）。改动后运行 `go run ./scripts/icon`，重新生成下面这些文件，与源文件一起提交：
+应用图标是底板上的三道立体波浪，有浅色和深色两版。底板手工维护，在 `scripts/icon/plate-light.svg` 和 `plate-dark.svg`；波浪和所有投影由 `scripts/icon/waves.go` 按参数画，调明暗只改那里的参数。改动后运行 `go run ./scripts/icon`，重新生成下面这些文件，与源文件一起提交：
 
 | 文件 | 用在哪里 |
 | --- | --- |
+| `scripts/icon/icon.svg`、`icon-dark.svg` | 完整的浅色和深色图标，供查看，不要手改 |
 | `resources/icon.png` | 1024×1024 浅色版，MyGo 用它生成 `.ico`、Linux 图标 |
-| `scripts/icon/out/Assets.car` | macOS 图标，随系统外观切换深浅；由同目录的 `AppIcon.icon` 编译，需要 macOS 和 Xcode 26 以上。提交编译结果，构建时就不要求 Xcode 版本 |
+| `scripts/icon/out/Assets.car` | macOS 图标，随系统外观切换深浅；由同目录的 `AppIcon.icon` 编译，需要 macOS 和 Xcode 26 以上，没有时这两样都保持原样。提交编译结果，构建时就不要求 Xcode 版本 |
 | `scripts/icon/out/ios-light.png`、`ios-dark.png` | iOS 图标的浅色和深色版，`scripts/build-ios.sh` 使用 |
 | `scripts/icon/out/android-foreground.png` | 安卓启动器图标的前景层 |
 | `…/res/drawable-nodpi/ic_lanflow_logo.png` | 安卓小组件里的标志 |
-| `internal/view/applogo/icon-*.png`、`system-*.png` | 应用图标的各种配色：前者用在「设置 › 主题配置」和「关于」里，后者交给 Dock 或任务栏 |
+| `internal/view/applogo/icon-*.png`、`system-*.png` | 应用图标可选的浅色和深色版：前者用在「设置 › 主题配置」和「关于」里，后者交给 Dock 或任务栏 |
 
-菜单栏（托盘）图标是同一只燕子的单色剪影，画在 `internal/view/trayart`；安卓的通知和快捷开关图标（`ic_notif_vpn.xml`、`ic_tile_vpn.xml`）用同一个轮廓，改动时要一起改。
+菜单栏（托盘）图标是同形的单色扁平波浪，画在 `internal/view/trayart`；安卓的通知和快捷开关图标（`ic_notif_vpn.xml`、`ic_tile_vpn.xml`）用同样的三道波浪，改动时要一起改。
 
 `prepare-resources.sh` 同时生成 `resources/<平台>/licenses/`（由 `scripts/collect-licenses.sh` 完成），随应用一起打包：Mihomo 的 GPL-3.0 许可证全文（`fetch-core.sh` 从 Mihomo 仓库的对应 tag 下载并校验）、指向该版本源代码的说明、地理数据库的来源与署名，以及编入程序的每个 Go 模块的许可证文件（从本机 Go module cache 复制）。清单见 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)。
 

@@ -124,8 +124,8 @@ func TestListLimited(t *testing.T) {
 }
 
 // A file that stops coming, or comes in drops, is given up; one that is
-// merely slow is not. The clock is that of a synctest bubble: it moves on only
-// while everything waits, so a busy machine makes no file look stalled.
+// merely slow is not. The clock is synctest's and the connection is in
+// memory: with real ones a busy machine made the slow file look stalled.
 func TestListStall(t *testing.T) {
 	const stall = 200 * time.Millisecond
 	body := torSample(400)
@@ -139,13 +139,12 @@ func TestListStall(t *testing.T) {
 		{"stops", 2000, 0, 0, model.SourceTimeout},
 		{"never starts", 0, 0, 0, model.SourceTimeout},
 		{"drops", 100, 1, 10 * time.Millisecond, model.SourceTimeout},
-		{"slow", 0, stallBytes / 2, 30 * time.Millisecond, model.SourceOK},
+		// Takes several times stall, each stallBytes of it just less.
+		{"slow", 0, stallBytes / 2, 90 * time.Millisecond, model.SourceOK},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
 			synctest.Test(t, func(t *testing.T) {
-				l := newPipeListener()
-				srv := &httptest.Server{Listener: l, Config: &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				srv, client := pipeServer(func(w http.ResponseWriter, r *http.Request) {
 					w.WriteHeader(http.StatusOK)
 					send := func(s string) { _, _ = w.Write([]byte(s)); w.(http.Flusher).Flush() }
 					send(body[:c.first])
@@ -163,11 +162,8 @@ func TestListStall(t *testing.T) {
 						send(rest[:n])
 						rest = rest[n:]
 					}
-				})}}
-				srv.StartTLS()
+				})
 				defer srv.Close()
-				client := srv.Client()
-				client.Transport.(*http.Transport).DialContext = l.dial
 				s := New(Options{Dir: t.TempDir(), URL: func(string) string { return srv.URL }, Stall: stall})
 				start := time.Now()
 				if got := s.Update(t.Context(), []*http.Client{client}, []string{Tor})[Tor]; got != c.want {
@@ -184,46 +180,50 @@ func TestListStall(t *testing.T) {
 	}
 }
 
-// pipeListener is the listener of a server inside a synctest bubble: each
-// dial is a net.Pipe. With a socket the clock of the bubble would never move,
-// as nothing tells a read that waits for the network from one that is stuck.
-type pipeListener struct {
-	conns chan net.Conn
-	done  chan struct{}
-	once  sync.Once
+// pipeServer is a TLS server reached over net.Pipe and a client for it. A
+// read from such a connection waits on the clock of a synctest bubble,
+// which a read from the network does not.
+func pipeServer(h http.HandlerFunc) (*httptest.Server, *http.Client) {
+	l := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	srv := &httptest.Server{Listener: l, Config: &http.Server{Handler: h}}
+	srv.StartTLS()
+	client := srv.Client()
+	client.Transport.(*http.Transport).DialContext = l.dial
+	return srv, client
 }
 
-func newPipeListener() *pipeListener {
-	return &pipeListener{conns: make(chan net.Conn), done: make(chan struct{})}
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *pipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	here, there := net.Pipe()
+	select {
+	case l.conns <- there:
+		return here, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
 }
 
 func (l *pipeListener) Accept() (net.Conn, error) {
 	select {
 	case c := <-l.conns:
 		return c, nil
-	case <-l.done:
+	case <-l.closed:
 		return nil, net.ErrClosed
 	}
 }
 
 func (l *pipeListener) Close() error {
-	l.once.Do(func() { close(l.done) })
+	l.once.Do(func() { close(l.closed) })
 	return nil
 }
 
-// Addr is an address the certificate of httptest is good for.
 func (l *pipeListener) Addr() net.Addr {
 	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443}
-}
-
-func (l *pipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
-	client, server := net.Pipe()
-	select {
-	case l.conns <- server:
-		return client, nil
-	case <-l.done:
-		return nil, net.ErrClosed
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
 }

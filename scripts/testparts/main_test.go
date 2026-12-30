@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -258,6 +259,70 @@ func TestPlain(t *testing.T) {
 		if j.plain != (j.path != "m/viewer") {
 			t.Errorf("%s runs with plain %v", j.path, j.plain)
 		}
+	}
+}
+
+// TestSame: only a package with the same files on the other system loses the
+// race detector.
+func TestSame(t *testing.T) {
+	var pkgs []pkgTests
+	for _, path := range []string{"m/model", "m/tray", "m/mac", "m/view"} {
+		pkgs = append(pkgs, pkgTests{path: path, tests: []string{"TestA"}})
+	}
+	pkgs[3].plain = true // by -plain
+	here := map[string][]string{
+		"m/model": {"a.go", "a_test.go"},
+		"m/tray":  {"tray.go", "tray_darwin.go"},
+		"m/mac":   {"mac.go"},
+		"m/view":  {"view.go", "view_darwin.go"},
+	}
+	there := map[string][]string{
+		"m/model": {"a.go", "a_test.go"},
+		"m/tray":  {"tray.go", "tray_linux.go"},
+		"m/view":  {"view.go"},
+	}
+	makeSame(pkgs, here, there)
+	var got []bool
+	for _, pkg := range pkgs {
+		got = append(got, pkg.plain)
+	}
+	if want := []bool{true, false, false, true}; !slices.Equal(got, want) {
+		t.Errorf("without the race detector: %v, want %v", got, want)
+	}
+}
+
+// TestListFiles: of this module, a package without a file for one system has
+// the same files on another, and some package has not.
+func TestListFiles(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs go list twice")
+	}
+	t.Chdir(filepath.Join("..", "..")) // the module, where the command runs
+	other := "linux"
+	if runtime.GOOS == other {
+		other = "darwin"
+	}
+	// Without -race, which go list refuses where cgo is off, as on Windows.
+	here, err := listFiles("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	there, err := listFiles(other, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const self = "lanflow/scripts/testparts"
+	if !slices.Contains(here[self], "main_test.go") || !slices.Equal(here[self], there[self]) {
+		t.Errorf("%s has %q here and %q on %s", self, here[self], there[self], other)
+	}
+	differ := 0
+	for path, files := range here {
+		if !slices.Equal(files, there[path]) {
+			differ++
+		}
+	}
+	if differ == 0 || differ == len(here) {
+		t.Errorf("%d of %d packages have other files on %s", differ, len(here), other)
 	}
 }
 

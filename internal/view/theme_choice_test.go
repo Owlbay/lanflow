@@ -86,12 +86,12 @@ func TestBackgroundTheme(t *testing.T) {
 	api := fake.NewInstant()
 	b := NewBackground(api, BackgroundOptions{})
 	if err := api.UpdateUIState(func(u *model.UIState) {
-		u.Theme = model.Theme{Accent: "indigo", TextScale: 1.5, Font: "serif", Logo: "teal"}
+		u.Theme = model.Theme{Accent: "indigo", TextScale: 1.5, Font: "serif", Logo: "dark"}
 	}); err != nil {
 		t.Fatal(err)
 	}
 	b.applySettings(api.Settings())
-	if !accentIs("indigo") || env.TextChosen() != (env.TextChoice{Scale: 1.5, Font: "serif"}) || applogo.Chosen() != "teal" {
+	if !accentIs("indigo") || env.TextChosen() != (env.TextChoice{Scale: 1.5, Font: "serif"}) || applogo.Chosen() != "dark" {
 		t.Errorf("the accent is not indigo, or text %+v, logo %q", env.TextChosen(), applogo.Chosen())
 	}
 }

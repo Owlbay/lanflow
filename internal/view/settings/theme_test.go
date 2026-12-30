@@ -145,9 +145,16 @@ func TestThemeFont(t *testing.T) {
 // launcher keeps its own, does not.
 func TestThemeLogo(t *testing.T) {
 	f, _, tt := themeTest(t, env.FormDesktop)
-	clickRole(t, tt, ui.RoleRadio, i18n.T(logoNames["orange"]))
+	// The appearance has a 深色 too, above: the icon's is the last one.
+	var look ui.Rect
+	for _, a := range tt.AccessAll() {
+		if a.Role == ui.RoleRadio && a.Name == i18n.T(logoNames["dark"]) {
+			look = a.Bounds
+		}
+	}
+	tt.ClickAt(look.X+look.W/2, look.Y+look.H/2)
 	tt.Frame()
-	if got := f.UIState().Theme; got != (model.Theme{Logo: "orange"}) || applogo.Chosen() != "orange" {
+	if got := f.UIState().Theme; got != (model.Theme{Logo: "dark"}) || applogo.Chosen() != "dark" {
 		t.Errorf("stored %+v, shown %q", got, applogo.Chosen())
 	}
 	if _, _, tt := themeTest(t, env.FormPhone); tt.HasText(i18n.T("应用图标")) {

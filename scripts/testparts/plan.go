@@ -56,12 +56,7 @@ func uniq(s []string) []string { return slices.Compact(slices.Clone(s)) }
 
 // listTests are the packages with tests that go test with flags has here.
 func listTests(flags []string) ([]pkgTests, error) {
-	args := []string{"list", "-json=ImportPath,Dir,TestGoFiles,XTestGoFiles"}
-	for _, f := range flags { // which files are in may depend on them
-		if name := strings.TrimLeft(f, "-"); name == "race" || strings.HasPrefix(name, "race=") || strings.HasPrefix(name, "tags=") {
-			args = append(args, f)
-		}
-	}
+	args := append([]string{"list", "-json=ImportPath,Dir,TestGoFiles,XTestGoFiles"}, listFlags(flags)...)
 	cmd := exec.Command("go", append(args, "./...")...)
 	cmd.Stderr = os.Stderr
 	b, err := cmd.Output()
@@ -101,6 +96,65 @@ func listTests(flags []string) ([]pkgTests, error) {
 	}
 	slices.SortFunc(pkgs, func(a, b pkgTests) int { return cmp.Compare(a.path, b.path) })
 	return pkgs, nil
+}
+
+// listFlags are those of flags that say which files a package has.
+func listFlags(flags []string) (out []string) {
+	for _, f := range flags {
+		if name := strings.TrimLeft(f, "-"); name == "race" || strings.HasPrefix(name, "race=") || strings.HasPrefix(name, "tags=") {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// listFiles are the source files of each package here, tests and all, as go
+// test with flags builds them for goos; for this system where it is "".
+func listFiles(goos string, flags []string) (map[string][]string, error) {
+	args := append([]string{"list", "-json=ImportPath,GoFiles,CgoFiles,CFiles,CXXFiles,MFiles,HFiles,SFiles,TestGoFiles,XTestGoFiles"}, listFlags(flags)...)
+	cmd := exec.Command("go", append(args, "./...")...)
+	cmd.Stderr = os.Stderr
+	if goos != "" {
+		// Without the C compiler of the other system cgo would be off there,
+		// and every package with a file in C would count as another.
+		cgo, err := exec.Command("go", "env", "CGO_ENABLED").Output()
+		if err != nil {
+			return nil, fmt.Errorf("go env: %w", err)
+		}
+		cmd.Env = append(os.Environ(), "GOOS="+goos, "CGO_ENABLED="+strings.TrimSpace(string(cgo)))
+	}
+	b, err := cmd.Output()
+	if err != nil {
+		return nil, fmt.Errorf("go list for %q: %w", goos, err)
+	}
+	out := map[string][]string{}
+	for dec := json.NewDecoder(bytes.NewReader(b)); ; {
+		var p struct {
+			ImportPath                                  string
+			GoFiles, CgoFiles, CFiles, CXXFiles, MFiles []string
+			HFiles, SFiles, TestGoFiles, XTestGoFiles   []string
+		}
+		if err := dec.Decode(&p); errors.Is(err, io.EOF) {
+			return out, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("go list for %q: %w", goos, err)
+		}
+		files := slices.Concat(p.GoFiles, p.CgoFiles, p.CFiles, p.CXXFiles, p.MFiles, p.HFiles, p.SFiles, p.TestGoFiles, p.XTestGoFiles)
+		slices.Sort(files)
+		out[p.ImportPath] = files
+	}
+}
+
+// makeSame marks as running without the race detector the packages whose
+// files are the same here and there, another system where they run with it:
+// the detector would see the same code twice. A package with a file of its
+// own for either system keeps it, as does one that is not there at all.
+func makeSame(pkgs []pkgTests, here, there map[string][]string) {
+	for i, pkg := range pkgs {
+		if files, ok := there[pkg.path]; ok && slices.Equal(files, here[pkg.path]) {
+			pkgs[i].plain = true
+		}
+	}
 }
 
 // makePlain marks the packages that run without the race detector: those of

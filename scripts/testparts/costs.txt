@@ -107,7 +107,7 @@
 608/100 lanflow/internal/view
 160/20 lanflow/internal/view TestLongNodeNames
 90/6 lanflow/internal/view TestTrayPanelLargeText
-0.1/25 lanflow/internal/view TestAccentLeavesNothingOver
+0.1/172 lanflow/internal/view TestAccentLeavesNothingOver # Windows; 22 on macOS, 35 on Linux
 45/5 lanflow/internal/view TestTrayPanelMenuRoom
 180/18 lanflow/internal/view TestDialogButtons
 0.1/164 lanflow/internal/view TestSnapshotsTranslated
@@ -136,7 +136,7 @@
 60/3 lanflow/internal/view TestNoteDoubleClick
 59/6 lanflow/internal/view TestFormAboveKeyboard
 57/4 lanflow/internal/view TestServiceVersion
-54/36 lanflow/internal/view TestAccentLeavesNothingBehind
+54/43 lanflow/internal/view TestAccentLeavesNothingBehind
 53/9 lanflow/internal/view TestChainWholeOnPhone
 52/6 lanflow/internal/view TestTrayPanelDirectNote
 51/8 lanflow/internal/view TestVPNEndShows
@@ -293,6 +293,7 @@
 
 126/22 lanflow/internal/view/env
 35/4 lanflow/internal/view/env TestPickGone
+0.1/19 lanflow/internal/view/env TestMenuBackGesture
 25/3 lanflow/internal/view/env TestTapBesideFieldNoEditMenu
 35/4 lanflow/internal/view/env TestPickMoves
 216/34 lanflow/internal/view/env TestDialogLayerSettles
@@ -468,7 +469,7 @@
 21/2 lanflow/internal/view/overview TestReducedMotionHasNoDots
 19/6 lanflow/internal/view/overview TestLandPathMatchesGround
 19/3 lanflow/internal/view/overview TestWheelZoomsInWindow
-18/4 lanflow/internal/view/overview TestFadedBarHasNoSeam
+18/25 lanflow/internal/view/overview TestFadedBarHasNoSeam
 18/2 lanflow/internal/view/overview TestCopyTerminalCommand
 17/1 lanflow/internal/view/overview TestGuideSceneRests
 17/2 lanflow/internal/view/overview TestGuide
