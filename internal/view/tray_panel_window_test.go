@@ -642,7 +642,8 @@ func TestTrayPanelCaptureFocus(t *testing.T) {
 }
 
 // TestTrayPanelLinuxControls: on Linux the tray panel shows both the system
-// proxy and TUN switches cleanly in each language.
+// proxy and TUN switches cleanly in each language, including large text scale
+// and inline TUN helper install expansion.
 func TestTrayPanelLinuxControls(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range i18n.Languages {
@@ -655,6 +656,14 @@ func TestTrayPanelLinuxControls(t *testing.T) {
 			t.Errorf("%s: missing TUN switch: %q", lang, tt.Texts())
 		}
 		trayLaidOut(t, tt)
+
+		large := traySnap{
+			name: "linux-large-tun",
+			os:   "linux",
+			pref: ui.Preferences{TextScale: 2},
+			prep: trayTaps("TUN 模式"),
+		}
+		trayLaidOut(t, large.open(t, false))
 	}
 }
 

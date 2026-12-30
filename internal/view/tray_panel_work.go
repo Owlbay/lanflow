@@ -92,7 +92,7 @@ func trayWayland(getenv func(string) string) bool {
 	}
 }
 
-// setOS has the panel be goos's: its shortcuts, whether it has TUN, its shape.
+// setOS has the panel be goos's: its shortcuts and its shape.
 func (p *trayPanel) setOS(goos string) {
 	p.os, p.centered = goos, goos == "linux"
 	e := p.work.e

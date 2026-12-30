@@ -206,6 +206,11 @@ func parseProcNetIPv6Route(data string) V6Route {
 		if iface == "" || iface == "lo" {
 			continue
 		}
+		// Ignore source-specific routes (f[3] is source prefix length in hex):
+		// e.g. `default from fdfe:dcba:9876::/126 dev Lanflow` is not a global ::/0.
+		if f[3] != "00" {
+			continue
+		}
 		dest, ok := parseHexIPv6(f[0])
 		if !ok {
 			continue
@@ -273,6 +278,130 @@ func isSystemdResolvedStub(servers []string) bool {
 		}
 	}
 	return true
+}
+
+// parseResolvectlRouteAllLink parses `resolvectl domain` output and returns
+// the interface name of a link that owns the catch-all routing domain `~.`,
+// which systemd-resolved prefers for global DNS resolution (e.g. Mihomo's TUN
+// link). Returns "" if no link has `~.`.
+func parseResolvectlRouteAllLink(out string) string {
+	var curIface string
+	for _, line := range strings.Split(out, "\n") {
+		if head, rest, ok := strings.Cut(line, ":"); ok && !strings.HasPrefix(line, " ") && !strings.HasPrefix(line, "\t") {
+			curIface = extractResolvectlIface(strings.TrimSpace(head))
+			if curIface != "" && hasRouteAllDomain(rest) {
+				return curIface
+			}
+			continue
+		}
+		if curIface != "" && hasRouteAllDomain(line) {
+			return curIface
+		}
+	}
+	return ""
+}
+
+func extractResolvectlIface(head string) string {
+	l := strings.IndexByte(head, '(')
+	r := strings.IndexByte(head, ')')
+	if l >= 0 && r > l+1 {
+		return strings.TrimSpace(head[l+1 : r])
+	}
+	return ""
+}
+
+func hasRouteAllDomain(s string) bool {
+	for _, tok := range strings.Fields(s) {
+		if tok == "~." {
+			return true
+		}
+	}
+	return false
+}
+
+// parseResolvectlEffectiveDNS returns the DNS servers systemd-resolved uses:
+// when a link holds the catch-all `~.` routing domain (such as an active TUN
+// link) and has DNS servers listed, those servers win; otherwise it falls back
+// to parseResolvectlDNS.
+func parseResolvectlEffectiveDNS(dnsOut, domainOut, iface string) []string {
+	if routeAll := parseResolvectlRouteAllLink(domainOut); routeAll != "" {
+		if servers := parseResolvectlLinkDNS(dnsOut, routeAll); len(servers) > 0 {
+			return servers
+		}
+	}
+	return parseResolvectlDNS(dnsOut, iface)
+}
+
+func parseResolvectlLinkDNS(out, iface string) []string {
+	var servers []string
+	for _, line := range strings.Split(out, "\n") {
+		head, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		if extractResolvectlIface(strings.TrimSpace(head)) != iface {
+			continue
+		}
+		for _, tok := range strings.Fields(rest) {
+			if ip := cleanDNSAddr(tok); ip != "" && ip != "127.0.0.53" && ip != "127.0.0.54" {
+				servers = append(servers, ip)
+			}
+		}
+	}
+	return dedup(servers)
+}
+
+// parseResolvectlPhysicalDNS returns upstream DNS servers for a physical
+// interface, skipping virtual/TUN links and synthetic TUN/Tailscale resolver
+// addresses (198.18.0.0/15, 100.100.100.100) in fallback selection.
+func parseResolvectlPhysicalDNS(out, iface string) []string {
+	var byIface, global, fallback []string
+	for _, line := range strings.Split(out, "\n") {
+		head, rest, ok := strings.Cut(line, ":")
+		if !ok {
+			continue
+		}
+		head = strings.TrimSpace(head)
+		linkIface := extractResolvectlIface(head)
+		var ips []string
+		for _, tok := range strings.Fields(rest) {
+			ip := cleanDNSAddr(tok)
+			if ip == "" || ip == "127.0.0.53" || ip == "127.0.0.54" || isSyntheticResolverIP(ip) {
+				continue
+			}
+			ips = append(ips, ip)
+		}
+		if len(ips) == 0 {
+			continue
+		}
+		switch {
+		case iface != "" && linkIface == iface:
+			byIface = append(byIface, ips...)
+		case strings.EqualFold(head, "Global"):
+			global = append(global, ips...)
+		case len(fallback) == 0 && (linkIface == "" || (!isVirtualName(linkIface) && !isLinuxTUNName(linkIface))):
+			fallback = append(fallback, ips...)
+		}
+	}
+	if len(byIface) > 0 {
+		return dedup(byIface)
+	}
+	if len(global) > 0 {
+		return dedup(global)
+	}
+	return dedup(fallback)
+}
+
+func isSyntheticResolverIP(s string) bool {
+	if s == "100.100.100.100" {
+		return true
+	}
+	a, err := netip.ParseAddr(s)
+	if err != nil {
+		return false
+	}
+	a = a.Unmap()
+	return a.Is4() && benchmark.Contains(a)
 }
 
 // parseResolvectlDNS parses `resolvectl dns` output, preferring the entry

@@ -344,14 +344,13 @@ func TestTrayPanelRechecksPermissions(t *testing.T) {
 func TestTrayPanelPlatforms(t *testing.T) {
 	for _, tc := range []struct {
 		os, quit, open string
-		tun            bool
-	}{{"", "⌘Q", "⌘O", true}, {"windows", "Ctrl+Q", "Ctrl+O", true}, {"linux", "Ctrl+Q", "Ctrl+O", true}} {
+	}{{"", "⌘Q", "⌘O"}, {"windows", "Ctrl+Q", "Ctrl+O"}, {"linux", "Ctrl+Q", "Ctrl+O"}} {
 		_, _, tt := newTrayState(t, newTrayAPI(t), tc.os)
-		if _, ok := tt.AccessByRole(ui.RoleSwitch, "TUN 模式"); ok != tc.tun || tt.HasText("TUN") != tc.tun {
-			t.Errorf("%q: TUN is there: %v, %q", tc.os, ok, tt.Texts())
+		if _, ok := tt.AccessByRole(ui.RoleSwitch, "TUN 模式"); !ok || !tt.HasText("TUN") {
+			t.Errorf("%q: TUN is missing: %v, %q", tc.os, ok, tt.Texts())
 		}
 		sw := traySwitch(t, tt, "系统代理").Bounds
-		if right := sw.X + sw.W; (right > trayPanelWidth-2*trayPanelPad-2) == tc.tun {
+		if right := sw.X + sw.W; right > trayPanelWidth-2*trayPanelPad-2 {
 			t.Errorf("%q: the switch of the system proxy ends at %.0f", tc.os, right)
 		}
 		if b, _ := tt.AccessByRole(ui.RoleButton, "打开 Lanflow"); b.Description != tc.open {
