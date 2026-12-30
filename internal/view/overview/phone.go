@@ -32,9 +32,11 @@ func (p *Page) PhoneActions(c *ui.Context) {
 	if env.Material() {
 		more = func(m *ui.Menu) {
 			p.appearanceMenu(c, m)
-			m.Separator()
-			if env.Item(m, i18n.T("恢复默认排列")).Disabled(!p.hasCustomOrder(true)).Chosen() {
-				p.resetOrder()
+			if p.hasCustomOrder(true) {
+				m.Separator()
+				if env.Item(m, i18n.T("恢复默认排列")).Chosen() {
+					p.resetOrder()
+				}
 			}
 		}
 	}

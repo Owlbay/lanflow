@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo/ui"
+	"github.com/egoist/mygo/ui/mobile"
 
 	"lanflow/internal/app/fake"
 	"lanflow/internal/i18n"
@@ -265,5 +266,50 @@ func TestHeroNodeUsesExitCountryWhenNoRoutes(t *testing.T) {
 	}
 	if !tt.HasText(env.CountryText(cc)) {
 		t.Fatalf("heroNode with rs=nil missing flag label %q; texts=%q", env.CountryText(cc), tt.Texts())
+	}
+}
+
+func TestAndroidPhoneMoreMenuResetOrder(t *testing.T) {
+	mobile.SetLook(mobile.Material)
+	t.Cleanup(func() { mobile.SetLook(mobile.Automatic) })
+	f := fake.NewInstant()
+	e, _ := testEnv(f)
+	e.Phone, e.Mobile, e.Touch = true, true, true
+	e.SetForm(env.FormPhone)
+	p := New(e)
+	tt := envtest.NewSketchTester(t, envtest.Themed(env.FormPhone, p.PhoneActions), 390, 400)
+	tt.Frame()
+
+	// Default order: ⋯ omits 恢复默认排列 so appearance menu geometry stays unchanged.
+	if err := tt.Click(i18n.T("更多")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if tt.HasText(i18n.T("恢复默认排列")) {
+		t.Fatalf("Android phone ⋯ should hide 恢复默认排列 when order is default")
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+
+	// Custom order: ⋯ shows 恢复默认排列 and clicking it resets OverviewOrder.
+	p.reorderCard(cardMode, cardConnection, defaultOrderPhone)
+	tt.Frame()
+	if err := tt.Click(i18n.T("更多")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if !tt.HasText(i18n.T("恢复默认排列")) {
+		t.Fatalf("Android phone ⋯ missing 恢复默认排列 with custom order; texts=%q", tt.Texts())
+	}
+	if err := tt.Click(i18n.T("恢复默认排列")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Advance(400 * time.Millisecond)
+	tt.Frame()
+	if p.hasCustomOrder(true) || len(f.UIState().OverviewOrder) != 0 {
+		t.Fatalf("expected reset order from Android ⋯ menu, got order=%v saved=%v", p.order, f.UIState().OverviewOrder)
 	}
 }

@@ -487,6 +487,10 @@ func (f *Fake) UIState() model.UIState {
 		u.PinnedProxies = make([]string, len(f.set.UI.PinnedProxies))
 		copy(u.PinnedProxies, f.set.UI.PinnedProxies)
 	}
+	if f.set.UI.OverviewOrder != nil {
+		u.OverviewOrder = make([]string, len(f.set.UI.OverviewOrder))
+		copy(u.OverviewOrder, f.set.UI.OverviewOrder)
+	}
 	return u
 }
 func (f *Fake) SaveUIState(u model.UIState) error {
@@ -496,6 +500,11 @@ func (f *Fake) SaveUIState(u model.UIState) error {
 		cp := make([]string, len(u.PinnedProxies))
 		copy(cp, u.PinnedProxies)
 		u.PinnedProxies = cp
+	}
+	if u.OverviewOrder != nil {
+		cp := make([]string, len(u.OverviewOrder))
+		copy(cp, u.OverviewOrder)
+		u.OverviewOrder = cp
 	}
 	f.set.UI = u
 	return nil
@@ -517,11 +526,20 @@ func (f *Fake) UpdateUIState(fn func(*model.UIState)) error {
 		u.PinnedProxies = make([]string, len(f.set.UI.PinnedProxies))
 		copy(u.PinnedProxies, f.set.UI.PinnedProxies)
 	}
+	if f.set.UI.OverviewOrder != nil {
+		u.OverviewOrder = make([]string, len(f.set.UI.OverviewOrder))
+		copy(u.OverviewOrder, f.set.UI.OverviewOrder)
+	}
 	fn(&u)
 	if u.PinnedProxies != nil {
 		cp := make([]string, len(u.PinnedProxies))
 		copy(cp, u.PinnedProxies)
 		u.PinnedProxies = cp
+	}
+	if u.OverviewOrder != nil {
+		cp := make([]string, len(u.OverviewOrder))
+		copy(cp, u.OverviewOrder)
+		u.OverviewOrder = cp
 	}
 	f.set.UI = u
 	return nil
