@@ -8,7 +8,7 @@ require (
 	github.com/Microsoft/go-winio v0.6.4
 	github.com/andybalholm/brotli v1.3.0
 	github.com/coder/websocket v1.8.17
-	github.com/dlclark/regexp2/v2 v2.16.0
+	github.com/dlclark/regexp2/v2 v2.16.2
 	github.com/dop251/goja v0.0.0-20261220122146-9812e7653544
 	github.com/ebitengine/purego v0.11.3
 	github.com/egoist/mygo v0.11.1
