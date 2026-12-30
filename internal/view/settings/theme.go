@@ -42,7 +42,7 @@ const scaleStep = 10
 // and applogo.Looks.
 var (
 	accentNames = map[string]string{"": "蓝色", "sky": "天蓝", "teal": "青色", "indigo": "靛蓝", "purple": "紫色", "plum": "梅紫"}
-	logoNames   = map[string]string{applogo.Auto: "默认", "light": "浅色", "dark": "深色", "blue": "蓝色", "teal": "青色", "purple": "紫色", "red": "红色", "orange": "橙色"}
+	logoNames   = map[string]string{applogo.Auto: "默认", "light": "浅色", "dark": "深色"}
 )
 
 // themeTab is 主题配置.

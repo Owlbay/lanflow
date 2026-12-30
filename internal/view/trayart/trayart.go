@@ -32,13 +32,13 @@ const (
 )
 
 // The menu bar / notification area icon (docs/design.md §7): the Lanflow
-// mark, a swallow in flight. The state shows in how much of it is solid: all
-// of it when traffic is taken over (system proxy or TUN), all but the tail
-// when only the core runs, none when it is stopped. A dot in the top right
-// corner marks HTTPS decryption, a red one an error; the tail bends out of
-// its way. A ring in the bottom left corner says that an agent waits for the
-// user's answer (specs/notifications §10), beside whatever else shows. On macOS
-// a small traffic graph may follow the mark.
+// mark, three flat waves. The state shows in which of them are solid: all three
+// when traffic is taken over (system proxy or TUN), the middle one when only
+// the core runs, none when it is stopped. A dot in the top right corner marks
+// HTTPS decryption, a red one an error; the top wave is cut short of it. A ring
+// in the bottom left corner says that an agent waits for the user's answer
+// (specs/notifications §10), beside whatever else shows. On macOS a small
+// traffic graph may follow the mark.
 
 // Look is everything the icon shows.
 type Look struct {
@@ -73,8 +73,12 @@ type Ink struct {
 }
 
 const (
-	faint     = 0.34 // opacity of what is not solid
-	GraphBars = 8
+	waveWidth = 1.4
+	// The opacity of what is not solid, by the bar: white shows fainter on a
+	// dark bar than black does on a light one.
+	faintLight = 0.34
+	faintDark  = 0.38
+	GraphBars  = 8
 	// graphLevels is how many heights above zero a bar of the graph takes.
 	graphLevels = 10
 	graphW      = 18.0 // the graph's width in points, after a 2.5-point gap
@@ -92,52 +96,58 @@ func iconWidth(l Look) float64 {
 	return w
 }
 
-// The swallow, drawn in the 18pt frame: whole, or as the body and the tail
-// with a gap between, for the state that shows the two apart. The badge's tail
-// is lower, clear of the dot.
+// The waves, drawn in the 18pt frame; waveTopCut is the top one with a dot
+// beside it.
 const (
-	swallow      = "M.46 12.64C.68 12.09 .93 11.85 1.08 11.37C1.42 10.31 2.41 9.73 4 9.43C4.46 9.34 2.97 7.97 3.3 6.06C3.79 3.19 7.04 1 11.4 .56C8.46 2.39 6.85 5.74 8.56 7.14C8.95 7.46 9.34 7.52 9.89 7.43C12.47 7.01 15.02 4.87 16.5 2.58C16.19 4.49 14.57 6.19 12.99 7.27C12.83 7.38 12.89 7.47 13.08 7.46C14.73 7.38 16.38 6.76 17.57 5.91C16.12 7.93 13.45 8.2 11.28 9.68C10.43 10.26 10.65 11.05 11.24 11.96C12.64 14.13 15.08 16.14 16.94 16.82C12.75 17.49 8.12 15.46 5.47 12.81C4.6 11.94 3.71 12.88 2.26 12.37C1.72 12.18 1.1 12.37 .46 12.64Z"
-	swallowBody  = "M.46 12.64C.68 12.09 .93 11.85 1.08 11.37C1.42 10.31 2.41 9.73 4 9.43C4.46 9.34 2.97 7.97 3.3 6.06C3.79 3.19 7.04 1 11.4 .56C8.46 2.39 6.85 5.74 8.56 7.14C8.95 7.46 9.34 7.52 9.89 7.43C10.01 7.41 10.09 7.39 10.2 7.37C10.32 8.28 10.7 9.05 11.28 9.68C10.43 10.26 10.65 11.05 11.24 11.96C12.64 14.13 15.08 16.14 16.94 16.82C12.75 17.49 8.12 15.46 5.47 12.81C4.6 11.94 3.71 12.88 2.26 12.37C1.72 12.18 1.1 12.37 .46 12.64Z"
-	swallowTail  = "M11.25 7.04C13.36 6.23 15.29 4.52 16.5 2.58C16.19 4.49 14.57 6.19 12.99 7.27C12.83 7.38 12.89 7.47 13.08 7.46C14.73 7.38 16.38 6.76 17.57 5.91C16.33 7.67 14.1 8.1 12.22 9.11C11.71 8.53 11.4 7.86 11.25 7.04Z"
-	swallowBadge = "M.46 12.64C.68 12.09 .93 11.85 1.08 11.37C1.42 10.31 2.41 9.73 4 9.43C4.46 9.34 2.97 7.97 3.3 6.06C3.79 3.19 7.04 1 11.4 .56C8.46 2.39 6.85 5.74 8.56 7.14C8.95 7.46 9.34 7.52 9.89 7.43C11.26 7.21 12.74 5.94 13.58 4.43C13.49 5.73 12.85 6.85 11.96 7.56C11.75 7.73 11.83 7.85 12.12 7.84C14.44 7.76 16.14 7.02 17.57 5.99C16.28 8.18 13.45 8.2 11.28 9.68C10.43 10.26 10.65 11.05 11.24 11.96C12.64 14.13 15.08 16.14 16.94 16.82C12.75 17.49 8.12 15.46 5.47 12.81C4.6 11.94 3.71 12.88 2.26 12.37C1.72 12.18 1.1 12.37 .46 12.64Z"
-	badgeTail    = "M11.25 6.95C12.15 6.4 13 5.48 13.58 4.43C13.49 5.73 12.85 6.85 11.96 7.56C11.75 7.73 11.83 7.85 12.12 7.84C14.44 7.76 16.14 7.02 17.57 5.99C16.4 7.98 14.1 8.1 12.22 9.11C11.71 8.53 11.4 7.86 11.25 6.95Z"
-
-	// markFrame insets the mark to about 16pt, the size of the icons beside
-	// it in the macOS menu bar; badgeFrame lowers the swallow under the dot.
-	markFrame  = "translate(.72 .72) scale(.92)"
-	badgeFrame = "translate(.25 1.12) scale(.94)"
+	waveTop    = "M3.4 6c1.9-1.5 3.7-1.5 5.6 0s3.7 1.5 5.6 0"
+	waveTopCut = "M3.4 6c1.9-1.5 3.7-1.5 5.6 0"
+	waveMid    = "M3.4 9.2c1.9-1.5 3.7-1.5 5.6 0s3.7 1.5 5.6 0"
+	waveBottom = "M3.4 12.4c1.9-1.5 3.7-1.5 5.6 0s3.7 1.5 5.6 0"
 )
 
-// SVG is the icon (mark and optional traffic graph) as SVG in points (18 tall).
-func SVG(l Look) string {
-	var b strings.Builder
-	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %g 18" fill="currentColor"><g transform="%s">`, iconWidth(l), markFrame)
-	whole, tail, frame := swallow, swallowTail, "translate(0 0)"
-	if l.Capture || l.State == Error {
-		whole, tail, frame = swallowBadge, badgeTail, badgeFrame
+func faintOpacity(dark bool) float64 {
+	if dark {
+		return faintDark
 	}
-	path := func(d string, opacity float64) {
-		fmt.Fprintf(&b, `<path d="%s" fill-opacity="%.2f" transform="%s"/>`, d, opacity, frame)
-	}
-	switch l.State {
+	return faintLight
+}
+
+// waveOpacity is the opacity of the top, middle and bottom wave.
+func waveOpacity(state State, faint float64) [3]float64 {
+	switch state {
 	case On:
-		path(whole, 1)
+		return [3]float64{1, 1, 1}
 	case Half:
-		path(swallowBody, 1)
-		path(tail, faint)
+		return [3]float64{faint, 1, faint}
 	default: // off, error
-		path(whole, faint)
+		return [3]float64{faint, faint, faint}
 	}
-	switch {
-	case l.State == Error:
-		b.WriteString(`<circle cx="15.2" cy="2.8" r="2.5" fill="#FF3B30"/>`)
-	case l.Capture:
-		b.WriteString(`<circle cx="15.2" cy="2.8" r="2.3"/>`)
+}
+
+// SVG is the icon (mark and optional traffic graph) as SVG in points (18 tall),
+// for a bar as dark as ink says; its colours are Render's.
+func SVG(l Look, ink Ink) string {
+	faint := faintOpacity(ink.Dark)
+	var b strings.Builder
+	fmt.Fprintf(&b, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 %g 18" fill="currentColor"><g fill="none" stroke="currentColor" stroke-width="%g" stroke-linecap="round">`, iconWidth(l), waveWidth)
+	top := waveTop
+	if l.Capture || l.State == Error {
+		top = waveTopCut
 	}
-	if l.Ask {
-		b.WriteString(`<circle cx="2.8" cy="15.7" r="1.6" fill="none" stroke="currentColor" stroke-width="1.3"/>`)
+	opacity := waveOpacity(l.State, faint)
+	for i, d := range []string{top, waveMid, waveBottom} {
+		fmt.Fprintf(&b, `<path d="%s" stroke-opacity="%.2f"/>`, d, opacity[i])
 	}
 	b.WriteString(`</g>`)
+	switch {
+	case l.State == Error:
+		b.WriteString(`<circle cx="14" cy="4.6" r="2.4" fill="#FF3B30"/>`)
+	case l.Capture:
+		b.WriteString(`<circle cx="14" cy="4.6" r="2.1"/>`)
+	}
+	if l.Ask {
+		b.WriteString(`<circle cx="3" cy="16" r="1.3" fill="none" stroke="currentColor" stroke-width="1.1"/>`)
+	}
 	if l.Graph != nil {
 		// bars on a faint baseline, bottom-aligned with the mark
 		x0, base, h := 21.0, 15.5, 12.0
@@ -166,6 +176,7 @@ type baseIconKey struct {
 	tun     bool
 	capture bool
 	ask     bool
+	dark    bool // sets the opacity of the faint waves
 	col     color.NRGBA
 }
 
@@ -253,12 +264,12 @@ func Render(l Look, ink Ink) image.Image {
 	iconPx := int(math.Round(iconWidth(l) * 2))
 	var img *image.RGBA
 	if l.Graph == nil {
-		bk := baseIconKey{state: l.State, tun: l.TUN, capture: l.Capture, ask: l.Ask, col: col}
+		bk := baseIconKey{state: l.State, tun: l.TUN, capture: l.Capture, ask: l.Ask, dark: ink.Dark, col: col}
 		baseIconMu.Lock()
 		img = baseIconCache[bk]
 		baseIconMu.Unlock()
 		if img == nil {
-			s := ui.MustParseSVG([]byte(SVG(l)))
+			s := ui.MustParseSVG([]byte(SVG(l, ink)))
 			img = s.Image(iconPx, 36, col)
 			baseIconMu.Lock()
 			if len(baseIconCache) > 32 {
@@ -268,7 +279,7 @@ func Render(l Look, ink Ink) image.Image {
 			baseIconMu.Unlock()
 		}
 	} else {
-		s := ui.MustParseSVG([]byte(SVG(l)))
+		s := ui.MustParseSVG([]byte(SVG(l, ink)))
 		img = s.Image(iconPx, 36, col)
 	}
 

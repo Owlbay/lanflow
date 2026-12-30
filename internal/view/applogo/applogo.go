@@ -16,7 +16,7 @@ import (
 const Auto = ""
 
 // Looks lists the looks, Auto first.
-var Looks = []string{Auto, "light", "dark", "blue", "teal", "purple", "red", "orange"}
+var Looks = []string{Auto, "light", "dark"}
 
 //go:embed icon-*.png
 var icons embed.FS
