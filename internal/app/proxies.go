@@ -35,6 +35,7 @@ func proxySnapshotEqual(a, b model.ProxySnapshot) bool {
 			av.Delay != bv.Delay ||
 			av.Testing != bv.Testing ||
 			av.Provider != bv.Provider ||
+			av.ExitCountry != bv.ExitCountry ||
 			!slices.Equal(av.DelayHistory, bv.DelayHistory) {
 			return false
 		}

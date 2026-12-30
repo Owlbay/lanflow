@@ -104,5 +104,9 @@ func copyUIState(u model.UIState) model.UIState {
 		out.PinnedProxies = make([]string, len(u.PinnedProxies))
 		copy(out.PinnedProxies, u.PinnedProxies)
 	}
+	if u.OverviewOrder != nil {
+		out.OverviewOrder = make([]string, len(u.OverviewOrder))
+		copy(out.OverviewOrder, u.OverviewOrder)
+	}
 	return out
 }

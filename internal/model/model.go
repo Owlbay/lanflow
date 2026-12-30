@@ -358,6 +358,9 @@ type UIState struct {
 	// NotificationOfferClosed: the user closed the line of 概览 that offers
 	// notifications of the system. It is offered nowhere else.
 	NotificationOfferClosed bool
+	// OverviewOrder stores the user's custom card order on the 概览 page.
+	// Empty means the default layout.
+	OverviewOrder []string `json:"overviewOrder,omitempty"`
 	// ShortcutsConfirmed are, by action, the shortcuts a Wayland desktop
 	// confirmed: it asks about one as it is bound, so only these are bound
 	// without a click of the user's. The service alone writes it.

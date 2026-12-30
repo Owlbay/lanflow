@@ -21,6 +21,7 @@ import (
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/app"
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/profile"
@@ -393,6 +394,24 @@ func (p *Page) View(c *ui.Context) {
 	p.settingsDialog(c)
 }
 
+// exitCountry resolves the ISO country code for a probe target: measured probe
+// report first, then ProxySnapshot.ExitCountry, then node-name guess.
+func (p *Page) exitCountry(target string, snap model.ProxySnapshot, probe model.ProbeState) string {
+	if target == "" || target == model.ProbeDirect {
+		return ""
+	}
+	if ip, ok := probe.IP[target]; ok && len(ip.Addresses) > 0 && ip.Addresses[0].Place != nil && ip.Addresses[0].Place.Country != "" {
+		return ip.Addresses[0].Place.Country
+	}
+	if cc := snap.Proxies[target].ExitCountry; cc != "" {
+		return cc
+	}
+	if at, ok := geo.FromName(target); ok {
+		return at.Country
+	}
+	return ""
+}
+
 // exitButton is the header's list of exits, the one chosen on it.
 func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
 	name := env.Shown(p.label(target))
@@ -417,10 +436,12 @@ func (p *Page) exitButton(c *ui.Context, l layout, target string) env.Btn {
 		p.picked = target
 	}
 	p.shownExit = p.picked
-	exits := p.exits()
+	snap, _ := p.nodes(p.e.API.Status())
+	probe := p.e.API.Probe()
+	exits := targets(snap)
 	items := make([]env.PickItem, len(exits))
 	for i, o := range exits {
-		items[i] = env.PickItem{Value: o, Label: p.label(o)}
+		items[i] = env.PickItem{Value: o, Label: p.label(o), Code: p.exitCountry(o, snap, probe)}
 	}
 	b := env.Btn{Label: short, Chevron: true, Pick: &env.PickOptions{Title: i18n.T("出口"), Items: items, Value: &p.picked}}
 	if short != label {

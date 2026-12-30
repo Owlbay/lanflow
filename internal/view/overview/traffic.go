@@ -116,7 +116,7 @@ func (p *Page) trafficCard(c *ui.Context, low bool) ui.Element {
 				title.MinHeight(env.TouchSize).MinWidth(env.TouchSize)
 			}
 			title.Children(func() { tileHead(c, i18n.T("今天的流量"), true, nil) })
-			if title.Clicked() {
+			if title.Clicked() && !p.clickSuppressed(c, cardToday) {
 				p.e.Navigate(env.Stats, "")
 			}
 			if low {

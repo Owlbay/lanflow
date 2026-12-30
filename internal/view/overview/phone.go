@@ -30,7 +30,15 @@ func (p *Page) PhoneActions(c *ui.Context) {
 		more = t.More
 	}
 	if env.Material() {
-		more = func(m *ui.Menu) { p.appearanceMenu(c, m) }
+		more = func(m *ui.Menu) {
+			p.appearanceMenu(c, m)
+			if p.hasCustomOrder(true) {
+				m.Separator()
+				if env.Item(m, i18n.T("恢复默认排列")).Chosen() {
+					p.resetOrder()
+				}
+			}
+		}
 	}
 	if more != nil {
 		b := env.Button(c.Key("more"), env.Btn{Kind: env.Plain, Icon: "more", IconOnly: true, Label: i18n.T("更多")})
@@ -56,67 +64,46 @@ func (p *Page) appearanceMenu(c *ui.Context, m *ui.Menu) {
 	}
 }
 
-// phoneView lays the cards out in one column that scrolls. The speeds, and the
-// subscription with the connections, and the memory with the nodes, share a
-// row, but not with enlarged text, nor where a title has no room in half of it.
+// phoneView lays the cards out in a scrollable 2-column grid matching the
+// desktop/tablet drag-and-drop card model.
 func (p *Page) phoneView(c *ui.Context, st model.Status) {
 	z := env.Sizes(c)
 	rs := p.routes(time.Now())
 	up, down := p.e.API.TrafficHistory()
 	w, _ := c.Size()
 	half := (w - 2*z.PagePad - z.CardGap) / 2
-	pair := func(fit bool, a, b func()) {
-		if env.TextScale(c) >= 1.5 || !fit {
-			// A column of its own each: right in the page's, a card, which
-			// grows and clips, is squeezed and cuts off its curve.
-			ui.Column(c).Children(a)
-			ui.Column(c).Children(b)
-			return
-		}
-		row(c, []int{columns / 2, columns / 2}, a, b)
-	}
 	p.e.Scroll(c, env.Overview).Grow(1).MinHeight(0).Children(func() {
 		ui.Column(c).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap).Children(func() {
 			p.coreBanners(c, st)
-			p.heroCard(c, st, rs)
 			p.notifyCard(c, st)
-			p.phoneMode(c, st)
-			pair(headFits(c, i18n.T("下载"), arrowSize, half) && headFits(c, i18n.T("上传"), arrowSize, half),
-				func() { p.speedCard(c, st, false, down) },
-				func() { p.speedCard(c, st, true, up) },
-			)
-			if st.Core == model.CoreRunning {
-				p.splitCard(c, st)
+			p.restoreOrder()
+			p.baseOrder = defaultOrderPhone
+			p.syncOrderTransition(c, false)
+			specs := []cardSpec{
+				{id: cardConnection, title: i18n.T("连接状态"), span: 2, build: func() ui.Element { return p.heroCard(c, st, rs) }},
+				{id: cardMode, title: i18n.T("模式"), span: 2, build: func() ui.Element { return p.modeCard(c, st) }},
+				{id: cardDown, title: i18n.T("下载"), span: 1, build: func() ui.Element { return p.speedCard(c, st, false, down) }},
+				{id: cardUp, title: i18n.T("上传"), span: 1, build: func() ui.Element { return p.speedCard(c, st, true, up) }},
 			}
-			pair(headFits(c, i18n.T("订阅"), linkSize, half) && headFits(c, i18n.T("连接"), linkSize, half),
-				func() { p.subscriptionCard(c) },
-				func() { p.connectionsCard(c) },
+			if st.Core == model.CoreRunning {
+				specs = append(specs, cardSpec{id: cardSplit, title: i18n.T("分流速率"), span: 2, build: func() ui.Element { return p.splitCard(c, st) }})
+			}
+			specs = append(specs,
+				cardSpec{id: cardSub, title: i18n.T("订阅"), span: 1, build: func() ui.Element { return p.subscriptionCard(c) }},
+				cardSpec{id: cardConns, title: i18n.T("连接"), span: 1, build: func() ui.Element { return p.connectionsCard(c) }},
+				cardSpec{id: cardMemory, title: i18n.T("内存"), span: 1, build: func() ui.Element { return p.memoryCard(c, st) }},
+				cardSpec{id: cardNodes, title: i18n.T("节点|概览"), span: 1, build: func() ui.Element { return p.nodesCard(c) }},
+				cardSpec{id: cardExits, title: i18n.T("出口"), span: 2, build: func() ui.Element { return p.exitsCard(c, st, rs) }},
+				cardSpec{id: cardToday, title: i18n.T("今天的流量"), span: 2, build: func() ui.Element { return p.trafficCard(c, false) }},
 			)
-			pair(headFits(c, i18n.T("内存"), 0, half) && headFits(c, i18n.T("节点|概览"), linkSize, half),
-				func() { p.memoryCard(c, st) },
-				func() { p.nodesCard(c) },
-			)
-			p.exitsCard(c, st, rs).MinHeight(exitsAcross)
-			p.trafficCard(c, false)
+			ordered := orderCards(specs, effectiveOrder(p.order, p.baseOrder))
+			p.layoutPhone(c, ordered, half)
 		})
 	})
 }
 
-// phoneMode is modeCard's control on the page itself, the screen's width.
-func (p *Page) phoneMode(c *ui.Context, st model.Status) {
-	p.mu.Lock()
-	pending := p.pendingMode
-	p.mu.Unlock()
-	mode := st.Mode
-	if pending != nil {
-		mode = *pending
-	}
-	env.Segment(c, modeNames(), modeIndex(mode), func(i int) { p.setMode(modes[i]) }).
-		FillWidth().Label(i18n.T("模式"))
-}
-
 // splitCard is how much of the speed goes through nodes and how much direct.
-func (p *Page) splitCard(c *ui.Context, st model.Status) {
+func (p *Page) splitCard(c *ui.Context, st model.Status) ui.Element {
 	k, z := env.Tokens(c), env.Sizes(c)
 	// Each way's speeds are a column, as wide as the wider of the two; they
 	// wrap with enlarged text, and are none.
@@ -143,7 +130,7 @@ func (p *Page) splitCard(c *ui.Context, st model.Status) {
 			})
 		})
 	}
-	env.Card(c.Key("split")).Padding(12, z.CardPad).Gap(8).Children(func() {
+	return env.Card(c.Key("split")).Padding(12, z.CardPad).Gap(8).Children(func() {
 		line(k.Main, i18n.T("代理"), down(st.ProxyDown), up(st.ProxyUp))
 		line(k.Direct, i18n.T("直连"), down(st.DirectDown), up(st.DirectUp))
 	})

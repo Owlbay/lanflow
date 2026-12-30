@@ -99,6 +99,13 @@ func init() {
 			"今天的流量，打开统计页": "Traffic today, opens Stats",
 			"下载 %s，上传 %s": "%s down, %s up",
 
+			// internal/view/overview/drag.go
+			"恢复默认排列":  "Reset Layout",
+			"拖动排序：%s": "Drag to reorder: %s",
+			"拖动调整顺序":  "Drag to reorder",
+			"连接状态":    "Connection Status",
+			"分流速率":    "Traffic Split",
+
 			// internal/view/overview/welcome.go
 			"先复制机场提供的订阅链接": "Copy the subscription link from your provider first",
 			"从剪贴板导入":       "Import from Clipboard",

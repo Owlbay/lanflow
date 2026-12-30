@@ -316,7 +316,7 @@ func (p *Page) mapBox(c *ui.Context, rs []route, you *model.Place, guessed, run,
 				}
 				cursor = ui.CursorPointer
 				m.Tooltip(env.Shown(i18n.Tf("查看经 %s 的连接", q)))
-				if !dragged && m.Clicked() {
+				if !dragged && m.Clicked() && !p.clickSuppressed(c, cardExits) {
 					p.e.Navigate(env.Conns, q)
 				}
 			}
