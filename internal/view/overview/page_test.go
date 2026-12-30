@@ -280,9 +280,15 @@ func TestCopyTerminalCommand(t *testing.T) {
 	tt = ui.NewTester(envtest.Themed(env.FormTablet, New(e).View), 966, 780)
 	mobile.SetLook(mobile.Material)
 	tt.Frame()
-	if _, ok := tt.Access("更多"); ok {
-		t.Errorf("an Android tablet has ⋯: %q", tt.Texts())
+	if err := tt.Click("更多"); err != nil {
+		t.Fatalf("an Android tablet ⋯: %v", err)
 	}
+	tt.Frame()
+	if tt.HasText("重启内核") || tt.HasText("复制终端代理命令") || !tt.HasText("恢复默认排列") {
+		t.Errorf("an Android tablet's ⋯: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Frame()
 	mobile.SetLook(mobile.Cupertino)
 	tt.Frame()
 	if err := tt.Click("更多"); err != nil {

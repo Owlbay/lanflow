@@ -115,7 +115,7 @@ func (p *Page) routeRow(c *ui.Context, rt route, node model.Proxy, name string) 
 		})
 		env.Delay(c, node.Delay, node.Testing)
 	})
-	if row.Clicked() {
+	if row.Clicked() && !p.clickSuppressed(c, cardExits) {
 		p.e.Navigate(env.Proxies, rt.Group)
 	}
 }

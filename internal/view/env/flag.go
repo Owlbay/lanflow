@@ -18,38 +18,74 @@ import (
 //go:embed flags/*.svg
 var flagFiles embed.FS
 
+const flagBitmapSize = 128
+
 var (
-	flagMu sync.Mutex
-	flags  = map[string]*ui.SVG{} // those shown so far; nil for a code without one
+	flagMu      sync.Mutex
+	flagSVGs    = map[string]*ui.SVG{}    // parsed SVGs, keyed by uppercase ISO code
+	flagBitmaps = map[string]*ui.Bitmap{} // rasterized bitmaps, keyed by uppercase ISO code; nil for a code without one
 )
 
-// flagOf is the flag of an ISO country code, nil where there is none.
-func flagOf(code string) *ui.SVG {
+// flagSVGOf parses and caches the embedded round flag SVG for an ISO country code.
+func flagSVGOf(code string) *ui.SVG {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if code == "" {
+		return nil
+	}
 	flagMu.Lock()
 	defer flagMu.Unlock()
-	f, ok := flags[code]
+	s, ok := flagSVGs[code]
 	if !ok {
 		if b, err := flagFiles.ReadFile("flags/" + strings.ToLower(code) + ".svg"); err == nil {
-			f, _ = ui.ParseSVG(b)
+			s, _ = ui.ParseSVG(b)
 		}
-		flags[code] = f
+		flagSVGs[code] = s
 	}
-	return f
+	return s
+}
+
+// flagOf returns a pre-rasterized bitmap for an ISO country code, nil where there
+// is none. Using *ui.Bitmap routes flags through the same GPU texture pipeline
+// as app icons and the globe ground, avoiding SVG <mask> re-rasterization and
+// fractional-DPR cache thrashing on real mobile devices.
+func flagOf(code string) *ui.Bitmap {
+	code = strings.ToUpper(strings.TrimSpace(code))
+	if code == "" {
+		return nil
+	}
+	flagMu.Lock()
+	bm, ok := flagBitmaps[code]
+	flagMu.Unlock()
+	if ok {
+		return bm
+	}
+	s := flagSVGOf(code)
+	if s != nil {
+		bm = ui.NewBitmap(s.Image(flagBitmapSize, flagBitmapSize, nil))
+	}
+	flagMu.Lock()
+	if existing, exists := flagBitmaps[code]; exists {
+		flagMu.Unlock()
+		return existing
+	}
+	flagBitmaps[code] = bm
+	flagMu.Unlock()
+	return bm
 }
 
 // HasFlag reports whether an embedded round flag exists for the ISO country
 // code.
-func HasFlag(code string) bool { return code != "" && flagOf(code) != nil }
+func HasFlag(code string) bool { return flagSVGOf(code) != nil }
 
 // Flag draws the round flag of an ISO country code, named for screen readers
 // and in its tooltip. It reports false, and draws nothing, where there is none.
 func Flag(c *ui.Context, code string, size float32) bool {
-	f := flagOf(code)
-	if f == nil {
+	bm := flagOf(code)
+	if bm == nil {
 		return false
 	}
-	name := CountryText(code)
-	ui.Image(c, f).Size(size, size).Shrink(0).Label(name).Tooltip(name)
+	name := CountryText(strings.ToUpper(strings.TrimSpace(code)))
+	ui.Image(c, bm).Size(size, size).Shrink(0).Label(name).Tooltip(name)
 	return true
 }
 
@@ -57,11 +93,11 @@ func Flag(c *ui.Context, code string, size float32) bool {
 // node's name, hidden from screen readers and without a tooltip of its own. It
 // reports false, and draws nothing, where there is none.
 func FlagIcon(c *ui.Context, code string, size float32) bool {
-	f := flagOf(code)
-	if f == nil {
+	bm := flagOf(code)
+	if bm == nil {
 		return false
 	}
-	ui.Image(c, f).Size(size, size).Shrink(0).AccessHidden(true)
+	ui.Image(c, bm).Size(size, size).Shrink(0).AccessHidden(true)
 	return true
 }
 

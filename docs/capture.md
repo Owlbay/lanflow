@@ -27,7 +27,7 @@
 | Mihomo 主线没有 MitM，解密层由 Lanflow 用 Go 自写 | 官方规则文档无 MITM/rewrite；旧版本文件检查过源码 `3f27ef3` |
 | 采用「Mihomo 规则分流 → http 出站 → 解密进程 → 专用 listener 回流」 | 系统代理与 TUN 统一；未选中流量零影响；内核不改。草案标为待验证的内核能力**全部已验证** |
 | 放弃「解密层放在 Mihomo 前面」 | TUN 下无效；开启后全部系统代理流量都经过 Lanflow 进程 |
-| 解密层是**独立子进程** `lanflow capture-agent`，从 M1 开始 | GUI 崩溃时内核仍在运行（`internal/core/pidfile.go` `killOrphan`；TUN 下由 helper 托管），进程内解密层会让选中应用断网；同时隔离 96 MiB 软上限（`main_pprof.go`）与私钥 |
+| 解密层是**独立子进程** `lanflow capture-agent`，从 M1 开始 | GUI 崩溃时内核仍在运行（`internal/core/pidfile.go` `killOrphan`；TUN 下由 helper 托管），进程内解密层会让选中应用断网；同时隔离 96 MiB 软上限（`cmd/lanflow/main_pprof.go`）与私钥 |
 | TLS 终止后**明文字节原样双向拷贝**，旁路解析一份副本 | `net/http` / `http2` 重组会补 `Accept-Encoding`、`User-Agent`，改头名大小写和顺序，改 h2 SETTINGS/HPACK 指纹 |
 | 规则层只是第一道过滤，**解密进程自己执行选择集**并带回环熔断 | 订阅可引用解密出站造成任意解密与无限回环（已复现：2 秒内回环 625 层） |
 | 只解密本机来源（回环 / TUN） | allow-lan 时局域网设备的流量也会命中域名规则 |
@@ -215,7 +215,7 @@ Lanflow 自身的订阅更新、内核下载不经 Mihomo，不受影响。
 | 生成 | 首次启用时生成 ECDSA P-256，`CN=Lanflow Local CA (<主机名> <日期>)`，`O=Lanflow`，`CA:true, pathlen:0`，`certSign|cRLSign`，128 位随机序列号，**有效期 90 天** |
 | 名称约束 | `excludedSubtrees`：高价值域（银行、Apple ID、Microsoft 登录等）+ 全部 IP（`0.0.0.0/0`、`::/0`）。名单写进 CA 后只能靠重签更新，这是接受的取舍。**已验证（M0）**：Go `x509`、macOS SecTrust（`security verify-cert -r` 临时锚点，不改钥匙串）、系统 curl（LibreSSL `--cacert`）三者都拒绝违反约束的叶子（子域、顶域、IP SAN 都拒）。**待验证（VM）**：根装进登录钥匙串并设为信任后，Safari / Chrome 是否同样执行（§14.2 V3） |
 | 私钥：Windows | **M1 起**用 CNG Software KSP 不可导出密钥（`NCRYPT_EXPORT_POLICY = 0`），不放凭据管理器（同用户进程可 `CredRead`，无弹窗） |
-| 私钥：macOS | M1 用 `main_secrets.go` 的 MyGo Secrets（登录钥匙串）。未签名应用每次升级会弹「允许访问」，见 §11；Secure Enclave 降为研究项（需 cgo+Swift 桥接或钥匙串访问组权限，未签名应用拿不到） |
+| 私钥：macOS | M1 用 `cmd/lanflow/main_secrets.go` 的 MyGo Secrets（登录钥匙串）。未签名应用每次升级会弹「允许访问」，见 §11；Secure Enclave 降为研究项（需 cgo+Swift 桥接或钥匙串访问组权限，未签名应用拿不到） |
 | 无凭据库 | 拒绝启用解密，不落盘明文私钥（`internal/app/backup.go` 的混淆文件回退不可用于此） |
 | 叶子 | SAN = SNI，精确名不签通配；`now-1h ~ now+7d`；会话内单独 P-256 叶子密钥；LRU 1024 张，按主机 singleflight |
 | 信任安装 | 由用户点「安装根证书」（确认框后是系统框）。Linux 和 iOS 不能由 Lanflow 安装，按钮是「导出证书…」并写明步骤；iOS 装好描述文件后还要在「证书信任设置」里打开。macOS `security add-trusted-cert -r trustRoot -p ssl -k ~/Library/Keychains/login.keychain-db`（用户域，只在 GUI 进程调用；helper 不新增证书命令）；Windows `CertAddEncodedCertificateToStore(CurrentUser\Root)`（系统强制确认框） |

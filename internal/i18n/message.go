@@ -142,22 +142,36 @@ const maxMessages = 512
 // messageCache remembers what Message made of a text: a list of records
 // shows and searches the same few errors on every frame.
 type messageCache struct {
-	mu sync.Mutex
-	m  map[string]string
+	mu   sync.Mutex
+	m    map[string]string
+	prev map[string]string
 }
 
 func (c *messageCache) get(text string) (string, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	s, ok := c.m[text]
-	return s, ok
+	if s, ok := c.m[text]; ok {
+		return s, true
+	}
+	if s, ok := c.prev[text]; ok {
+		if len(c.m) >= maxMessages/2 {
+			c.prev = c.m
+			c.m = make(map[string]string, maxMessages/2)
+		}
+		c.m[text] = s
+		return s, true
+	}
+	return "", false
 }
 
 func (c *messageCache) put(text, out string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.m == nil || len(c.m) >= maxMessages {
-		c.m = map[string]string{}
+	if c.m == nil {
+		c.m = make(map[string]string, maxMessages/2)
+	} else if len(c.m) >= maxMessages/2 {
+		c.prev = c.m
+		c.m = make(map[string]string, maxMessages/2)
 	}
 	c.m[text] = out
 }

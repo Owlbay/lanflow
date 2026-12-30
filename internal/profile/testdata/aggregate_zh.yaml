@@ -55,14 +55,16 @@ proxy-groups:
       - HY2
     url: https://www.gstatic.com/generate_204
     interval: 300
-    lazy: false
+    tolerance: 50
+    lazy: true
   - name: "🇺🇸 美国节点"
     type: url-test
     proxies:
       - US 洛杉矶
     url: https://www.gstatic.com/generate_204
     interval: 300
-    lazy: false
+    tolerance: 50
+    lazy: true
   - name: "🛑 广告拦截"
     type: select
     proxies:

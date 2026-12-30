@@ -56,7 +56,7 @@ var ownTUNRanges = []netip.Prefix{
 // isOwnTUN reports whether iface is Lanflow's TUN: the fixed device name
 // first, else (an older core that ignored the name) one of its addresses.
 func isOwnTUN(iface string) bool {
-	if iface == profile.TUNDevice || strings.EqualFold(iface, profile.WindowsTUNDevice) {
+	if iface == profile.TUNDevice || strings.EqualFold(iface, profile.WindowsTUNDevice) || strings.EqualFold(iface, profile.LinuxTUNDevice) {
 		return true
 	}
 	i, err := net.InterfaceByName(iface)

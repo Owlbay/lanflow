@@ -11,11 +11,6 @@ import (
 	"lanflow/internal/platform/perm"
 )
 
-// NoTUNHelper is true where Lanflow has no privileged helper yet, so TUN
-// mode cannot be turned on: Linux, until the helper runs there as a
-// systemd service.
-func NoTUNHelper(e *Env) bool { return e.Linux }
-
 // tunJobs holds, for each window that asked for TUN to be switched, where that
 // takes the switch, also while the user is asked for its helper: the service
 // knows of it only once the call goes ahead. An entry goes with its job.
@@ -147,11 +142,6 @@ func setTUN(e *Env, on bool, done func(err error), ask func(on bool)) {
 		return
 	}
 	stale := e.API.Status().HelperReinstall
-	if NoTUNHelper(e) && !stale && !e.API.TUNHelperInstalled() {
-		e.Note(Note{Level: Attention, Title: failed, Detail: i18n.T("Linux 版暂不支持 TUN 模式，请先使用系统代理")})
-		e.Redraw() // the switch goes back to off
-		return
-	}
 	action := i18n.T("安装并开启")
 	if stale {
 		action = "" // 重新安装: TUN was on before
@@ -197,8 +187,6 @@ func (e *Env) TUNNote(idle string, done func(err error)) PermissionNote {
 		n.Text, n.Tone = i18n.T("需要重新安装权限组件"), PermissionWarn
 	case st.TUNAvailable || st.TUN:
 		n.Text, n.Tone = idle, PermissionMuted
-	case NoTUNHelper(e):
-		n.Text, n.Tone = i18n.T("Linux 版暂不支持"), PermissionMuted
 	default:
 		n.Text, n.Tone = i18n.T("首次开启需安装权限组件"), PermissionMuted
 	}

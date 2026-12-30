@@ -42,6 +42,12 @@ func (p *Page) delaySection(c *ui.Context, s model.Settings) {
 			s.DisconnectOnSwitch = on
 			p.save(s, "", nil)
 		})
+		if s.DisconnectOnSwitch {
+			p.switchRow(c, i18n.T("保留 SSH 与活跃长连接"), i18n.T("切换节点时保留 SSH、RDP、VNC 及高速非网页长连接"), s.Advanced.KeepLongConnsOnSwitch, func(on bool) {
+				s.Advanced.KeepLongConnsOnSwitch = on
+				p.save(s, "", nil)
+			})
+		}
 	})
 }
 

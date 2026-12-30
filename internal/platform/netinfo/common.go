@@ -103,7 +103,7 @@ func firstPrivateIPv4() string {
 // device rather than a physical LAN adapter.
 func isTunnelName(name string) bool {
 	n := strings.ToLower(name)
-	for _, p := range []string{"utun", "tun", "tap", "ipsec", "ppp", "wg", "awdl", "llw", "bridge", "vmnet", "docker", "veth"} {
+	for _, p := range []string{"utun", "tun", "tap", "ipsec", "ppp", "wg", "awdl", "llw", "bridge", "vmnet", "docker", "veth", "lanflow", "meta", "mihomo", "clash", "sing-box", "singbox", "tailscale"} {
 		if strings.HasPrefix(n, p) {
 			return true
 		}

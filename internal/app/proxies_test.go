@@ -726,3 +726,290 @@ func TestRefreshNotifiesWhenFixedNodeDisappearsFromProvider(t *testing.T) {
 		t.Fatalf("refresh changed kernel fixed state: fixed=%q unfix calls=%d", fixed, unfixed)
 	}
 }
+
+// TestDelayPriorityLastUsedFirst verifies that delay checks test the user's
+// last-used node (and its direct dialer-proxy hop) before other nodes, keep
+// direct nodes ahead of relay nodes, include provider-only nodes, and exclude
+// built-in pseudo proxies.
+func TestDelayPriorityLastUsedFirst(t *testing.T) {
+	h := newHarness(t, func(h *harness) {
+		h.ctrl.proxies = map[string]controller.Proxy{
+			"DIRECT":      {Name: "DIRECT", Type: "Direct"},
+			"REJECT":      {Name: "REJECT", Type: "Reject"},
+			"REJECT-DROP": {Name: "REJECT-DROP", Type: "RejectDrop"},
+			"PASS":        {Name: "PASS", Type: "Pass"},
+			"PASS-RULE":   {Name: "PASS-RULE", Type: "PassRule"},
+			"COMPATIBLE":  {Name: "COMPATIBLE", Type: "Compatible"},
+			"香港 01":       {Name: "香港 01", Type: "Shadowsocks"},
+			"普通直连":        {Name: "普通直连", Type: "Shadowsocks"},
+			"直连前置":        {Name: "直连前置", Type: "Shadowsocks"},
+			"链式出口":        {Name: "链式出口", Type: "Shadowsocks"},
+			"次级链式":        {Name: "次级链式", Type: "Shadowsocks"},
+			"自动选择":        {Name: "自动选择", Type: "URLTest", Now: "香港 01", All: []string{"香港 01", "普通直连", "直连前置"}},
+			"节点选择":        {Name: "节点选择", Type: "Selector", Now: "香港 01", All: []string{"自动选择", "香港 01", "普通直连", "直连前置", "链式出口", "次级链式", "集合节点", "COMPATIBLE", "PASS", "PASS-RULE", "REJECT-DROP"}},
+			"GLOBAL":      {Name: "GLOBAL", Type: "Selector", Now: "节点选择", All: []string{"DIRECT", "REJECT", "自动选择", "节点选择"}},
+		}
+		h.ctrl.provide("订阅集合", "集合节点")
+	})
+	if err := h.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	h.s.rememberSelection("节点选择", "链式出口")
+	h.s.mu.Lock()
+	h.s.state.dialers = dialerMap{
+		nodes: map[string]string{
+			"链式出口": "直连前置",
+			"次级链式": "直连前置",
+		},
+	}
+	h.s.mu.Unlock()
+
+	want := h.s.currentSelections()
+	tier1, rest, found := h.s.prioritizedDelayNodes(want, "")
+	if !found {
+		t.Fatal("expected found=true for all nodes")
+	}
+	if !slices.Equal(tier1, []string{"直连前置", "链式出口"}) {
+		t.Fatalf("tier1 = %v, want [直连前置 链式出口]", tier1)
+	}
+	for _, builtin := range []string{"DIRECT", "REJECT", "REJECT-DROP", "PASS", "PASS-RULE", "COMPATIBLE"} {
+		if slices.Contains(tier1, builtin) || slices.Contains(rest, builtin) {
+			t.Fatalf("builtin proxy %q leaked into delay order: tier1=%v rest=%v", builtin, tier1, rest)
+		}
+	}
+	provIdx := slices.Index(rest, "集合节点")
+	relayIdx := slices.Index(rest, "次级链式")
+	if provIdx < 0 {
+		t.Fatalf("provider-only node missing from rest: %v", rest)
+	}
+	if relayIdx < 0 || provIdx >= relayIdx || slices.Index(rest, "普通直连") >= relayIdx || slices.Index(rest, "香港 01") >= relayIdx {
+		t.Fatalf("expected direct nodes before relay node in rest=%v", rest)
+	}
+
+	gTier1, gRest, gFound := h.s.prioritizedDelayNodes(want, "节点选择")
+	if !gFound || !slices.Equal(gTier1, []string{"直连前置", "链式出口"}) {
+		t.Fatalf("group order tier1=%v found=%v, want [直连前置 链式出口] true", gTier1, gFound)
+	}
+	if !slices.Contains(gRest, "集合节点") || slices.Index(gRest, "普通直连") >= slices.Index(gRest, "次级链式") {
+		t.Fatalf("group order rest=%v", gRest)
+	}
+
+	// Verify startup auto-check completes tier1 before starting any node in rest.
+	var mu sync.Mutex
+	var events []string
+	h.ctrl.hook(func(f *fakeCtrl) {
+		f.delayCtxFn = func(_ context.Context, name string) (int, error) {
+			mu.Lock()
+			events = append(events, "start:"+name)
+			mu.Unlock()
+			time.Sleep(5 * time.Millisecond)
+			mu.Lock()
+			events = append(events, "done:"+name)
+			mu.Unlock()
+			return 42, nil
+		}
+	})
+	h.s.runAutoDelayCheck("startup")
+
+	mu.Lock()
+	lastTier1Done := max(slices.Index(events, "done:直连前置"), slices.Index(events, "done:链式出口"))
+	if lastTier1Done < 0 {
+		evCopy := slices.Clone(events)
+		mu.Unlock()
+		t.Fatalf("tier1 nodes did not finish: %v", evCopy)
+	}
+	for i, ev := range events {
+		if strings.HasPrefix(ev, "start:") && ev != "start:直连前置" && ev != "start:链式出口" && i < lastTier1Done {
+			evCopy := slices.Clone(events)
+			mu.Unlock()
+			t.Fatalf("non-tier1 node %s started before tier1 completed: %v", ev, evCopy)
+		}
+	}
+	mu.Unlock()
+
+	// Verify TestAllDelays and TestGroupDelay cover all testable nodes without built-ins.
+	var tested []string
+	h.ctrl.hook(func(f *fakeCtrl) {
+		f.delayCtxFn = func(_ context.Context, name string) (int, error) {
+			mu.Lock()
+			tested = append(tested, name)
+			mu.Unlock()
+			return 55, nil
+		}
+	})
+	if err := h.s.TestAllDelays(); err != nil {
+		t.Fatalf("TestAllDelays: %v", err)
+	}
+	if err := h.s.TestGroupDelay("节点选择"); err != nil {
+		t.Fatalf("TestGroupDelay: %v", err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if slices.Contains(tested, "COMPATIBLE") || slices.Contains(tested, "PASS") || !slices.Contains(tested, "集合节点") {
+		t.Fatalf("unexpected tested set: %v", tested)
+	}
+}
+
+// TestAutoDelayRecoveryWithoutSystemProxy covers the three recovery paths when
+// System Proxy and TUN are both off:
+//
+//	A. startup finds all nodes timed out, retries once, and recovers;
+//	B. offline boot without a baseline recovers on network-up with DNS flush;
+//	C. reopening the window from tray (SetBackground(false)) retests timed-out
+//	   nodes immediately and respects foreground cooldown afterwards.
+func TestAutoDelayRecoveryWithoutSystemProxy(t *testing.T) {
+	n := newNetHarness(t)
+	ctrl := newHealCtrl(n.ctrl)
+	n.s.d.ctrl = ctrl
+	n.s.autoDelay.enabled.Store(true)
+	// The retry never comes by itself: stage A sets it off, once the network
+	// is back. A short delay would race with that on a busy machine.
+	n.s.autoDelay.mu.Lock()
+	n.s.autoDelay.retryDelay = time.Hour
+	n.s.autoDelay.mu.Unlock()
+
+	// Remember a last-used node distinct from the core's default Now (东京 03).
+	n.s.rememberSelection("节点选择", "香港 01")
+
+	allNodes := []string{"香港 01", "东京 03", "美国 05"}
+	setAllTimeout := func() {
+		n.ctrl.mu.Lock()
+		for _, name := range allNodes {
+			p := n.ctrl.proxies[name]
+			p.History = []controller.DelayHistory{{Time: time.Now(), Delay: 0}}
+			n.ctrl.proxies[name] = p
+		}
+		n.ctrl.mu.Unlock()
+		n.s.refreshProxies()
+	}
+	setAllTimeout()
+
+	var callsMu sync.Mutex
+	var calls []string
+	var failCalls atomic.Bool
+	failCalls.Store(true)
+	n.ctrl.hook(func(f *fakeCtrl) {
+		f.delayFn = func(name string) (int, error) {
+			callsMu.Lock()
+			calls = append(calls, name)
+			callsMu.Unlock()
+			if failCalls.Load() {
+				return 0, errors.New("network unreachable")
+			}
+			return 65, nil
+		}
+	})
+	resetCalls := func() {
+		callsMu.Lock()
+		calls = nil
+		callsMu.Unlock()
+	}
+
+	// Stage A: StartCore with system proxy off and unreachable network triggers
+	// startup auto-check; once network becomes reachable, the single backoff
+	// retry recovers every node with the last-used node tested first.
+	if err := n.s.StartCore(); err != nil {
+		t.Fatal(err)
+	}
+	if n.s.Status().SystemProxy || n.s.Status().TUN {
+		t.Fatalf("expected system proxy and TUN off, got %+v", n.s.Status())
+	}
+	// The retry is set only after the startup check has ended with every
+	// node timed out, so no test of it is still under way.
+	var retry *time.Timer
+	if !waitFor(func() bool {
+		n.s.autoDelay.mu.Lock()
+		defer n.s.autoDelay.mu.Unlock()
+		retry = n.s.autoDelay.retryTimer
+		return retry != nil
+	}) {
+		callsMu.Lock()
+		defer callsMu.Unlock()
+		t.Fatalf("startup auto-check did not schedule a retry: calls=%v", calls)
+	}
+	failCalls.Store(false)
+	retry.Reset(0)
+	if !waitFor(func() bool {
+		px := n.s.Proxies()
+		for _, name := range allNodes {
+			if px.Proxies[name].Delay <= 0 {
+				return false
+			}
+		}
+		return true
+	}) {
+		t.Fatalf("retry did not recover node delays: %+v", n.s.Proxies().Proxies)
+	}
+	callsMu.Lock()
+	if calls[0] != "香港 01" {
+		t.Fatalf("expected last-used node 香港 01 first, got %v", calls)
+	}
+	callsMu.Unlock()
+
+	// Stage B: Simulate offline boot (zero baseline) followed by network coming
+	// online: DNS cache is flushed and timed-out nodes are recovered automatically.
+	setAllTimeout()
+	n.s.nw.mu.Lock()
+	n.s.nw.base = netSnap{}
+	n.s.nw.mu.Unlock()
+	ctrl.reset()
+	resetCalls()
+
+	n.s.NetworkChanged()
+	n.s.runPendingRecheck()
+	flushDNS, _, _ := ctrl.counts()
+	if flushDNS != 1 {
+		t.Fatalf("expected DNS flush when baseline transitions from unknown to ready, got %d", flushDNS)
+	}
+	if !waitFor(func() bool {
+		px := n.s.Proxies()
+		for _, name := range allNodes {
+			if px.Proxies[name].Delay <= 0 {
+				return false
+			}
+		}
+		return true
+	}) {
+		t.Fatalf("network recovery did not retest timed-out nodes: %+v", n.s.Proxies().Proxies)
+	}
+	callsMu.Lock()
+	if len(calls) == 0 || calls[0] != "香港 01" {
+		t.Fatalf("expected network recovery to test 香港 01 first, got %v", calls)
+	}
+	callsMu.Unlock()
+
+	// Stage C: Nodes turn timed-out while hidden in tray without system proxy;
+	// opening the window (SetBackground(false)) recovers them automatically and
+	// a second immediate foreground toggle hits the cooldown.
+	setAllTimeout()
+	resetCalls()
+	n.s.SetBackground(true)
+	n.s.SetBackground(false)
+	if !waitFor(func() bool {
+		px := n.s.Proxies()
+		for _, name := range allNodes {
+			if px.Proxies[name].Delay <= 0 {
+				return false
+			}
+		}
+		return true
+	}) {
+		t.Fatalf("foreground recovery did not retest timed-out nodes: %+v", n.s.Proxies().Proxies)
+	}
+	callsMu.Lock()
+	if len(calls) == 0 || calls[0] != "香港 01" {
+		t.Fatalf("expected foreground recovery to test 香港 01 first, got %v", calls)
+	}
+	callsMu.Unlock()
+
+	// Reopening immediately inside cooldown should not trigger another sweep.
+	resetCalls()
+	n.s.SetBackground(true)
+	n.s.SetBackground(false)
+	time.Sleep(40 * time.Millisecond)
+	callsMu.Lock()
+	if len(calls) != 0 {
+		t.Fatalf("expected foreground cooldown to skip duplicate sweep, got %v", calls)
+	}
+	callsMu.Unlock()
+}

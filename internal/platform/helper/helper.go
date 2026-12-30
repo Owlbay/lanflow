@@ -1,17 +1,17 @@
 // Package helper installs and talks to lanflow-helper, the privileged
-// service that runs Mihomo as root (macOS LaunchDaemon) or LocalSystem
-// (Windows service) so TUN mode works without running the whole app
-// elevated.
+// service that runs Mihomo as root (macOS LaunchDaemon / Linux systemd
+// service) or LocalSystem (Windows service) so TUN mode works without running
+// the whole app elevated.
 //
 // Exported signatures are a stable contract; the implementation is here
 // plus cmd/lanflow-helper.
 //
 // Security requirements (must hold):
 //   - The helper listens only on a local endpoint: a unix socket
-//     /var/run/lanflow-helper.sock owned by root, chmod 0600 then chown to
-//     the installing user's uid (macOS); a named pipe \\.\pipe\lanflow-helper
-//     with a DACL granting only SYSTEM, Administrators and the installing
-//     user's SID (Windows).
+//     /var/run/lanflow-helper.sock owned by the installing user with mode 0600
+//     plus SO_PEERCRED/LOCAL_PEERCRED checks (macOS/Linux); a named pipe
+//     \\.\pipe\lanflow-helper with a DACL granting only SYSTEM, Administrators
+//     and the installing user's SID (Windows).
 //   - The helper runs only the Mihomo binaries recorded by an elevated
 //     install or register, at most two (path + SHA-256 in a
 //     root/SYSTEM-owned config next to the helper); StartCore with any
@@ -32,7 +32,8 @@
 //     The log file and the controller endpoint stay the user's.
 //   - Install/uninstall prompt for administrator rights: osascript
 //     "do shell script … with administrator privileges" (macOS),
-//     ShellExecute "runas" of the helper binary with an install verb (Windows).
+//     pkexec (Linux), or ShellExecute "runas" of the helper binary with an
+//     install verb (Windows).
 //   - Uninstall stops Mihomo, removes the service and its files.
 package helper
 

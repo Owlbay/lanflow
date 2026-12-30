@@ -134,17 +134,17 @@ func TestWidgetUpdateHasOneLook(t *testing.T) {
 	}
 }
 
-// Notifications of events take the swallow alone, never the app's icon, which the
+// Notifications of events take the waves alone, never the app's icon, which the
 // status bar fills into a block.
 func TestNoticesUseMark(t *testing.T) {
 	src := read(t, filepath.Join(kotlinDir, "LanflowNotices.kt"))
 	if !strings.Contains(src, ".setSmallIcon(R.drawable.ic_notif_vpn)") {
 		t.Error("LanflowNotices.kt does not set the small icon")
 	}
-	// One white shape on nothing: a plate behind it would show as the block.
+	// One white stroked path on nothing: a plate behind it would show as the block.
 	icon := read(t, filepath.Join(resDir, "drawable", "ic_notif_vpn.xml"))
-	if strings.Count(icon, "<path") != 1 || !strings.Contains(icon, `android:fillColor="#FFFFFFFF"`) {
-		t.Error("ic_notif_vpn is not the white swallow alone")
+	if strings.Count(icon, "<path") != 1 || !strings.Contains(icon, `android:strokeColor="#FFFFFFFF"`) || strings.Contains(icon, "fillColor") {
+		t.Error("ic_notif_vpn is not the white waves alone")
 	}
 }
 

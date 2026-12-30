@@ -56,7 +56,7 @@ Mihomo 子进程：代理协议、路由规则、DNS
   - 应用更新会原地换掉自带的内核，组件里的副本不会跟着换，组件的版本也未必变。所以应用检查组件时、以及每次以 TUN 启动前，把当前内核与组件的副本（`ping` 返回的 `corePath`）比对内容（`helper.CheckCore`）；不同就按需要重新安装处理，内核先不开 TUN 启动。读不到副本时不下结论，由组件在启动时拒绝；连不上组件则不经它启动；安装时保证组件所在目录普通用户可以进入（helper 0.1.13 起）。内容相同但路径不同（应用换了位置）时，按副本的路径启动。
   - 登记的内核最多两个（helper 0.1.14 起，`service/register.go`）：切换内核时用 `lanflow-helper register` 把新内核追加进配置（可选字段 `also`），组件不重启，正在运行的内核和连接不受影响；第三个内核挤掉不在运行的旧内核。这一步由已安装的组件自己以管理员身份执行，与安装同样要求 `--core-sha256`，并核对用户、数据目录和组件版本与现有安装一致；副本按内容命名，写完并核对后才原子替换配置，失败时配置和原有副本都不变。应用按 `ping` 的 `cores` 判断要做什么（`helper/register.go`）：已登记就什么都不做，只差内核就追加，其余情况（没装、版本不同、0.1.13 及更早的组件、换了数据目录）完整安装。旧应用仍只看 `corePath`，即最近登记的那个。
   - 启动内核时，数据目录内的工作目录与配置文件路径不允许经过符号链接（Windows 上为任何重解析点），即使它此刻指向数据目录内部；数据目录之上的链接（如链接的主目录）是用户自己的布局，仍允许。这一步只是尽早给出看得懂的拒绝，真正的保护是下一条。
-  - 特权内核不在用户的文件上运行（helper 0.1.4 起，`service/stage.go`、`service/sanitize.go`）。helper 自己有一个只有 root/SYSTEM 可写的工作目录：macOS 是 `/Library/Application Support/Lanflow Helper/work`（0700），Windows 是 `%ProgramData%\Lanflow Helper\work`（DACL 只给 SYSTEM 和 Administrators）。每次启动：
+  - 特权内核不在用户的文件上运行（helper 0.1.4 起，`service/stage.go`、`service/sanitize.go`）。helper 自己有一个只有 root/SYSTEM 可写的工作目录：macOS 是 `/Library/Application Support/Lanflow Helper/work`（0700），Linux 是 `/var/lib/lanflow-helper/work`（0700），Windows 是 `%ProgramData%\Lanflow Helper\work`（DACL 只给 SYSTEM 和 Administrators）。每次启动：
     - 用户的 `runtime.yaml` 以不跟随链接的方式读取（macOS 逐级 `O_NOFOLLOW`，且必须是属于安装用户、只有一个硬链接的普通文件；Windows 不跟随重解析点并核对句柄的最终路径），检查后写进该目录，内核以 `-d <该目录> -f <该目录>/runtime.yaml` 启动。
     - 检查内容：去掉 `external-controller*`、`external-ui*`、`external-doh-server`、`secret`（控制接口只由命令行给出；Lanflow 自己合成的配置本来就不带这些键，原样通过，一个字节不改）；`ntp.write-to-system` 也去掉（它让内核按配置里的 NTP 服务器改系统时钟）。这些键若是经顶层合并键 `<<` 带入的，无法单独去除，整份配置拒绝。`proxy-providers` / `rule-providers` 的 `path` 必须是工作目录内的相对路径，绝对路径或带 `..` 的配置直接拒绝启动；`path` 也不能是或位于 helper 自己的条目之下（`runtime.yaml`、地理数据库、`cache.db`，大小写不敏感）。配置上限 16 MB、检查限时 10 秒；检查按 `yaml.Node` 线性进行（35 万个键约 1 秒），别名与合并的展开量有上限。
     - 地理数据库（`geoip.metadb`、`geosite.dat`、`geoip.dat`、`country.mmdb`、`ASN.mmdb`、`GeoLite2-ASN.mmdb`）与 provider 缓存文件（配置里 `path` 指到的文件，以及 `proxies/`、`rules/` 下的文件）从用户的工作目录复制进去，同样不跟随链接；只在该目录里没有、或用户那份更新时才复制，副本保留源文件的时间，所以几十 MB 的数据库不会每次启动都复制。不复制 `cache.db`、内核程序和日志。一次复制有上限（1024 个文件、768 MB、8 秒），超出的不复制、由内核自己下载；清洗后的配置在所有复制完成之后才写入，复制进来的文件无论以什么名字落地都盖不掉它。每次启动前清掉 30 天没动过、当前配置不引用、用户目录里也没有的旧文件，以及占了内核自有文件名的目录。读取、检查、复制都不占用 helper 的状态锁，期间 `status`/`stop`/`ping` 照常应答，此时到达的 `stop` 会取消这次启动。
@@ -67,9 +67,9 @@ Mihomo 子进程：代理协议、路由规则、DNS
     - 这道检查管的是「启动时的配置」。与安装用户同身份的进程本来就能连上控制接口换掉运行中的配置，helper 看不到；此时起作用的是工作目录归 root/SYSTEM 所有——内核自己「路径必须在工作目录内」的检查不会再被目录里的链接带到别处。
     - 尚未处理：macOS 上控制接口的套接字仍由特权内核创建在用户自己的目录里（内核对该路径先删除、再监听、再改权限），用户在校验之后替换该目录仍是一个竞态窗口。
   - 协议版本（`protocol.Version`）没有变：`stage` 是新增的操作，旧 helper 对它回答「未知操作」，应用据此改为让内核按用户目录里的 `runtime.yaml` 重载（升级后被接管的旧内核本来就运行在用户目录上），所以重装 helper 之前切换订阅、改规则照常可用。应用靠 helper 的版本号（`cmd/lanflow-helper/VERSION`）发现旧 helper 并提示重装；`status` 和 `stop` 在新旧版本之间照常可用，应用才能停掉旧 helper 还在运行的内核。
-  - macOS：helper 把内核的 PID 记在只有 root 可写的目录里的 `core.pid`，内核退出时删除；helper 启动时若发现上一个 helper（崩溃或被强杀）留下的内核仍在运行、且确实是受管的内核程序，就结束它（先中断、超时再强杀），PID 已被其他进程占用则不动。
+  - macOS / Linux：helper 把内核的 PID 记在只有 root 可写的目录里的 `core.pid`（Linux 为 `/var/lib/lanflow-helper/core.pid`），内核退出时删除；helper 启动与卸载时若发现上一个 helper（崩溃或被强杀）留下的内核仍在运行、且确实是受管的内核程序，就结束它（先中断、超时再强杀），PID 已被其他进程占用则不动。Linux 下权限组件由 systemd（`lanflow-helper.service`，`KillMode=mixed`）托管，套接字 `/var/run/lanflow-helper.sock` 以 `0600` 归属安装用户并叠加 `SO_PEERCRED` 校验；SELinux 强制模式下安装与登记内核时为可执行文件标记 `bin_t` 上下文（helper 0.1.15 起）。
   - Windows：内核进程放进 `KILL_ON_JOB_CLOSE` 的 Job Object，helper 持有唯一句柄，helper 崩溃、被结束或没走完停止流程时系统随之结束内核；建不了 Job 时内核照常运行，只在日志里记一笔。
-- 真实后端创建失败时（`main.go` `backend`）不再退回模拟后端：记日志、弹原生错误对话框说明原因，然后以状态 1 退出。模拟后端只在 `LANFLOW_FAKE=1`（开发）时使用——否则界面会显示样例节点和流量、开关看似可用而实际没有代理，ctl 和 MCP 也会拿到同样的假数据。
+- 真实后端创建失败时（`cmd/lanflow/main.go` `backend`）不再退回模拟后端：记日志、弹原生错误对话框说明原因，然后以状态 1 退出。模拟后端只在 `LANFLOW_FAKE=1`（开发）时使用——否则界面会显示样例节点和流量、开关看似可用而实际没有代理，ctl 和 MCP 也会拿到同样的假数据。
 - 先接 GET /version、GET /proxies 和 PUT /proxies/{name}；再接 /configs、/traffic、/logs、/connections。按官方 API 文档确认方法和请求字段。
 - UI 线程不运行阻塞请求；后台请求通过明确的状态更新刷新 UI。退出时取消请求并回收自身子进程。页面自己的状态只在 UI 线程读写：后台任务经 `Env.RunThen`（或方法 `Env.Then`，`internal/view/env`）执行，任务本身只计算，结果由 `done` 回调在 UI 线程、下一次构建之前写回，视图读取时不需要锁；`Env.OnUI` 供任意 goroutine 把一段代码排到 UI 线程。设置按补丁保存：页面调用 `API.UpdateSettings(base, next)`（`base` 是它读到的设置，`next` 是改过的；`app.EditSettings(api, func(*Settings))` 是读、改、提交的简写），服务在持有操作锁时只把两者不同的设置项合并进当前存储的设置（`model.MergeSettings`：由导出字段组成的结构体逐字段比较，列表、时间各算一项），再走与 `SaveSettings` 相同的校验、落盘和应用路径。因此两个页面、界面与 `lanflow ctl`／MCP、界面与配置同步同时各改各的设置项不会互相覆盖；同一个列表（如连通性网站）被两方同时修改时仍是后写的生效。`SaveSettings` 是整份替换，只留给确实要替换全部设置的场景；导入设置、加载配置文件和加载失败后的恢复在服务内部经 `saveLoadedSettings`，写入时在操作锁内按当时存储的设置保留本机项（`syncfile.Excluded`），加载期间用户改的本机项不会被旧值覆盖。设置页的保存仍在视图层排队逐个执行（`internal/view/settings/page.go` `saveThen`），保证同一设置项的先后两次修改按顺序落地；排队期间控件显示并基于草稿继续修改，某次保存失败时草稿按存储的设置加上仍在排队的修改重算。
 - 本地配置默认权限 0600，运行目录 0700；正式应用使用系统用户数据目录，避免把订阅和凭据存进代码仓库。
@@ -132,14 +132,24 @@ Mihomo 子进程：代理协议、路由规则、DNS
 
 - 没有闲置动画。地图上的光点只在连接成功或换节点后跑两遍（桌面 60 fps，手机和平板 30 fps），跑完就不再请求动画帧；窗口非激活时不画光点，只把出口标记的移动和视角调整以 30 fps 走完，随后停止重绘（`internal/view/overview/exitmap.go` `drawMap`、`drawRoutes`）。海面、经纬线、陆地和边缘画进一张 `ui.Canvas`，只在视角、大小或主题变化时重绘（`internal/view/overview/globe_ground.go`）。
 - 数据变化触发的重绘有节流：前台每秒至多 4 帧（手机和平板 2 帧）、非激活窗口每秒 1 帧（`internal/view/shell.go` `redrawData`）；窗口隐藏或最小化时服务层进入后台模式（`Service.SetBackground`）：连接流 3 s 一次、代理与规则 60 s 刷新一次，统计按增量累计不受影响。
-- 进程内存：`main_pprof.go` 设 96 MiB 软上限与 GOGC 50；`LANFLOW_PPROF=127.0.0.1:6060` 开启 net/http/pprof（默认关闭）。
+- 进程内存：`cmd/lanflow/main_pprof.go` 为后台服务（`--service`）设 64 MiB 软上限与 GOGC 40，为窗口/单进程设 96 MiB 软上限与 GOGC 50；`LANFLOW_PPROF=127.0.0.1:6060` 开启 net/http/pprof（默认关闭）。
+- 内存实测（一台 16 GB 内存的 Mac，2026-12-25 记录，当时没有记下 Lanflow 版本；实际占用随订阅规模、连接数和系统而变）：
+
+  | 进程 | 关闭界面 | 打开界面 |
+  | --- | ---: | ---: |
+  | 图形界面 | 0 MB | 152 MB |
+  | 后台服务 | 44 MB | 67 MB |
+  | Mihomo 内核 | 41 MB | 41 MB |
+  | 权限组件 | 8 MB | 8 MB |
+  | **合计** | **93 MB** | **268 MB** |
+
 - 流量统计落盘为 gzip JSON：当月按天、往月合并为 `YYYY-MM.json.gz`，旧版 `.json` 自动迁移（`internal/app/stats_store.go`）。缓存大小与「清理缓存」在设置 › 常规 › 数据。（当时的度量与前后对比报告是本地生成的 `build/perf-report.md`，该目录不入库。）
 
 ## 发布准备
 
 MyGo 为 MIT，Mihomo 仓库声明 GPL-3.0。随包分发内核时需准备相应许可证、版权与源码信息；使用独立进程不应被视为自动免除分发义务。
 
-现状：本项目以 MIT 发布（[LICENSE](../LICENSE)）。`scripts/prepare-resources.sh` 调用 `scripts/collect-licenses.sh`，把 Mihomo 的 GPL-3.0 全文、指向固定版本源代码的说明、地理数据库的来源与署名、编入程序的 Go 模块的许可证放进每个安装包的 `licenses/`；清单见 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)，发布流程把它附到 Release 并核对包内文件。应用标识是 `com.lanflow.app`（`mygo.json` 的 `identifier`，与权限组件的 `com.lanflow.helper` 同一前缀）。0.1.9 及以前用的是占位标识 `com.example.lanflow`：系统凭据库里按旧标识存放的条目在第一次读取时迁到新标识（`main_secrets.go`），Windows 上旧安装程序留下的卸载项在新安装程序写入同一目录的卸载项后删除（`main_identifier_windows.go`）。数据目录按应用名而不是标识命名，不受影响。Developer ID 签名、公证尚未确定。
+现状：本项目以 MIT 发布（[LICENSE](../LICENSE)）。`scripts/prepare-resources.sh` 调用 `scripts/collect-licenses.sh`，把 Mihomo 的 GPL-3.0 全文、指向固定版本源代码的说明、地理数据库的来源与署名、编入程序的 Go 模块的许可证放进每个安装包的 `licenses/`；清单见 [THIRD-PARTY-NOTICES.md](../THIRD-PARTY-NOTICES.md)，发布流程把它附到 Release 并核对包内文件。应用标识是 `com.lanflow.app`（`mygo.json` 的 `identifier`，与权限组件的 `com.lanflow.helper` 同一前缀）。0.1.9 及以前用的是占位标识 `com.example.lanflow`：系统凭据库里按旧标识存放的条目在第一次读取时迁到新标识（`cmd/lanflow/main_secrets.go`），Windows 上旧安装程序留下的卸载项在新安装程序写入同一目录的卸载项后删除（`main_identifier_windows.go`）。数据目录按应用名而不是标识命名，不受影响。Developer ID 签名、公证尚未确定。
 
 ## 官方资料
 

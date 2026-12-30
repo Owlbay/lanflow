@@ -36,6 +36,7 @@ type advForm struct {
 	tunExclProc                               string
 	tunDNSMode                                string
 	ipv6, unifiedDelay, tcpConcurrent         bool
+	blockQUIC, keepLongConns                  bool
 	findProcess                               string
 	keepAliveInterval, keepAliveIdle          string
 	disableKeepAlive                          bool
@@ -67,7 +68,8 @@ func advFormFrom(a model.AdvancedSettings) advForm {
 		tunRoute: joinLines(a.TUNRouteAddress), tunExclude: joinLines(a.TUNRouteExcludeAddress), tunHijack: joinLines(a.TUNDNSHijack), tunDNSMode: a.TUNDNSMode,
 		tunDevice: a.TUNDevice, tunInclude: joinLines(a.TUNIncludeInterface), tunExclIf: joinLines(a.TUNExcludeInterface),
 		tunExclProc: joinLines(a.TUNExcludeProcess),
-		ipv6:        a.IPv6, unifiedDelay: a.UnifiedDelay, tcpConcurrent: a.TCPConcurrent, findProcess: a.FindProcessMode,
+		ipv6:        a.IPv6, unifiedDelay: a.UnifiedDelay, tcpConcurrent: a.TCPConcurrent,
+		blockQUIC: a.BlockQUIC, keepLongConns: a.KeepLongConnsOnSwitch, findProcess: a.FindProcessMode,
 		keepAliveInterval: optInt(a.KeepAliveInterval), keepAliveIdle: optInt(a.KeepAliveIdle), disableKeepAlive: a.DisableKeepAlive,
 		ifaceName: a.InterfaceName, geodataLoader: a.GeodataLoader, disableETag: a.DisableETag, storeFakeIP: a.StoreFakeIP, globalUA: a.GlobalUA,
 		dnsListen: a.DNSListen, dnsPreferH3: a.DNSPreferH3, dnsCache: a.DNSCacheAlgorithm,
@@ -165,6 +167,7 @@ func (f advForm) toSettings(mixedPort int) (model.AdvancedSettings, error) {
 		}
 	}
 	a.IPv6, a.UnifiedDelay, a.TCPConcurrent = f.ipv6, f.unifiedDelay, f.tcpConcurrent
+	a.BlockQUIC, a.KeepLongConnsOnSwitch = f.blockQUIC, f.keepLongConns
 	a.FindProcessMode = f.findProcess
 	a.KeepAliveInterval = num(i18n.T("TCP 保活间隔"), f.keepAliveInterval, 1, 86400)
 	a.KeepAliveIdle = num(i18n.T("TCP 保活空闲"), f.keepAliveIdle, 1, 86400)
@@ -282,6 +285,8 @@ func (p *Page) advancedTab(c *ui.Context, t *ui.Theme, s model.Settings, st mode
 			p.boundSwitchRow(c, "adv-ipv6", "IPv6", "", &f.ipv6, false)
 			p.boundSwitchRow(c, "adv-unified", i18n.T("统一延迟"), i18n.T("测速结果扣除握手时间，不同协议的节点更可比"), &f.unifiedDelay, false)
 			p.boundSwitchRow(c, "adv-tcpc", i18n.T("TCP 并发"), i18n.T("同时连接多个地址，用最快的"), &f.tcpConcurrent, false)
+			p.boundSwitchRow(c, "adv-block-quic", i18n.T("阻止海外 QUIC (HTTP/3)"), i18n.T("对非中国大陆及非局域网的 UDP 443 流量返回拒绝，促使浏览器立即回退到 HTTP/2 (TCP)"), &f.blockQUIC, false)
+			p.boundSwitchRow(c, "adv-keep-long", i18n.T("保留 SSH 与活跃长连接"), i18n.T("切换节点时保留 SSH、RDP、VNC 及高速非网页长连接"), &f.keepLongConns, false)
 			if !android {
 				def := i18n.T("默认（总是）") // profile.defaultFindProcess
 				if e.Mobile {

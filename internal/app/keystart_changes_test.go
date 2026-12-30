@@ -424,6 +424,7 @@ func TestHotInputsAreThePatch(t *testing.T) {
 	for name, c := range hotChanges {
 		old := defaultSettings()
 		old.AllowLAN = true
+		old.Advanced.TCPConcurrent = false
 		in := copySettings(old)
 		c.edit(&in)
 		patch, ok := settingsPatch(old, in)

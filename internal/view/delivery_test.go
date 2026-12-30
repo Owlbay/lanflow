@@ -1455,7 +1455,7 @@ func TestClicksInBothProcesses(t *testing.T) {
 // started it is lost.
 func TestMainsTakeClicks(t *testing.T) {
 	for file, starts := range map[string]int{"main.go": 1, "main_split.go": 2, "main_phone.go": 1} {
-		data, err := os.ReadFile("../../" + file)
+		data, err := os.ReadFile("../../cmd/lanflow/" + file)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1484,7 +1484,7 @@ func TestMainsSayWhereFirst(t *testing.T) {
 		"main.go":       {"shell.SetBackground(true)", "shell.Attach(win)"},
 		"main_split.go": {"bg.ExpectWindow()", "split.StartWindow(exe, arg)", "bg.NoWindow()", "if args.OpensWindow(", "bg.ExpectWindow()", "serveLocalAPI(", "bg.Start()", "box.Pull()\n\t\tregisterURLScheme"},
 	} {
-		data, err := os.ReadFile("../../" + file)
+		data, err := os.ReadFile("../../cmd/lanflow/" + file)
 		if err != nil {
 			t.Fatal(err)
 		}

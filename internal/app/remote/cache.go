@@ -279,6 +279,7 @@ var actionTopics = map[string][]app.Topic{
 	"SetCustomRuleEnabled":    {app.TopicRules, app.TopicStatus},
 	"SetRuleEnabled":          {app.TopicRules, app.TopicStatus},
 	"MoveCustomRule":          {app.TopicRules},
+	"OptimizeCustomRules":     {app.TopicRules, app.TopicStatus},
 	"UpdateRuleProvider":      {app.TopicRules},
 	"UpdateAllRuleProviders":  {app.TopicRules},
 	"SaveManualNode":          {app.TopicProxies, app.TopicSubs, app.TopicStatus},

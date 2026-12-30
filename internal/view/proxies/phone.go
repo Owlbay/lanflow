@@ -9,6 +9,7 @@ package proxies
 import (
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/env"
@@ -231,8 +232,14 @@ func (p *Page) phoneGroups(c *ui.Context, groups []model.ProxyGroup, chosen stri
 						p.groupIcon(c, g.Icon, k.Card)
 						env.OneLine(c, env.Text(c, env.TextBodyStrong, g.Name)).Shrink(1).MinWidth(0)
 					})
-					if s := p.nowText(v); s != "" {
-						env.NodeName(c, env.Text(c, env.TextCaption, s)).TextColor(k.Muted).Shrink(1)
+					if text := p.nowText(v); text != "" {
+						code := p.groupNowCountry(v, px)
+						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Children(func() {
+							if code != "" && env.HasFlag(code) {
+								env.FlagIcon(c, code, 14)
+							}
+							env.NodeName(c, env.Text(c, env.TextCaption, text)).TextColor(k.Muted).Shrink(1).MinWidth(0)
+						})
 					}
 				})
 				if cur && p.reveal {
@@ -246,6 +253,44 @@ func (p *Page) phoneGroups(c *ui.Context, groups []model.ProxyGroup, chosen stri
 			}
 		})
 	})
+}
+
+// groupNowCountry resolves the ISO country code of a group's effective exit
+// node, following nested groups up to 8 hops.
+func (p *Page) groupNowCountry(v *groupView, px model.ProxySnapshot) string {
+	leaf := ""
+	if v.inForce && len(v.chain.Hops) > 0 {
+		leaf = v.chain.Hops[len(v.chain.Hops)-1]
+	} else {
+		cur := v.now
+		seen := map[string]bool{}
+		for range 8 {
+			if cur == "" || seen[cur] {
+				break
+			}
+			seen[cur] = true
+			i := -1
+			for j := range px.Groups {
+				if px.Groups[j].Name == cur {
+					i = j
+					break
+				}
+			}
+			if i < 0 {
+				leaf = cur
+				break
+			}
+			cur, _ = p.groupState(px.Groups[i])
+		}
+	}
+	if leaf == "" || leaf == "DIRECT" || leaf == "REJECT" {
+		return ""
+	}
+	if cc := px.Proxies[leaf].ExitCountry; cc != "" {
+		return cc
+	}
+	at, _ := geo.FromName(leaf)
+	return at.Country
 }
 
 var _ interface {

@@ -8,6 +8,7 @@ import (
 
 	"github.com/egoist/mygo/ui"
 
+	"lanflow/internal/geo"
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
 	"lanflow/internal/view/colwidth"
@@ -286,8 +287,19 @@ func (p *Page) row(c *ui.Context, pal *routePalette, r row, first, last bool) {
 	card.Children(func() {
 		ui.Row(c).Gap(10).GapY(2).Wrap().AlignItems(ui.Center).Children(func() {
 			icon := func() {
-				if dims[p.dim] == model.StatsProcess && r.Key != "" && r.Key != model.StatsOtherKey {
-					p.icons.Draw(c, env.Tokens(c).Muted, r.Detail, procicon.Size)
+				switch dims[p.dim] {
+				case model.StatsProcess:
+					if r.Key != "" && r.Key != model.StatsOtherKey {
+						p.icons.Draw(c, env.Tokens(c).Muted, r.Detail, procicon.Size)
+					}
+				case model.StatsCountry:
+					if r.Key != "" && r.Key != model.StatsOtherKey && env.FlagPrefixFor(p.e.Mac, r.Key) == "" {
+						env.FlagIcon(c, r.Key, procicon.Size)
+					}
+				case model.StatsProxy:
+					if code := p.proxyCountry(r.Key); code != "" && env.HasFlag(code) {
+						env.FlagIcon(c, code, 16)
+					}
 				}
 			}
 			// Enlarged text wraps: the detail takes a line of its own and the
@@ -437,6 +449,31 @@ func (p *Page) measureFigures(c *ui.Context, rows []row) {
 		widen(&w.main, env.TextBodyStrong, main)
 	}
 	p.figures = w
+}
+
+// proxyCountry returns the ISO country code for a StatsProxy row key
+// ("group/node" or "node"), using current exit routes first and falling back
+// to node-name parsing.
+func (p *Page) proxyCountry(key string) string {
+	if key == "" || key == model.StatsOtherKey {
+		return ""
+	}
+	node := key
+	if _, after, ok := strings.Cut(key, "/"); ok && after != "" {
+		node = after
+	}
+	if _, _, special := env.CanonicalRoute(node); special {
+		return ""
+	}
+	for _, rt := range p.exits {
+		if rt.Node == node && rt.Exit.Place != nil && rt.Exit.Place.Country != "" {
+			return rt.Exit.Place.Country
+		}
+	}
+	if at, ok := geo.FromName(node); ok {
+		return at.Country
+	}
+	return ""
 }
 
 // exitColor is the color of the exit a row of the exits goes out by, as the

@@ -65,17 +65,47 @@ jobs:
           restore-keys: |
             gomod-${{ runner.os }}-
 
-      # Cache compiled linter binaries and staticcheck's own analysis cache
-      # (~/.cache/staticcheck, which setup-go does not include).
-      - name: Cache static analysis tools and state
+      # What the other systems' vets compile (see "Vet and cross build"), apart
+      # from the host's cache above. Its bulk is the dependencies, which only
+      # change with go.sum, so it is saved once for each go.sum.
+      - name: Cache Go build (other systems)
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          path: |
-            ~/.cache/staticcheck
-            ~/.cache/lanflow-ci-tools
-          key: lint-tools-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-sc0.8.2-gv1.11.0-${{ hashFiles('go.sum') }}
+          path: ~/.cache/go-build-cross
+          key: gobuild-cross-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-${{ hashFiles('go.sum') }}
           restore-keys: |
-            lint-tools-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-sc0.8.2-gv1.11.0-
+            gobuild-cross-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-
+
+      # The linters' binaries, built once for each version of them and of Go.
+      - name: Cache static analysis tools
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/lanflow-ci-tools
+          key: lint-bin-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-sc0.8.2-gv1.11.0
+
+      # What staticcheck knows of each package, which it only works out anew
+      # for a package that changed and for those that import it. It follows
+      # main as the tests' build cache does (see "Restore Go build cache" in
+      # the test job): saved under a key of go.sum alone it was never saved
+      # again, and staticcheck went over the whole module in every run.
+      - name: Restore staticcheck state
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/staticcheck
+          key: staticcheck-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-sc0.8.2-${{ hashFiles('go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            staticcheck-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-sc0.8.2-${{ hashFiles('go.sum') }}-
+            staticcheck-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-sc0.8.2-
+
+      # As "Mark Go build cache" in the test job: staticcheck keeps its state
+      # as go keeps its build cache.
+      - name: Mark staticcheck state
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        run: |
+          mkdir -p ~/.cache/staticcheck
+          find ~/.cache/staticcheck -type f -exec touch -t "$(date -u -d '4 days ago' +%Y%m%d%H%M)" {} +
+          touch "${RUNNER_TEMP}/staticcheck-mark"
 
       # The release workflow refuses a tag whose helper changed without a
       # cmd/lanflow-helper/VERSION bump (scripts/check-helper-version.sh); the
@@ -100,7 +130,7 @@ jobs:
             grep -qF "$ref" THIRD-PARTY-NOTICES.md || { echo "THIRD-PARTY-NOTICES.md does not mention ${ref}" >&2; ok=0; }
           done
           for goos in darwin windows linux; do
-            GOOS="$goos" go list -deps -f '{{with .Module}}{{if .Version}}{{.Path}}{{end}}{{end}}' . ./cmd/lanflow-helper
+            GOOS="$goos" go list -deps -f '{{with .Module}}{{if .Version}}{{.Path}}{{end}}{{end}}' ./cmd/lanflow ./cmd/lanflow-helper
           done | sort -u > "${RUNNER_TEMP}/modules.txt"
           [ -s "${RUNNER_TEMP}/modules.txt" ]
           while read -r mod; do
@@ -112,11 +142,13 @@ jobs:
         run: go tool mygo vet .
 
       # Vet all target platforms sequentially (each invocation already saturates
-      # all 4 cores). Cross-platform targets use a throwaway GOCACHE under
-      # RUNNER_TEMP so they do not bloat the cached host GOCACHE (~1.3 GB).
+      # all 4 cores). Cross-platform targets use a GOCACHE of their own, cached
+      # apart (see "Cache Go build (other systems)"), so they do not bloat the
+      # host GOCACHE: from an empty one each of the three vets compiled every
+      # dependency again, about a minute and a half each.
       - name: Vet and cross build
         run: |
-          CROSS_CACHE="${RUNNER_TEMP}/cross-gocache"
+          CROSS_CACHE="${HOME}/.cache/go-build-cross"
           mkdir -p "$CROSS_CACHE"
           echo "::group::vet linux/amd64"
           GOOS=linux GOARCH=amd64 go vet ./...
@@ -139,6 +171,7 @@ jobs:
       - name: staticcheck
         run: |
           TOOLS_BIN="$HOME/.cache/lanflow-ci-tools"
+          export STATICCHECK_CACHE="$HOME/.cache/staticcheck" # what "Restore staticcheck state" restores
           [ -x "$TOOLS_BIN/staticcheck" ] || GOBIN="$TOOLS_BIN" go install honnef.co/go/tools/cmd/staticcheck@v0.8.2
           status=0
           for goos in linux darwin windows; do
@@ -147,6 +180,22 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
+
+      - name: Trim staticcheck state
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        run: |
+          if [ -f "${RUNNER_TEMP}/staticcheck-mark" ]; then
+            find ~/.cache/staticcheck -type f ! -newer "${RUNNER_TEMP}/staticcheck-mark" -delete
+          else
+            echo "::warning::staticcheck's state was not marked: it is saved untrimmed"
+          fi
+
+      - name: Save staticcheck state
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/staticcheck
+          key: staticcheck-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-sc0.8.2-${{ hashFiles('go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: govulncheck
         run: |
@@ -233,14 +282,17 @@ jobs:
   # Race detection covers all core/backend packages (including internal/app) on
   # Linux plus a dedicated pass over UI tests that spawn background goroutines;
   # pure single-threaded UI layout/rendering tests run without -race to avoid
-  # 10-25x software rasterizer overhead.
+  # 10-25x software rasterizer overhead. macOS adds it only for the packages
+  # with files of their own for macOS or Linux (-same linux): the others are
+  # the same code that Linux already runs with it, and building them a second
+  # time for the detector held up the slowest job.
   test:
     name: Test (${{ matrix.os }})
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { os: macos-15, cgo: "1", test_flags: "-plain lanflow/internal/view,lanflow/internal/app -race -shuffle=on" }
+          - { os: macos-15, cgo: "1", test_flags: "-plain lanflow/internal/view,lanflow/internal/app -same linux -race -shuffle=on" }
           - { os: windows-2022, cgo: "0", test_flags: "-shuffle=on" }
           - { os: ubuntu-24.04, cgo: "1", test_flags: "-plain lanflow/internal/view -race -shuffle=on" }
     runs-on: ${{ matrix.os }}
@@ -286,13 +338,40 @@ jobs:
           restore-keys: |
             gomod-${{ runner.os }}-
 
-      - name: Cache Go build
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      # The build cache follows main: a push there saves what it ends with
+      # under a key of its own ("Save Go build cache" below), and every run
+      # starts from the newest. Under a key of go.sum alone it was saved once
+      # and never again, so that every run compiled anew all that had changed
+      # since: most of this module, after a day. Pull requests only read.
+      # cache-cleanup.yml deletes the older ones.
+      - name: Restore Go build cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ${{ steps.go-cache-paths.outputs.gocache }}
-          key: gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-cgo${{ matrix.cgo }}-${{ hashFiles('go.sum') }}
+          key: gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-cgo${{ matrix.cgo }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
           restore-keys: |
+            gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-cgo${{ matrix.cgo }}-${{ hashFiles('go.sum') }}-
             gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-cgo${{ matrix.cgo }}-
+
+      # A cache that is saved again holds all it ever held, and one change to
+      # a package that many import adds about as much as the whole of it. So a
+      # run that saves marks every file as old before it builds, and deletes
+      # those still old after ("Trim Go build cache"): go marks as new each
+      # file it uses that is older than an hour. Four days old, as go itself
+      # deletes what it has not used for five. Should this fail, the cache is
+      # saved untrimmed.
+      - name: Mark Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        continue-on-error: true
+        env:
+          CACHE_DIR: ${{ steps.go-cache-paths.outputs.gocache }}
+        run: |
+          dir="$CACHE_DIR" mark="${RUNNER_TEMP}/gocache-mark"
+          if command -v cygpath >/dev/null; then dir="$(cygpath -u "$dir")" mark="$(cygpath -u "$mark")"; fi
+          mkdir -p "$dir"
+          old="$(date -u -d '4 days ago' +%Y%m%d%H%M 2>/dev/null || date -u -v-4d +%Y%m%d%H%M)"
+          find "$dir" -type f -exec touch -t "$old" {} +
+          touch "$mark"
 
       # MyGo lays text out with Pango on Linux, which finds fonts through
       # fontconfig. Cache the Noto CJK font file so Ubuntu does not repeat
@@ -352,18 +431,37 @@ jobs:
 
       # Keep race detection on UI tests that exercise background goroutines and
       # envtest.NewAsync, without paying 10-25x rasterization overhead on pure
-      # single-threaded layout checks.
+      # single-threaded layout checks. The five packages are built in one go
+      # and run at the same time: one go test after the other built each alone
+      # and left three of four processors idle, for over two minutes.
       - name: UI concurrency tests (-race)
         if: runner.os == 'Linux'
         run: |
-          set -o pipefail
-          {
-            go test -race -shuffle=on ./internal/view/env/envtest
-            go test -race -shuffle=on -run '^(TestTurningOn|TestTurningOffFails|TestPhoneDetailTurningOn|TestPhoneListTurningOn|TestFailureGoesOnceDealtWith|TestLockedKeyRetry|TestCertWaits)$' ./internal/view/capture
-            go test -race -shuffle=on -run '^(TestSavesRunOneAtATimeAndKeepLaterChanges|TestSaveErrorReachesOnErrOnTheUIThread|TestLatePreviewDoesNotReachAnotherOverride|TestLateRuntimeConfigIsDropped|TestJobsWriteStateOnTheUIThread|TestBackupTestResultComesLate|TestWaitingCoreRow|TestSwitchingCoreWaits|TestPermissionsRecheckedWhenShown)$' ./internal/view/settings
-            go test -race -shuffle=on -run '^(TestAllDelaysCancelled|TestWelcome.*)$' ./internal/view/overview
-            go test -race -shuffle=on -run '^(TestAskFromAnotherGoroutine|TestRunThenOffTheUIThread|TestConfirmationsQueue|TestTrayFails.*|TestTrayFailure.*|TestTrayStartCalledOff|TestTrayInvalidSub|TestTrayPanelChangePortCancelled|TestTrayPanelOpensWhileWorking|TestTrayHangs|TestTUNChanging|TestTUNRefusedInWindow|TestUndo.*|TestCommitUndo|TestWayland.*|TestShortcut.*|TestPaletteDelayTestStopped|TestProbeLeavesRun)$' ./internal/view
-          } 2>&1 | tee -a ci-diagnostics/go-test.log
+          bin="${RUNNER_TEMP}/ui-race"
+          mkdir -p "$bin"
+          go test -c -race -o "${bin}/" ./internal/view/env/envtest ./internal/view/capture ./internal/view/settings ./internal/view/overview ./internal/view
+          names=() pids=()
+          race() { # the package's directory, and its tests: all of them without
+            local name="${1##*/}"
+            ( cd "$1" && exec "${bin}/${name}.test" -test.paniconexit0 -test.timeout=10m -test.shuffle=on ${2:+-test.run "$2"} ) >"${bin}/${name}.log" 2>&1 &
+            names+=("$name") pids+=("$!")
+          }
+          race internal/view/env/envtest
+          race internal/view/capture '^(TestTurningOn|TestTurningOffFails|TestPhoneDetailTurningOn|TestPhoneListTurningOn|TestFailureGoesOnceDealtWith|TestLockedKeyRetry|TestCertWaits)$'
+          race internal/view/settings '^(TestSavesRunOneAtATimeAndKeepLaterChanges|TestSaveErrorReachesOnErrOnTheUIThread|TestLatePreviewDoesNotReachAnotherOverride|TestLateRuntimeConfigIsDropped|TestJobsWriteStateOnTheUIThread|TestBackupTestResultComesLate|TestWaitingCoreRow|TestSwitchingCoreWaits|TestPermissionsRecheckedWhenShown)$'
+          race internal/view/overview '^(TestAllDelaysCancelled|TestWelcome.*)$'
+          race internal/view '^(TestAskFromAnotherGoroutine|TestRunThenOffTheUIThread|TestConfirmationsQueue|TestTrayFails.*|TestTrayFailure.*|TestTrayStartCalledOff|TestTrayInvalidSub|TestTrayPanelChangePortCancelled|TestTrayPanelOpensWhileWorking|TestTrayHangs|TestTUNChanging|TestTUNRefusedInWindow|TestUndo.*|TestCommitUndo|TestWayland.*|TestShortcut.*|TestPaletteDelayTestStopped|TestProbeLeavesRun)$'
+          status=0
+          for i in "${!pids[@]}"; do
+            rc=0
+            wait "${pids[$i]}" || rc=$?
+            echo "::group::${names[$i]} (exit ${rc})"
+            cat "${bin}/${names[$i]}.log"
+            echo "::endgroup::"
+            cat "${bin}/${names[$i]}.log" >> ci-diagnostics/go-test.log
+            [ "$rc" -eq 0 ] || { echo "::error::UI concurrency tests of ${names[$i]} failed"; status=1; }
+          done
+          exit "$status"
 
       # mobile/ios/tunnelcore (Mihomo as a library for the iOS packet tunnel)
       # is a module of its own, which ./... above leaves out: test it, and
@@ -382,6 +480,27 @@ jobs:
             go build -trimpath -buildmode=c-archive \
             -tags with_gvisor,with_low_memory,no_tailscale,no_zerotier,no_easytier \
             -o "$RUNNER_TEMP/libtunnelcore.a" .
+
+      # After all that builds: see "Mark Go build cache".
+      - name: Trim Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        env:
+          CACHE_DIR: ${{ steps.go-cache-paths.outputs.gocache }}
+        run: |
+          dir="$CACHE_DIR" mark="${RUNNER_TEMP}/gocache-mark"
+          if command -v cygpath >/dev/null; then dir="$(cygpath -u "$dir")" mark="$(cygpath -u "$mark")"; fi
+          if [ -f "$mark" ]; then
+            find "$dir" -type f ! -newer "$mark" -delete
+          else
+            echo "::warning::the Go build cache was not marked: it is saved untrimmed"
+          fi
+
+      - name: Save Go build cache
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ steps.go-cache-paths.outputs.gocache }}
+          key: gobuild-${{ runner.os }}-go${{ steps.go.outputs.go-version }}-cgo${{ matrix.cgo }}-${{ hashFiles('go.sum') }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       # The whole test output of a failed run, kept as a file: the interface
       # tests print where every element of the page was when a click missed,

@@ -22,7 +22,13 @@ import (
 const (
 	testRuleWait = 3 * time.Second
 	testRulePoll = 200 * time.Millisecond
+	ruleHitKeep  = 64
 )
+
+type ruleHitEntry struct {
+	ver  uint64
+	hits []model.RuleHitDelta
+}
 
 // customRuleTypes are the rule types users may add.
 var customRuleTypes = map[string]bool{
@@ -88,6 +94,31 @@ func (s *Service) refreshRules() {
 	changed := !runtimeRulesEqual(rules, s.state.rules)
 	hits := !changed && !runtimeHitsEqual(rules, s.state.rules)
 	countChanged := len(rules) != len(s.state.rules)
+	if changed {
+		s.state.rulesVer++
+		s.state.rulesFullVer = s.state.rulesVer
+		s.state.rulesHits = nil
+	} else if hits {
+		var deltas []model.RuleHitDelta
+		for i := range rules {
+			old := s.state.rules[i]
+			cur := rules[i]
+			if cur.HitCount != old.HitCount || !cur.HitAt.Equal(old.HitAt) {
+				var ns int64
+				if !cur.HitAt.IsZero() {
+					ns = cur.HitAt.UnixNano()
+				}
+				deltas = append(deltas, model.RuleHitDelta{Index: cur.Index, HitCount: cur.HitCount, HitAt: ns})
+			}
+		}
+		if len(deltas) > 0 {
+			s.state.rulesVer++
+			s.state.rulesHits = append(s.state.rulesHits, ruleHitEntry{ver: s.state.rulesVer, hits: deltas})
+			if len(s.state.rulesHits) > ruleHitKeep {
+				s.state.rulesHits = append([]ruleHitEntry(nil), s.state.rulesHits[len(s.state.rulesHits)-ruleHitKeep:]...)
+			}
+		}
+	}
 	s.state.rules = rules
 	s.state.rulesAt = s.d.now()
 	s.mu.Unlock()
@@ -99,6 +130,38 @@ func (s *Service) refreshRules() {
 	case hits:
 		s.em.emit(TopicRuleHits)
 	}
+}
+
+// RulesSince returns the full rules list when since is 0, stale, or the rule
+// structure changed, or sparse hit-count deltas when only hits updated.
+func (s *Service) RulesSince(since uint64) model.RuleDelta {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.refreshRulesIfStaleLocked()
+	cur := s.state.rulesVer
+	if since == 0 || since < s.state.rulesFullVer || since > cur {
+		return model.RuleDelta{Cursor: cur, Full: true, Rules: append([]model.Rule(nil), s.state.rules...)}
+	}
+	if since == cur {
+		return model.RuleDelta{Cursor: cur}
+	}
+	if len(s.state.rulesHits) == 0 || s.state.rulesHits[0].ver > since+1 {
+		return model.RuleDelta{Cursor: cur, Full: true, Rules: append([]model.Rule(nil), s.state.rules...)}
+	}
+	merged := make(map[int]model.RuleHitDelta)
+	for _, e := range s.state.rulesHits {
+		if e.ver <= since {
+			continue
+		}
+		for _, h := range e.hits {
+			merged[h.Index] = h
+		}
+	}
+	out := make([]model.RuleHitDelta, 0, len(merged))
+	for _, h := range merged {
+		out = append(out, h)
+	}
+	return model.RuleDelta{Cursor: cur, Hits: out}
 }
 
 // holdRuleFetchesLocked discards the answers to every GET /rules, those sent

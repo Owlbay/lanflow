@@ -26,20 +26,11 @@ func (p *trayPanel) controlsCard(c *ui.Context, st model.Status, set model.Setti
 	hair := func() { ui.Box(c).Height(1).Background(tk.Hair).Shrink(0) }
 	p.card(c.Key("controls")).Shrink(0).Children(func() {
 		var note env.PermissionNote
-		tun := !env.NoTUNHelper(p.work.e)
 		ui.Row(c).Dividers(1, tk.Hair).AlignItems(ui.Stretch).Shrink(0).Children(func() {
-			name := i18n.T("系统代理")
-			if tun { // half as wide
-				name = i18n.T("系统代理|面板")
-			}
-			p.proxyCell(c, name, st, set, busy, pp)
-			if tun {
-				note = p.tunCell(c, st, busy)
-			}
+			p.proxyCell(c, i18n.T("系统代理|面板"), st, set, busy, pp)
+			note = p.tunCell(c, st, busy)
 		})
-		if tun {
-			p.tunBelow(c, st, note)
-		}
+		p.tunBelow(c, st, note)
 		if decrypting {
 			hair()
 			p.captureRow(c, closingCapture)

@@ -12,8 +12,6 @@ func init() {
 			"靛蓝":   "Indigo",
 			"紫色":   "Purple",
 			"梅紫":   "Plum",
-			"红色":   "Red",
-			"橙色":   "Orange",
 			"文字":   "Text",
 			"文字大小": "Text size",
 			"应用内的文字将以这个大小显示": "Text in the app will be this size",

@@ -12,7 +12,7 @@ Lanflow 把用户配置收拢成一个带版本号的声明式文件 `lanflow.ya
 | --- | --- |
 | 关闭（默认） | 不写文件；配置只在本机。下方仍可直接「从 iCloud 导入」或「从同步文件导入…」 |
 | iCloud 云盘 | macOS：`~/Library/Mobile Documents/com~apple~CloudDocs/Lanflow/lanflow.yaml`（若已签名的 iOS 端先创建了容器目录则兼容 `iCloud~com~lanflow~app/Documents`）；Windows（需安装 iCloud for Windows）：`%USERPROFILE%\iCloudDrive\Lanflow\lanflow.yaml`；iOS（需 iCloud 容器权限）：应用 iCloud 容器 `Documents/lanflow.yaml` |
-| 自定义文件夹… | 所选文件夹下的 `lanflow.yaml`；iOS 上通过系统文件选择器选中 `iCloud 云盘/Lanflow` 后会自动持久化安全作用域书签（`sync-bookmark.bin`），重启后仍可读写；Windows / Linux / Android 也可选择任意同步盘目录 |
+| 自定义文件夹… | 所选文件夹下的 `lanflow.yaml`；iOS 上通过系统文件选择器选中 `iCloud 云盘/Lanflow` 后会自动持久化安全作用域书签（`sync-bookmark.bin`），重启后仍可读写；Windows / Linux 也可选择任意同步盘目录；安卓暂不支持，见[已知限制](limitations.md) |
 
 ### 自动同步与手动同步
 

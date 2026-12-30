@@ -84,6 +84,9 @@ func sourceInterface(ctx context.Context, addr netip.Addr) (string, error) {
 	}
 	name := ""
 	for _, ifi := range ifaces {
+		if ifi.Flags&net.FlagUp == 0 {
+			continue
+		}
 		addrs, err := ifi.Addrs()
 		if err != nil {
 			return "", err

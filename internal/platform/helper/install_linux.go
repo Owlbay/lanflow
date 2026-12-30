@@ -132,10 +132,11 @@ func verifiedExec(src, sum string, args []string) string {
 	}
 	return strings.Join([]string{
 		"set -e",
+		"PATH=/usr/sbin:/usr/bin:/sbin:/bin; export PATH",
 		"umask 077",
 		`d=$(mktemp -d /var/tmp/lanflow-helper.XXXXXX)`,
 		`trap 'rm -rf "$d"' EXIT`,
-		`cp ` + shellQuote(src) + ` "$d/lanflow-helper"`,
+		`cp -- ` + shellQuote(src) + ` "$d/lanflow-helper"`,
 		`chmod 0700 "$d/lanflow-helper"`,
 		`s=$(sha256sum "$d/lanflow-helper" | awk '{print $1}')`,
 		`if [ "$s" != ` + shellQuote(sum) + ` ]; then echo ` + shellQuote(i18n.T(verifyFailed)) + ` >&2; exit 1; fi`,
@@ -147,7 +148,7 @@ func runPkexec(ctx context.Context, args ...string) error {
 	out, err := execCommand(ctx, "pkexec", args...)
 	if err != nil {
 		if errors.Is(err, exec.ErrNotFound) || strings.Contains(err.Error(), "executable file not found") {
-			return errors.New(i18n.T("没有找到 pkexec（polkit），无法请求管理员权限安装权限组件"))
+			return errors.New(i18n.T("没有找到 pkexec（polkit），无法请求管理员权限操作权限组件"))
 		}
 		msg := strings.TrimSpace(string(out))
 		if isPkexecCanceled(err, msg) {
@@ -156,10 +157,13 @@ func runPkexec(ctx context.Context, args ...string) error {
 		if killed(ctx, err) {
 			return ctx.Err() // it was not root yet: the command never ran
 		}
+		var ee *exec.ExitError
+		if errors.As(err, &ee) && ee.ExitCode() == 127 {
+			return errors.New(i18n.T("管理员授权失败，或当前桌面环境没有运行 polkit 认证代理（pkexec 退出码 127）"))
+		}
 		if msg == "" {
 			msg = err.Error()
 		}
-		var ee *exec.ExitError
 		ran := errors.As(err, &ee) && ee.ExitCode() > 0 && ee.ExitCode() != 127 // not authorized
 		err = fmt.Errorf(i18n.T("权限组件操作失败: %s"), helperOutput(msg))
 		if ran {
@@ -179,9 +183,15 @@ func isPkexecCanceled(err error, out string) bool {
 		return true
 	}
 	lower := strings.ToLower(out)
-	return strings.Contains(lower, "request dismissed") ||
-		strings.Contains(lower, "dismissed") ||
-		strings.Contains(out, "用户已取消")
+	if strings.Contains(lower, "request dismissed") || strings.Contains(out, "用户已取消") {
+		return true
+	}
+	if errors.As(err, &ee) && ee.ExitCode() != 127 {
+		// Real helper command exit codes (1..125) must not be mistaken
+		// for a polkit dismissal even if output contains "dismissed".
+		return false
+	}
+	return strings.Contains(lower, "dismissed")
 }
 
 func shellQuote(s string) string {

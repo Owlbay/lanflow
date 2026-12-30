@@ -25,6 +25,7 @@ var apiMethods = []Method{
 	{Name: "LogsSince", Params: []Param{{Name: "since", Type: "uint64"}, {Name: "limit", Type: "int"}}, Results: []string{"model.LogPage"}, Level: LevelSensitive},
 	{Name: "AppLogsSince", Params: []Param{{Name: "since", Type: "uint64"}, {Name: "limit", Type: "int"}}, Results: []string{"model.LogPage"}, Level: LevelRead},
 	{Name: "Rules", Results: []string{"[]model.Rule"}, Level: LevelRead, Doc: "runtime rules, in the core's order and spelling; custom ones carry CustomID"},
+	{Name: "RulesSince", Params: []Param{{Name: "since", Type: "uint64"}}, Results: []string{"model.RuleDelta"}, Level: LevelRead},
 	{Name: "CustomRules", Results: []string{"[]model.CustomRule"}, Level: LevelRead},
 	{Name: "RuleProviders", Results: []string{"[]model.RuleProvider"}, Level: LevelRead},
 	{Name: "ExitRoutes", Results: []string{"[]model.ExitRoute"}, Level: LevelRead, Doc: "main group first"},
@@ -95,6 +96,7 @@ var apiMethods = []Method{
 	{Name: "SaveCustomRule", Params: []Param{{Name: "r", Type: "model.CustomRule"}}, Results: []string{"model.CustomRule"}, Error: true, Level: LevelWrite, Doc: "empty ID = new, placed first"},
 	{Name: "DeleteCustomRule", Params: []Param{{Name: "id", Type: "string"}}, Error: true, Level: LevelWrite},
 	{Name: "MoveCustomRule", Params: []Param{{Name: "id", Type: "string"}, {Name: "delta", Type: "int"}}, Error: true, Level: LevelWrite, Doc: "-1 = up"},
+	{Name: "OptimizeCustomRules", Results: []string{"int"}, Error: true, Level: LevelWrite},
 	{Name: "SetRuleDisabled", Params: []Param{{Name: "index", Type: "int"}, {Name: "disabled", Type: "bool"}}, Error: true, Level: LevelWrite},
 	{Name: "TestRule", Params: []Param{{Name: "host", Type: "string"}}, Results: []string{"model.RuleMatch"}, Error: true, Level: LevelRead},
 	{Name: "UpdateRuleProvider", Params: []Param{{Name: "name", Type: "string"}}, Error: true, Level: LevelWrite},
@@ -328,6 +330,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 	case "Rules":
 		r0 := api.Rules()
 		return []any{r0}, nil
+	case "RulesSince":
+		r0 := api.RulesSince(args[0].Interface().(uint64))
+		return []any{r0}, nil
 	case "CustomRules":
 		r0 := api.CustomRules()
 		return []any{r0}, nil
@@ -498,6 +503,9 @@ func invokeAPI(api app.API, name string, args []reflect.Value) ([]any, error) {
 		return []any{}, api.DeleteCustomRule(args[0].Interface().(string))
 	case "MoveCustomRule":
 		return []any{}, api.MoveCustomRule(args[0].Interface().(string), args[1].Interface().(int))
+	case "OptimizeCustomRules":
+		r0, err := api.OptimizeCustomRules()
+		return []any{r0}, err
 	case "SetRuleDisabled":
 		return []any{}, api.SetRuleDisabled(args[0].Interface().(int), args[1].Interface().(bool))
 	case "TestRule":

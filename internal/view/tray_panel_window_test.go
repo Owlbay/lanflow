@@ -641,20 +641,29 @@ func TestTrayPanelCaptureFocus(t *testing.T) {
 	}
 }
 
-// TestTrayPanelProxyAlone: with the row to itself the system proxy is named on
-// one line, in each language.
-func TestTrayPanelProxyAlone(t *testing.T) {
+// TestTrayPanelLinuxControls: on Linux the tray panel shows both the system
+// proxy and TUN switches cleanly in each language, including large text scale
+// and inline TUN helper install expansion.
+func TestTrayPanelLinuxControls(t *testing.T) {
 	t.Cleanup(func() { i18n.SetLang(i18n.ZH) })
 	for _, lang := range i18n.Languages {
 		i18n.SetLang(lang)
 		tt := trayState("linux").open(t, false)
-		name := i18n.T("系统代理")
-		i := slices.IndexFunc(layoutOf(tt), func(e *laidOut) bool { return e.text == name })
-		if i < 0 {
-			t.Errorf("%s: no %q: %q", lang, name, tt.Texts())
-		} else if h := layoutOf(tt)[i].box.H; h > 24 {
-			t.Errorf("%s: %q is %.0f high", lang, name, h)
+		if _, ok := tt.AccessByRole(ui.RoleSwitch, i18n.T("系统代理")); !ok {
+			t.Errorf("%s: missing system proxy switch: %q", lang, tt.Texts())
 		}
+		if _, ok := tt.AccessByRole(ui.RoleSwitch, i18n.T("TUN 模式")); !ok {
+			t.Errorf("%s: missing TUN switch: %q", lang, tt.Texts())
+		}
+		trayLaidOut(t, tt)
+
+		large := traySnap{
+			name: "linux-large-tun",
+			os:   "linux",
+			pref: ui.Preferences{TextScale: 2},
+			prep: trayTaps("TUN 模式"),
+		}
+		trayLaidOut(t, large.open(t, false))
 	}
 }
 

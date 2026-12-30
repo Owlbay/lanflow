@@ -8,6 +8,7 @@ import (
 
 	"lanflow/internal/i18n"
 	"lanflow/internal/model"
+	"lanflow/internal/profile"
 	"lanflow/internal/view/env"
 )
 
@@ -27,6 +28,20 @@ const (
 	snfHTTPHint = "80, 8080-8880"
 	snfTLSHint  = "443, 8443" // TLS and QUIC
 )
+
+// recommendedSniffer is what 使用推荐设置 fills in for 嗅探.
+var recommendedSniffer = model.SnifferSettings{
+	Enable:              true,
+	TakeOver:            true,
+	HTTP:                true,
+	TLS:                 true,
+	QUIC:                true,
+	HTTPPorts:           snfHTTPHint,
+	TLSPorts:            snfTLSHint,
+	QUICPorts:           snfTLSHint,
+	OverrideDestination: true,
+	SkipDomain:          append([]string(nil), profile.DefaultSnifferSkipDomains...),
+}
 
 func snfFormFrom(s model.SnifferSettings) snfForm {
 	return snfForm{takeOver: s.TakeOver, http: s.HTTP, tls: s.TLS, quic: s.QUIC, httpPorts: s.HTTPPorts, tlsPorts: s.TLSPorts, quicPorts: s.QUICPorts,
@@ -116,6 +131,13 @@ func (p *Page) snifferTab(c *ui.Context, t *ui.Theme, s model.Settings) {
 		p.snifferSwitch(c, s)
 		p.sourceRow(c, i18n.T("嗅探设置来源"), &f.takeOver, !enabled)
 		p.sectionBanner(c.Key("follow"), enabled && !take, "info", snfFollowMsg(eff, currentSubName(e)), nil)
+		if take && enabled {
+			e.Kit.Row(c, i18n.T("以下设置整体替换订阅中的嗅探设置"), "", func() {
+				env.Button(c, env.Btn{Kind: env.Secondary, OnCard: true, Label: i18n.T("使用推荐设置"), OnClick: func() {
+					*f = snfFormFrom(recommendedSniffer)
+				}})
+			})
+		}
 	})
 	e.Kit.Section(c, i18n.T("协议与端口"), "", func() {
 		proto := func(name, key, hint string, portsText *string, on *bool) {
@@ -186,6 +208,11 @@ func (p *Page) snifferPhone(c *ui.Context, t *ui.Theme, s model.Settings) {
 			src = srcOpts[1]
 		}
 		p.phoneChoiceRow(c, i18n.T("嗅探设置来源"), "", src, srcOpts, !enabled, func(v string) { f.takeOver = v == srcOpts[1] })
+		if take && enabled {
+			env.RowAction(c, env.Btn{Label: i18n.T("使用推荐设置"), OnClick: func() {
+				*f = snfFormFrom(recommendedSniffer)
+			}})
+		}
 	})
 	env.BannerSlot(c.Key("follow"), enabled && !take, env.BannerPlace{Gap: env.Sizes(c).CardGap}, "info", snfFollowMsg(eff, currentSubName(e)), nil)
 	p.phoneSection(c, i18n.T("协议与端口"), i18n.T("端口用逗号分隔，可写范围，例如 80, 8080-8880"), func() {

@@ -495,9 +495,9 @@ func TestSkippedInPreviousRun(t *testing.T) {
 }
 
 // cancelCases has, for every permission, what the user does that needs it,
-// with the prompt of the system canceled each time. The card that connects a
-// permission (specs/permission-on-use/tasks) puts its operations in place of
-// waits. prepare makes the system cancel; do is what is clicked.
+// with the prompt of the system canceled each time. The change that
+// connects a permission (specs/permission-on-use) puts its operations in place
+// of waits. prepare makes the system cancel; do is what is clicked.
 var cancelCases = map[Permission]struct {
 	waits string
 	cases map[string]cancelCase

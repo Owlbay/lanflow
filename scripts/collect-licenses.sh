@@ -145,7 +145,7 @@ while IFS=$'\t' read -r mod moddir pkgdir; do
   done
 done < <(GOOS="$GOOS_T" GOARCH="$GOARCH_T" CGO_ENABLED=0 go list -deps \
   -f '{{with .Module}}{{if .Version}}{{.Path}}@{{.Version}}{{"\t"}}{{.Dir}}{{"\t"}}{{$.Dir}}{{end}}{{end}}' \
-  . ./cmd/lanflow-helper | sort -u)
+  ./cmd/lanflow ./cmd/lanflow-helper | sort -u)
 [ "$modules" -gt 0 ] || die "go list reported no modules for $GOOS_T/$GOARCH_T"
 
 cat > "$DEST/README.txt" <<EOF

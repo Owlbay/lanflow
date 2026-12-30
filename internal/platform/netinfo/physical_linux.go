@@ -43,7 +43,7 @@ func physicalInterface(parent context.Context) (Physical, error) {
 	if err != nil {
 		return Physical{}, err
 	}
-	c.dns = parseAddrs(linuxDNS(ctx, c.name))
+	c.dns = parseAddrs(linuxPhysicalDNS(ctx, c.name))
 	return c.physical(), nil
 }
 

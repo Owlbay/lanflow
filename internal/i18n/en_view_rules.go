@@ -76,6 +76,12 @@ func init() {
 			"关键字只能包含字母、数字、点、连字符和下划线，请只写关键字，不要带通配符、协议、端口或路径，例如 google":     "A keyword takes only letters, digits, dots, hyphens and underscores; enter just the keyword, without wildcards, scheme, port or path, for example google",
 			"域名规则不会命中 IP 地址，请把类型改为「IP 段」，内容写 %s":                          "A domain rule never matches an IP address; change the type to “IP range” and enter %s",
 			"IPv4 映射地址的前缀长度不能小于 96，请直接写 IPv4 段，例如 %s/32":                  "The prefix length of an IPv4-mapped address cannot be below 96; enter the IPv4 range instead, for example %s/32",
+
+			"整理自定义规则失败":                  "Failed to optimize custom rules",
+			"已整理自定义规则，移除 %d 条重复规则":       "Optimized custom rules and removed %d duplicate rules",
+			"已整理自定义规则顺序":                 "Reordered custom rules",
+			"发现 %d 条重复或被覆盖的自定义规则，整理后可避免无效匹配。": "Found %d duplicate or shadowed custom rules; optimize to avoid dead rules.",
+			"一键整理":                       "Optimize",
 		}
 	})
 }

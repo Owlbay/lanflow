@@ -125,10 +125,10 @@ func (s *Service) leakPath(ctx context.Context, tun bool, rt leakRuntime) leakPa
 	p := leakPath{tun: tun}
 	classify := func(iface string, isTUN bool) routeOwner {
 		switch {
-		case !isTUN:
-			return routePlain
 		case tun && rt.device != "" && strings.EqualFold(iface, rt.device):
 			return routeOurs
+		case !isTUN:
+			return routePlain
 		case tun && (rt.device == "" || !ifaceExists(rt.device)):
 			return routeUnknown // ours may have got another name
 		}
@@ -191,7 +191,7 @@ func (s *Service) dnsIntoTUN(ctx context.Context, p leakPath, rt leakRuntime, se
 		addrs = append(addrs, a)
 	}
 	return s.routeOwner(ctx, addrs, func(iface string, isTUN bool) routeOwner {
-		if isTUN && strings.EqualFold(iface, rt.device) {
+		if strings.EqualFold(iface, rt.device) && (isTUN || ifaceExists(rt.device)) {
 			return routeOurs
 		}
 		return routeUnknown
@@ -223,6 +223,8 @@ func (s *Service) leakRuntime() leakRuntime {
 			rt.device = profile.TUNDevice
 		case "windows":
 			rt.device = profile.WindowsTUNDevice
+		case "linux":
+			rt.device = profile.LinuxTUNDevice
 		default:
 			rt.device = "Meta" // Mihomo's own default
 		}

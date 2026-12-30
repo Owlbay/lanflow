@@ -8,7 +8,7 @@
 #                                       the geo databases' origin, the Go modules
 #                                       (scripts/collect-licenses.sh)
 # and bin/<goos>-<goarch>/app-ldflags: the -X flags that pin the helper's
-# version (and on macOS its SHA-256) into the app; scripts/build-app.sh
+# version and its SHA-256 into the app; scripts/build-app.sh
 # passes them to mygo through MYGO_LDFLAGS.
 # Usage: scripts/prepare-resources.sh [goos] [goarch]   (default: host)
 set -euo pipefail

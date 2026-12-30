@@ -1,10 +1,14 @@
 package iplist
 
 import (
+	"context"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"lanflow/internal/model"
@@ -120,7 +124,8 @@ func TestListLimited(t *testing.T) {
 }
 
 // A file that stops coming, or comes in drops, is given up; one that is
-// merely slow is not.
+// merely slow is not. The clock is synctest's and the connection is in
+// memory: with real ones a busy machine made the slow file look stalled.
 func TestListStall(t *testing.T) {
 	const stall = 200 * time.Millisecond
 	body := torSample(400)
@@ -134,41 +139,91 @@ func TestListStall(t *testing.T) {
 		{"stops", 2000, 0, 0, model.SourceTimeout},
 		{"never starts", 0, 0, 0, model.SourceTimeout},
 		{"drops", 100, 1, 10 * time.Millisecond, model.SourceTimeout},
-		{"slow", 0, stallBytes / 2, 30 * time.Millisecond, model.SourceOK},
+		// Takes several times stall, each stallBytes of it just less.
+		{"slow", 0, stallBytes / 2, 90 * time.Millisecond, model.SourceOK},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			t.Parallel()
-			srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				w.WriteHeader(http.StatusOK)
-				send := func(s string) { _, _ = w.Write([]byte(s)); w.(http.Flusher).Flush() }
-				send(body[:c.first])
-				for rest := body[c.first:]; rest != ""; {
-					if c.chunk == 0 {
-						<-r.Context().Done()
-						hangUp()
+			synctest.Test(t, func(t *testing.T) {
+				srv, client := pipeServer(func(w http.ResponseWriter, r *http.Request) {
+					w.WriteHeader(http.StatusOK)
+					send := func(s string) { _, _ = w.Write([]byte(s)); w.(http.Flusher).Flush() }
+					send(body[:c.first])
+					for rest := body[c.first:]; rest != ""; {
+						if c.chunk == 0 {
+							<-r.Context().Done()
+							hangUp()
+						}
+						select {
+						case <-r.Context().Done():
+							hangUp()
+						case <-time.After(c.pause):
+						}
+						n := min(c.chunk, len(rest))
+						send(rest[:n])
+						rest = rest[n:]
 					}
-					select {
-					case <-r.Context().Done():
-						hangUp()
-					case <-time.After(c.pause):
-					}
-					n := min(c.chunk, len(rest))
-					send(rest[:n])
-					rest = rest[n:]
+				})
+				defer srv.Close()
+				s := New(Options{Dir: t.TempDir(), URL: func(string) string { return srv.URL }, Stall: stall})
+				start := time.Now()
+				if got := s.Update(t.Context(), []*http.Client{client}, []string{Tor})[Tor]; got != c.want {
+					t.Errorf("update = %q, want %q", got, c.want)
 				}
-			}))
-			defer srv.Close()
-			s := New(Options{Dir: t.TempDir(), URL: func(string) string { return srv.URL }, Stall: stall})
-			start := time.Now()
-			if got := s.Update(t.Context(), []*http.Client{srv.Client()}, []string{Tor})[Tor]; got != c.want {
-				t.Errorf("update = %q, want %q", got, c.want)
-			}
-			if took := time.Since(start); c.want == model.SourceTimeout && took > 3*time.Second {
-				t.Errorf("given up after %v", took)
-			}
-			if got := s.Due([]string{Tor}); slices.Contains(got, Tor) {
-				t.Error("due right after")
-			}
+				if took := time.Since(start); c.want == model.SourceTimeout && took > 3*time.Second {
+					t.Errorf("given up after %v", took)
+				}
+				if got := s.Due([]string{Tor}); slices.Contains(got, Tor) {
+					t.Error("due right after")
+				}
+			})
 		})
 	}
+}
+
+// pipeServer is a TLS server reached over net.Pipe and a client for it. A
+// read from such a connection waits on the clock of a synctest bubble,
+// which a read from the network does not.
+func pipeServer(h http.HandlerFunc) (*httptest.Server, *http.Client) {
+	l := &pipeListener{conns: make(chan net.Conn), closed: make(chan struct{})}
+	srv := &httptest.Server{Listener: l, Config: &http.Server{Handler: h}}
+	srv.StartTLS()
+	client := srv.Client()
+	client.Transport.(*http.Transport).DialContext = l.dial
+	return srv, client
+}
+
+type pipeListener struct {
+	conns  chan net.Conn
+	closed chan struct{}
+	once   sync.Once
+}
+
+func (l *pipeListener) dial(ctx context.Context, _, _ string) (net.Conn, error) {
+	here, there := net.Pipe()
+	select {
+	case l.conns <- there:
+		return here, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+}
+
+func (l *pipeListener) Accept() (net.Conn, error) {
+	select {
+	case c := <-l.conns:
+		return c, nil
+	case <-l.closed:
+		return nil, net.ErrClosed
+	}
+}
+
+func (l *pipeListener) Close() error {
+	l.once.Do(func() { close(l.closed) })
+	return nil
+}
+
+func (l *pipeListener) Addr() net.Addr {
+	return &net.TCPAddr{IP: net.IPv4(127, 0, 0, 1), Port: 443}
 }

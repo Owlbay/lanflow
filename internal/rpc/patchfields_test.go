@@ -22,7 +22,7 @@ var plainSettings = strings.Fields(`
 	Sniffer.Enable Sniffer.TakeOver Sniffer.HTTP Sniffer.TLS Sniffer.QUIC Sniffer.HTTPPorts Sniffer.TLSPorts Sniffer.QUICPorts
 	Sniffer.OverrideDestination Sniffer.ParsePureIP Sniffer.ForceDomain Sniffer.SkipDomain Sniffer.SkipDstAddress
 	Geo.Mode Geo.AutoUpdate Geo.IntervalHours Geo.UpdatedAt Sites Shortcuts
-	Advanced.IPv6 Advanced.UnifiedDelay Advanced.TCPConcurrent Advanced.FindProcessMode Advanced.KeepAliveInterval
+	Advanced.IPv6 Advanced.UnifiedDelay Advanced.TCPConcurrent Advanced.BlockQUIC Advanced.KeepLongConnsOnSwitch Advanced.FindProcessMode Advanced.KeepAliveInterval
 	Advanced.KeepAliveIdle Advanced.DisableKeepAlive Advanced.GeodataLoader Advanced.DisableETag Advanced.StoreFakeIP
 	Advanced.GlobalUA Advanced.SnifferNoForceDNSMapping`)
 

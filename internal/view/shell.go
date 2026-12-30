@@ -129,7 +129,7 @@ type topicPage interface{ Topics() []app.Topic }
 // number (Messages) and the language and appearance (Settings). They rebuild
 // whatever page shows.
 var (
-	shellTopics      = []app.Topic{app.TopicStatus, app.TopicTraffic, app.TopicNotice, app.TopicSettings, app.TopicCapture, app.TopicMessages}
+	shellTopics      = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings, app.TopicCapture, app.TopicMessages}
 	phoneShellTopics = []app.Topic{app.TopicStatus, app.TopicNotice, app.TopicSettings, app.TopicMessages}
 )
 

@@ -299,6 +299,7 @@ func (s *Service) SetBackground(background bool) {
 	if !background {
 		s.wakeRefresh()
 		s.wakeWatch()
+		s.scheduleAutoDelayCheck("foreground")
 		s.RecheckPermissions() // the user may come from the system settings
 		if onPhone() {
 			s.goBackground(s.wifiCheck) // iOS tells of no change it slept through
@@ -479,17 +480,38 @@ func (s *Service) refreshLoop(ctx context.Context) {
 func (s *Service) onTraffic(t controller.Traffic) {
 	s.mu.Lock()
 	up, down := max(0, t.Up-s.state.innerUp), max(0, t.Down-s.state.innerDown) // chains count once (onConnections)
+	prevUp, prevDown := s.state.st.Up, s.state.st.Down
+	idle := up == 0 && down == 0 && prevUp == 0 && prevDown == 0 &&
+		len(s.state.up) >= trafficHistory && len(s.state.down) >= trafficHistory &&
+		allZeroInt64(s.state.up) && allZeroInt64(s.state.down)
 	s.state.up = appendRing(s.state.up, up, trafficHistory)
 	s.state.down = appendRing(s.state.down, down, trafficHistory)
 	s.state.st.Up, s.state.st.Down = up, down
 	s.mu.Unlock()
-	s.emitUI(TopicTraffic)
+	if !idle {
+		s.emitUI(TopicTraffic)
+	}
+}
+
+func allZeroInt64(s []int64) bool {
+	for _, v := range s {
+		if v != 0 {
+			return false
+		}
+	}
+	return true
 }
 
 func appendRing(h []int64, v int64, n int) []int64 {
+	if len(h) == n {
+		copy(h, h[1:])
+		h[n-1] = v
+		return h
+	}
 	h = append(h, v)
 	if len(h) > n {
-		h = h[len(h)-n:]
+		copy(h, h[len(h)-n:])
+		h = h[:n]
 	}
 	return h
 }
@@ -530,11 +552,20 @@ func (s *Service) onLog(l controller.Log) {
 	s.emitUI(TopicLogs)
 }
 
+func (s *Service) resetConnTracker() {
+	s.connTrackMu.Lock()
+	s.state.tracker = connTracker{}
+	s.connTrackMu.Unlock()
+	s.passive.reset()
+}
+
 func (s *Service) onConnections(c controller.Connections) {
 	now := s.d.now()
+	s.connTrackMu.Lock()
+	active, closed, deltas := s.state.tracker.updateWithDeltas(c, now)
+	s.connTrackMu.Unlock()
 	s.mu.Lock()
 	hadConns := len(s.state.conns) > 0
-	active, closed := s.state.tracker.update(c, now)
 	s.setConnsLocked(active)
 	for i := len(closed) - 1; i >= 0; i-- { // closed is newest first
 		s.state.closed.Push(closed[i])
@@ -603,8 +634,14 @@ func (s *Service) onConnections(c controller.Connections) {
 		s.emitUI(TopicConns)
 	}
 	s.pushAndroidNotification(false)
-	if changed := s.stats.record(active, now); s.stats.shouldEmit(changed, now) {
+	if changed := s.stats.recordDeltas(active, deltas, now); s.stats.shouldEmit(changed, now) {
 		s.emitUI(TopicStats)
+	}
+	if s.autoDelay.enabled.Load() && len(closed) > 0 && s.running() {
+		for _, node := range s.passive.observe(closed, now) {
+			n := node
+			s.goBackground(func() { s.healStalledNode(n) })
+		}
 	}
 	if (hadConns || len(active) > 0) && !s.background.Load() {
 		// Idle (no connections before or now): the routes only change with
@@ -640,33 +677,56 @@ type connTracker struct {
 	captureChains map[string][]string // downstream conn ID → paired return chains
 }
 
+// connByteDelta carries the per-connection byte growth computed by connTracker
+// so statsStore can skip maintaining a duplicate previous-bytes map.
+type connByteDelta struct {
+	du, dd int64
+	isNew  bool
+}
+
 // update maps the snapshot to model connections (chains outermost first,
 // speeds from the byte deltas) and returns the connections that were in
 // the previous snapshot but not in this one, newest closed first.
 func (t *connTracker) update(c controller.Connections, now time.Time) (active, closed []model.Connection) {
+	active, closed, _ = t.updateWithDeltas(c, now)
+	return active, closed
+}
+
+func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) (active, closed []model.Connection, deltas []connByteDelta) {
 	if t.prev == nil {
 		t.prev = make(map[string]connSample, len(c.Connections))
 	}
 	t.seq++
 	seq := t.seq
 	active = make([]model.Connection, 0, len(c.Connections))
+	deltas = make([]connByteDelta, 0, len(c.Connections))
 	for _, rc := range c.Connections {
 		m := toConnection(rc)
+		d := connByteDelta{isNew: true}
 		if p, ok := t.prev[rc.ID]; ok {
+			d.isNew = false
+			if rc.Upload > p.up {
+				d.du = rc.Upload - p.up
+			}
+			if rc.Download > p.down {
+				d.dd = rc.Download - p.down
+			}
 			dt := now.Sub(p.at).Seconds()
 			if dt > 0 {
-				m.UpSpeed = int64(float64(rc.Upload-p.up) / dt)
-				m.DownSpeed = int64(float64(rc.Download-p.down) / dt)
-				if m.UpSpeed < 0 {
-					m.UpSpeed = 0
-				}
-				if m.DownSpeed < 0 {
-					m.DownSpeed = 0
-				}
+				m.UpSpeed = int64(float64(d.du) / dt)
+				m.DownSpeed = int64(float64(d.dd) / dt)
+			}
+		} else {
+			if rc.Upload > 0 {
+				d.du = rc.Upload
+			}
+			if rc.Download > 0 {
+				d.dd = rc.Download
 			}
 		}
 		t.prev[rc.ID] = connSample{up: rc.Upload, down: rc.Download, at: now, conn: m, seenSeq: seq}
 		active = append(active, m)
+		deltas = append(deltas, d)
 	}
 	for id, p := range t.prev {
 		if p.seenSeq == seq {
@@ -679,7 +739,7 @@ func (t *connTracker) update(c controller.Connections, now time.Time) (active, c
 		closed = append(closed, cc)
 	}
 	t.pairCaptureReturn(active, closed)
-	return active, closed
+	return active, closed, deltas
 }
 
 // pairCaptureReturn matches capture return legs (lanflow-mitm-up) 1-to-1

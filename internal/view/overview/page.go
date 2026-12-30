@@ -8,7 +8,6 @@ import (
 	"errors"
 	"math"
 	"runtime"
-	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -58,6 +57,32 @@ type Page struct {
 	hitOrigin [2]float32   // map box origin of the last frame
 	downCurve curve        // the cards of the speeds
 	upCurve   curve
+
+	// Card drag-and-drop ordering state (drag.go, UI thread only).
+	restored     bool
+	order        []string
+	baseOrder    []string
+	dragging     string
+	dragMoved    bool
+	dragCaptured bool
+	dragDX       float32
+	dragDY       float32
+	dragStartBox ui.Rect
+	dragTarget   string
+	holdID       string
+	holdAt       time.Time
+	holdBox      ui.Rect
+	holdScrollY  float32
+	settleID        string
+	settleAt        time.Time
+	settleDX        float32
+	settleDY        float32
+	suppressClickID string
+	suppressClickAt time.Time
+	lastTextScale   float32
+	lastWide        bool
+	skipOrderAnim   bool
+	cardBoxes       map[string]ui.Rect
 }
 
 // New returns the page.
@@ -144,108 +169,75 @@ func (p *Page) cards(c *ui.Context, st model.Status) {
 	if p.e.Touch {
 		wide = room.W >= wideTouch
 	}
-	hero := func() { p.heroCard(c, st, rs).Grow(1) }
 	exits := func() ui.Element { return p.exitsCard(c, st, rs) }
-	speeds := []func(){
-		func() { p.speedCard(c, st, false, down) },
-		func() { p.speedCard(c, st, true, up) },
-	}
-	mode := func() { p.modeCard(c, st) }
-	switches := []func(){
-		func() { p.proxyCard(c, st) },
-		func() { p.tunCard(c, st) },
-	}
-	switch {
-	case p.e.Mobile && env.Material(): // no 抓包 there
-		switches = []func(){func() { p.snifferCard(c) }}
-	case p.e.Mobile:
-		switches = []func(){func() { p.snifferCard(c) }, func() { p.captureCard(c) }}
-	}
-	counts := []func(){
-		func() { p.subscriptionCard(c) },
-		func() { p.connectionsCard(c) },
-	}
-	more := []func(){
-		func() { p.memoryCard(c, st) },
-		func() { p.nodesCard(c) },
-	}
 
 	sc.Children(func() {
 		page := ui.Column(c).MinHeight(room.H).Padding(0, z.PagePad, z.PagePad, z.PagePad).Gap(z.CardGap)
 		page.Children(func() {
 			p.coreBanners(c, st)
 			p.notifyCard(c, st)
+			p.restoreOrder()
+			specs := []cardSpec{
+				{id: cardConnection, title: i18n.T("连接状态"), span: 2, build: func() ui.Element { return p.heroCard(c, st, rs) }},
+				{id: cardDown, title: i18n.T("下载"), span: 1, build: func() ui.Element { return p.speedCard(c, st, false, down) }},
+				{id: cardUp, title: i18n.T("上传"), span: 1, build: func() ui.Element { return p.speedCard(c, st, true, up) }},
+				{id: cardMode, title: i18n.T("模式"), span: 2, build: func() ui.Element { return p.modeCard(c, st) }},
+			}
+			switch {
+			case p.e.Mobile && env.Material(): // no 抓包 there
+				specs = append(specs, cardSpec{id: cardSniffer, title: i18n.T("嗅探"), span: 1, build: func() ui.Element { return p.snifferCard(c) }})
+			case p.e.Mobile:
+				specs = append(specs,
+					cardSpec{id: cardSniffer, title: i18n.T("嗅探"), span: 1, build: func() ui.Element { return p.snifferCard(c) }},
+					cardSpec{id: cardCapture, title: i18n.T("抓包"), span: 1, build: func() ui.Element { return p.captureCard(c) }},
+				)
+			default:
+				specs = append(specs,
+					cardSpec{id: cardProxy, title: i18n.T("系统代理"), span: 1, build: func() ui.Element { return p.proxyCard(c, st) }},
+					cardSpec{id: cardTUN, title: i18n.T("TUN 模式"), span: 1, build: func() ui.Element { return p.tunCard(c, st) }},
+				)
+			}
+			specs = append(specs,
+				cardSpec{id: cardExits, title: i18n.T("出口"), span: 2, build: exits},
+				cardSpec{id: cardSub, title: i18n.T("订阅"), span: 1, build: func() ui.Element { return p.subscriptionCard(c) }},
+				cardSpec{id: cardConns, title: i18n.T("连接"), span: 1, build: func() ui.Element { return p.connectionsCard(c) }},
+				cardSpec{id: cardMemory, title: i18n.T("内存"), span: 1, build: func() ui.Element { return p.memoryCard(c, st) }},
+				cardSpec{id: cardNodes, title: i18n.T("节点|概览"), span: 1, build: func() ui.Element { return p.nodesCard(c) }},
+				cardSpec{id: cardToday, title: i18n.T("今天的流量"), span: 2, build: func() ui.Element { return p.trafficCard(c, wide && room.H < tallPage) }},
+			)
+			base := defaultOrderDesktop
+			if !wide {
+				base = defaultOrderNarrowDesktop
+			}
+			p.baseOrder = base
+			p.syncOrderTransition(c, wide)
+			order := base
+			if len(p.order) > 0 {
+				order = effectiveOrder(p.order, base)
+			}
+			ordered := orderCards(specs, order)
 			if env.TextScale(c) >= 1.5 { // enlarged text: no small cards side by side
-				p.heroCard(c, st, rs)
-				for _, card := range slices.Concat([]func(){mode}, switches, speeds, counts, more) {
-					card()
-				}
-				exits().MinHeight(exitsAcross)
-				p.trafficCard(c, false)
-				return
-			}
-			modeSpan := columns - len(switches)
-			if wide {
-				row(c, []int{2, 1, 1}, slices.Concat([]func(){hero}, speeds)...)
-				row(c, []int{modeSpan, 1, 1}, slices.Concat([]func(){mode}, switches)...)
-				ui.Row(c).Gap(z.CardGap).Grow(1).AlignItems(ui.Stretch).Children(func() {
-					exits().Grow(1).Basis(0).MinWidth(0).MinHeight(exitsMinHeight)
-					ui.Column(c).Grow(1).Basis(0).MinWidth(0).Gap(z.CardGap).Children(func() {
-						row(c, []int{2, 2}, counts...)
-						row(c, []int{2, 2}, more...)
-						p.trafficCard(c, room.H < tallPage).Grow(1)
-					})
-				})
-				return
-			}
-			p.heroCard(c, st, rs)
-			roomy := room.W >= roomyWidth
-			inner := room.W - 2*z.PagePad
-			column := (inner - (columns-1)*z.CardGap) / columns
-			modeWidth := float32(modeSpan)*(column+z.CardGap) - z.CardGap
-			if !roomy {
-				n := float32(len(switches))
-				modeWidth = (inner - n*z.CardGap) * 3 / (3 + 2*n)
-			}
-			if env.SegmentWidth(c, modeNames()) > modeWidth-2*modePad { // long names: a row of its own
-				row(c, []int{columns}, mode)
-				row(c, slices.Repeat([]int{columns / len(switches)}, len(switches)), switches...)
-			} else if roomy {
-				row(c, []int{modeSpan, 1, 1}, slices.Concat([]func(){mode}, switches)...)
-			} else {
-				ui.Row(c).Gap(z.CardGap).AlignItems(ui.Stretch).Children(func() {
-					ui.Column(c).Grow(3).Basis(0).MinWidth(0).Children(mode)
-					for _, s := range switches {
-						ui.Column(c).Grow(2).Basis(0).MinWidth(0).Children(s)
+				visible := p.cardIDs(ordered)
+				for _, sp := range ordered {
+					var adj func(ui.Element)
+					if sp.id == cardExits {
+						adj = func(el ui.Element) { el.MinHeight(exitsAcross) }
 					}
-				})
+					p.cardSlot(c, sp, visible, false, adj)
+				}
+				return
 			}
-			exits().Grow(1).MinHeight(exitsAcross)
-			fit := headFits(c, i18n.T("下载"), arrowSize, column) && headFits(c, i18n.T("上传"), arrowSize, column) &&
-				headFits(c, i18n.T("订阅"), linkSize, column) && headFits(c, i18n.T("连接"), linkSize, column)
-			if roomy && fit {
-				row(c, []int{1, 1, 1, 1}, slices.Concat(speeds, counts)...)
-			} else {
-				row(c, []int{2, 2}, speeds...)
-				row(c, []int{2, 2}, counts...)
+			if wide {
+				p.layoutWide(c, ordered, room.H)
+				return
 			}
-			row(c, []int{2, 2}, more...)
-			p.trafficCard(c, false)
+			p.layoutNarrow(c, ordered, room.W)
 		})
 	})
 }
 
 // columns is how many equal columns the cards are laid out in.
 const columns = 4
-
-// row lays cards out side by side, each spanning so many of the columns.
-func row(c *ui.Context, spans []int, cards ...func()) {
-	ui.Grid(c).Columns(columns).Gap(env.Sizes(c).CardGap).Children(func() {
-		for i, card := range cards {
-			ui.Column(c).ColumnSpan(spans[i]).MinWidth(0).Children(card)
-		}
-	})
-}
 
 // tools are the header's: 全部测速, 更新订阅 and, under ⋯, 重启内核 and 复制终端代理命令.
 func (p *Page) tools(c *ui.Context, st model.Status) env.Tools {
@@ -266,7 +258,14 @@ func (p *Page) tools(c *ui.Context, st model.Status) env.Tools {
 		}})
 	}
 	if p.e.Mobile && env.Material() {
-		return t // Android starts and stops the core with the VPN switch only
+		// Android starts and stops the core with the VPN switch only; ⋯ keeps
+		// layout reset available on Android tablets.
+		t.More = func(m *ui.Menu) {
+			if env.Item(m, i18n.T("恢复默认排列")).Disabled(!p.hasCustomOrder(false)).Chosen() {
+				p.resetOrder()
+			}
+		}
+		return t
 	}
 	t.More = func(m *ui.Menu) {
 		if env.Item(m, i18n.T("重启内核")).Disabled(!running || restarting).Chosen() {
@@ -279,6 +278,10 @@ func (p *Page) tools(c *ui.Context, st model.Status) env.Tools {
 			}
 			c.WriteClipboard(ProxyCommand(st.MixedPort, goos))
 			p.e.Toast(i18n.T("已复制"), false)
+		}
+		m.Separator()
+		if env.Item(m, i18n.T("恢复默认排列")).Disabled(!p.hasCustomOrder(false)).Chosen() {
+			p.resetOrder()
 		}
 	}
 	return t

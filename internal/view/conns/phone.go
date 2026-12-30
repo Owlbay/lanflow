@@ -155,8 +155,10 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 				ui.Column(c).Grow(1).Shrink(1).Basis(0).MinWidth(0).Gap(2).Children(func() {
 					env.OneLine(c, highlight(c, env.TextBodyStrong, cn.Host, q, k.Text)).MinWidth(0)
 					node, _ := exitParts(cn)
+					code := p.connCountry(cn)
+					hasFlag := node != "" && code != "" && env.HasFlag(code)
 					line, exit := ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0), float32(0)
-					process, figures, whole := phoneSubtitle(c, cn, nodeName(node, cn), node != "")
+					process, figures, whole := phoneSubtitle(c, cn, nodeName(node, cn), node != "" && !hasFlag, hasFlag)
 					if env.TextScale(c) > 1 {
 						line.Wrap().GapY(0) // the rest goes under the node
 						exit = 1
@@ -166,8 +168,10 @@ func (p *Page) phoneRow(c *ui.Context, cn model.Connection, first, last bool, ro
 						if !whole {
 							cut = 1
 						}
-						ui.Row(c).Gap(6).AlignItems(ui.Center).MinWidth(0).Shrink(cut).Children(func() {
-							if node != "" {
+						ui.Row(c).Gap(4).AlignItems(ui.Center).MinWidth(0).Shrink(cut).Children(func() {
+							if hasFlag {
+								env.FlagIcon(c, code, phoneRowFlagSize)
+							} else if node != "" {
 								p.dot(c, node)
 							}
 							env.NodeName(c, highlight(c, env.TextCaption, nodeName(node, cn), q, k.Text)).Shrink(cut).MinWidth(0)
@@ -206,12 +210,20 @@ const phoneRowEnd = 6
 // line, a few letters of it.
 const processMin = 44
 
+// phoneFlagSize is the size of the round country flag before an exit node on
+// a phone's connection detail; phoneRowFlagSize is the compact flag badge on
+// the connection list's caption subtitle line.
+const (
+	phoneFlagSize    = 14
+	phoneRowFlagSize = 12
+)
+
 // phoneSubtitle follows the node, whose name is exit, on a row's second line:
 // the process, cut where there is no room for all, and after it " · traffic ·
 // duration", which show whole or not at all. Without room for even the start
 // of the process the duration goes, then the process; whole is false where
 // the traffic alone leaves the node too little.
-func phoneSubtitle(c *ui.Context, cn model.Connection, exit string, dot bool) (process, figures string, whole bool) {
+func phoneSubtitle(c *ui.Context, cn model.Connection, exit string, dot, flag bool) (process, figures string, whole bool) {
 	const sep = " · "
 	process = processDisplayName(cn)
 	down := env.FmtBytes(cn.Download)
@@ -231,7 +243,10 @@ func phoneSubtitle(c *ui.Context, cn model.Connection, exit string, dot bool) (p
 	}
 	room -= width(exit) + 6
 	if dot {
-		room -= dotSize + 6
+		room -= dotSize + 4
+	}
+	if flag {
+		room -= phoneRowFlagSize + 4
 	}
 	least := min(width(process), processMin)
 	if least+width(figures) <= room {

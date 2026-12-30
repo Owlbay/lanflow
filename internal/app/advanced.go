@@ -141,6 +141,7 @@ func advancedPatch(old, in model.AdvancedSettings) (controller.ConfigPatch, bool
 func advancedNeedsReload(old, in model.AdvancedSettings) bool {
 	strip := func(a model.AdvancedSettings) model.AdvancedSettings {
 		a.PACMode, a.PACDirectCN, a.PACPort = false, false, 0
+		a.KeepLongConnsOnSwitch = false
 		a.HTTPPort, a.SocksPort, a.TCPConcurrent, a.InterfaceName = 0, 0, false, ""
 		return a
 	}

@@ -82,7 +82,8 @@ type statsStore struct {
 	emitPending   bool                     // throttled record() change waiting for next TopicStats emit
 	prev          map[string]statsSample   // by connection ID
 	prevSeq       uint64                   // monotonic tick for in-place prev pruning
-	ips           map[string]string        // destination IP → country code
+	ips           map[string]string        // destination IP → country code (current generation)
+	ipsPrev       map[string]string        // destination IP → country code (previous generation)
 	gen           uint64                   // bumps on every change; the snapshot cache keys on it
 	cache         map[string]cachedStats
 	rewrite       map[string]bool // past months whose file must be written again (days expired)
@@ -177,6 +178,17 @@ func (s *statsStore) shouldEmit(changed bool, now time.Time) bool {
 // record accounts one snapshot of the active connections taken at now and
 // reports whether anything changed.
 func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
+	return s.recordWithDeltas(conns, nil, false, now)
+}
+
+// recordDeltas accounts one snapshot using byte deltas precomputed by
+// connTracker, avoiding a duplicate previous-bytes map lookup per connection.
+func (s *statsStore) recordDeltas(conns []model.Connection, deltas []connByteDelta, now time.Time) bool {
+	return s.recordWithDeltas(conns, deltas, true, now)
+}
+
+func (s *statsStore) recordWithDeltas(conns []model.Connection, deltas []connByteDelta, usePrecomputed bool, now time.Time) bool {
+	usePrecomputed = usePrecomputed && len(deltas) == len(conns)
 	// Resolve any uncached destination IPs outside s.mu so MMDB lookups never
 	// stall TrafficStats() UI reads.
 	var needIPs []string
@@ -186,7 +198,9 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 			continue
 		}
 		if _, ok := s.ips[c.DstIP]; !ok {
-			needIPs = append(needIPs, c.DstIP)
+			if _, okPrev := s.ipsPrev[c.DstIP]; !okPrev {
+				needIPs = append(needIPs, c.DstIP)
+			}
 		}
 	}
 	s.mu.Unlock()
@@ -204,35 +218,41 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if len(resolved) > 0 {
-		if len(s.ips)+len(resolved) >= statsIPCacheMax {
-			s.ips = map[string]string{}
-		}
 		for ip, code := range resolved {
-			s.ips[ip] = code
+			s.putIPLocked(ip, code)
 		}
 	}
-	s.prevSeq++
+	if !usePrecomputed {
+		s.prevSeq++
+	}
 	seq := s.prevSeq
 	changed := false
 	var addedBytes int64
 	var day *statsDay
 	hour := now.Hour()
-	for _, c := range conns {
+	for i, c := range conns {
 		if c.IsInner() || c.CaptureReturn {
 			continue // chain front hop or capture return leg: counted once on the outer/client connection
 		}
-		p, seen := s.prev[c.ID]
-		s.prev[c.ID] = statsSample{up: c.Upload, down: c.Download, seenSeq: seq}
-		du, dd := c.Upload-p.up, c.Download-p.down
-		if du < 0 {
-			du = 0
-		}
-		if dd < 0 {
-			dd = 0
-		}
-		var n int64
-		if !seen {
-			n = 1
+		var du, dd, n int64
+		if usePrecomputed {
+			du, dd = deltas[i].du, deltas[i].dd
+			if deltas[i].isNew {
+				n = 1
+			}
+		} else {
+			p, seen := s.prev[c.ID]
+			s.prev[c.ID] = statsSample{up: c.Upload, down: c.Download, seenSeq: seq}
+			du, dd = c.Upload-p.up, c.Download-p.down
+			if du < 0 {
+				du = 0
+			}
+			if dd < 0 {
+				dd = 0
+			}
+			if !seen {
+				n = 1
+			}
 		}
 		if n == 0 && du == 0 && dd == 0 {
 			continue
@@ -252,9 +272,11 @@ func (s *statsStore) record(conns []model.Connection, now time.Time) bool {
 			s.addLocked(day, k.dim, k.key, k.detail, route, n, du, dd, now)
 		}
 	}
-	for id, p := range s.prev {
-		if p.seenSeq != seq {
-			delete(s.prev, id)
+	if !usePrecomputed {
+		for id, p := range s.prev {
+			if p.seenSeq != seq {
+				delete(s.prev, id)
+			}
 		}
 	}
 	if changed {
@@ -456,6 +478,17 @@ func (s *statsStore) lookupCountry(ip string) string {
 	}
 }
 
+// putIPLocked stores ip->code using two-generation rotation so the cache
+// never suffers a sudden cold-start flush.
+func (s *statsStore) putIPLocked(ip, code string) {
+	const genCap = statsIPCacheMax / 2
+	if len(s.ips) >= genCap {
+		s.ipsPrev = s.ips
+		s.ips = make(map[string]string, genCap)
+	}
+	s.ips[ip] = code
+}
+
 // countryLocked resolves a destination IP's country through a bounded cache.
 func (s *statsStore) countryLocked(ip string) string {
 	if ip == "" {
@@ -464,11 +497,12 @@ func (s *statsStore) countryLocked(ip string) string {
 	if code, ok := s.ips[ip]; ok {
 		return code
 	}
-	code := s.lookupCountry(ip)
-	if len(s.ips) >= statsIPCacheMax {
-		s.ips = map[string]string{}
+	if code, ok := s.ipsPrev[ip]; ok {
+		s.putIPLocked(ip, code)
+		return code
 	}
-	s.ips[ip] = code
+	code := s.lookupCountry(ip)
+	s.putIPLocked(ip, code)
 	return code
 }
 

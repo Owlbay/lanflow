@@ -1,11 +1,13 @@
 package probe
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/egoist/mygo/ui"
 
 	"lanflow/internal/i18n"
+	"lanflow/internal/model"
 	"lanflow/internal/view/env"
 )
 
@@ -87,6 +89,8 @@ func (p *Page) phoneView(c *ui.Context, l layout, s state) {
 func (p *Page) phoneExitRow(c *ui.Context, target string) {
 	k, z := env.Tokens(c), env.Sizes(c)
 	name, value := i18n.T("出口"), p.label(target)
+	snap, _ := p.nodes(p.e.API.Status())
+	code := p.exitCountry(target, snap, p.e.API.Probe())
 	row := ui.ButtonBase(c.Key("exits")).Row().FillWidth().MinWidth(0).MinHeight(z.SettingRow).Padding(8, z.CardPad).Gap(12).
 		AlignItems(ui.Center).Justify(ui.Start).Label(name).Value(value).Cursor(ui.CursorPointer)
 	if row.Pressed() {
@@ -94,7 +98,12 @@ func (p *Page) phoneExitRow(c *ui.Context, target string) {
 	}
 	row.Children(func() {
 		env.Text(c, env.TextBodyStrong, name).Shrink(0)
-		env.Text(c, env.TextBody, value).TextColor(k.Muted).TextAlign(ui.End).Grow(1).Shrink(1).Basis(0).MinWidth(0)
+		ui.Row(c).Gap(6).AlignItems(ui.Center).Justify(ui.End).Grow(1).Shrink(1).Basis(0).MinWidth(0).Children(func() {
+			if code != "" && env.HasFlag(code) {
+				env.FlagIcon(c, code, 16)
+			}
+			env.Text(c, env.TextBody, value).TextColor(k.Muted).TextAlign(ui.End).Shrink(1).MinWidth(0)
+		})
 		ui.Box(c).Size(chevronSize, chevronSize).Shrink(0).TextColor(k.Muted).Children(func() { p.e.Kit.Icon(c, "chevron", chevronSize) })
 	})
 	if row.Clicked() {
@@ -111,6 +120,8 @@ func (p *Page) phoneExitRow(c *ui.Context, target string) {
 // get fewer.
 func (p *Page) phoneExits(c *ui.Context, opts []string, target string) {
 	z := env.Sizes(c)
+	snap, _ := p.nodes(p.e.API.Status())
+	probe := p.e.API.Probe()
 	size, _ := env.TextStyle(c, env.TextBodyStrong)
 	h := max(z.SettingRow, exitLines*size*1.4+12)
 	ui.Column(c.Key("phone-exits")).Fill().Padding(0, z.PagePad, 16, z.PagePad).Children(func() {
@@ -134,7 +145,7 @@ func (p *Page) phoneExits(c *ui.Context, opts []string, target string) {
 					if i > 0 {
 						ui.Box(c).FillWidth().Height(1).Shrink(0).Background(env.Tokens(c).Hair)
 					}
-					if p.phoneExit(c, p.label(o), o == target) {
+					if p.phoneExit(c, o, p.label(o), p.exitCountry(o, snap, probe), o == target) {
 						p.choosing.Store(false)
 						if o != target {
 							p.choose(o)
@@ -151,7 +162,7 @@ func (p *Page) phoneExits(c *ui.Context, opts []string, target string) {
 const exitLines = 2
 
 // phoneExit is one exit of the list; it reports a tap.
-func (p *Page) phoneExit(c *ui.Context, label string, on bool) bool {
+func (p *Page) phoneExit(c *ui.Context, target, label, code string, on bool) bool {
 	k, z := env.Tokens(c), env.Sizes(c)
 	row := ui.ButtonBase(c.Key("exit")).Row().Grow(1).PaddingX(z.CardPad).Gap(12).AlignItems(ui.Center).Justify(ui.Start).FillWidth().
 		Label(label).Role(ui.RoleRadio).Checked(on).Cursor(ui.CursorPointer).
@@ -160,6 +171,13 @@ func (p *Page) phoneExit(c *ui.Context, label string, on bool) bool {
 		row.Background(k.Hover)
 	}
 	row.Children(func() {
+		ui.Row(c).Shrink(0).IgnoreInput(true).Children(func() {
+			if target == model.ProbeDirect {
+				env.IconTile(c, "proxies")
+			} else {
+				env.FlagTile(c, cmp.Or(code, "–"))
+			}
+		})
 		env.Text(c, env.TextBodyStrong, label).MaxLines(exitLines).TruncateMiddle().Grow(1).Shrink(1).MinWidth(0)
 		if on {
 			ui.Box(c).TextColor(k.Accent).Shrink(0).Children(func() { p.e.Kit.Icon(c, "check", z.Icon) })

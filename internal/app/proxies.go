@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"sort"
@@ -35,6 +36,7 @@ func proxySnapshotEqual(a, b model.ProxySnapshot) bool {
 			av.Delay != bv.Delay ||
 			av.Testing != bv.Testing ||
 			av.Provider != bv.Provider ||
+			av.ExitCountry != bv.ExitCountry ||
 			!slices.Equal(av.DelayHistory, bv.DelayHistory) {
 			return false
 		}
@@ -440,6 +442,14 @@ const delayConcurrency = 8
 // or CancelDelayTests (or Shutdown) ended the test: complete is false when
 // that left a node without a result.
 func (s *Service) testNodes(names []string) (complete bool) {
+	return s.testNodesWithHead(names, 0)
+}
+
+// testNodesWithHead is testNodes, waiting for the first head nodes to finish
+// before launching the rest when 0 < head < len(names) so the user's last-used
+// node completes without competing for sockets or bandwidth with every other
+// node.
+func (s *Service) testNodesWithHead(names []string, head int) (complete bool) {
 	if len(names) == 0 {
 		return true
 	}
@@ -449,13 +459,13 @@ func (s *Service) testNodes(names []string) (complete bool) {
 	sem := make(chan struct{}, delayConcurrency)
 	var wg sync.WaitGroup
 	var results atomic.Int64
-	for _, n := range names {
+	launch := func(n string) bool {
 		select {
 		case sem <- struct{}{}:
 		case <-t.ctx.Done():
 		}
 		if !s.delayTestStarts(t, n, delayTimeout) {
-			break
+			return false
 		}
 		wg.Add(1)
 		go func(n string) {
@@ -472,6 +482,28 @@ func (s *Service) testNodes(names []string) (complete bool) {
 				s.finishDelay(n, d)
 			}
 		}(n)
+		return true
+	}
+	if head > 0 && head < len(names) {
+		for _, n := range names[:head] {
+			if !launch(n) {
+				break
+			}
+		}
+		wg.Wait()
+		if t.ctx.Err() == nil {
+			for _, n := range names[head:] {
+				if !launch(n) {
+					break
+				}
+			}
+		}
+	} else {
+		for _, n := range names {
+			if !launch(n) {
+				break
+			}
+		}
 	}
 	wg.Wait()
 	s.endDelayTest(t)
@@ -611,6 +643,7 @@ func (s *Service) endDelayTest(t *delayTests) {
 // told to stop: it finishes the nodes it is testing and records them, which
 // dropCancelledDelaysLocked leaves out.
 func (s *Service) CancelDelayTests() error {
+	s.cancelAutoDelayRetry()
 	s.mu.Lock()
 	t := s.state.delayTests
 	if t == nil {
@@ -772,6 +805,27 @@ func (s *Service) UnfixProxy(group string) error {
 	return nil
 }
 
+// ShouldCloseOnSwitch reports whether an active connection should be closed
+// when its proxy group switches nodes. When keepLong is true, interactive
+// remote-control ports (SSH/RDP/VNC) and active high-throughput non-web flows
+// are preserved so long-lived sessions are not disrupted.
+func ShouldCloseOnSwitch(c model.Connection, keepLong bool) bool {
+	if !keepLong {
+		return true
+	}
+	_, port, err := net.SplitHostPort(c.Host)
+	if err != nil {
+		port = ""
+	}
+	switch port {
+	case "22", "2222", "3389", "5900":
+		return false
+	case "80", "443", "8080", "8443":
+		return true
+	}
+	return c.UpSpeed+c.DownSpeed < 64<<10
+}
+
 // disconnectGroup closes the active connections going through group when
 // Settings.DisconnectOnSwitch asks for it (切换节点时断开该组的连接), so
 // they reconnect through the new node. Failures are logged, not reported:
@@ -779,10 +833,11 @@ func (s *Service) UnfixProxy(group string) error {
 func (s *Service) disconnectGroup(group string) {
 	s.mu.Lock()
 	on := s.state.settings.DisconnectOnSwitch
+	keepLong := s.state.settings.Advanced.KeepLongConnsOnSwitch
 	var ids []string
 	if on {
 		for _, c := range s.state.conns {
-			if hasID(c.Chains, group) {
+			if hasID(c.Chains, group) && ShouldCloseOnSwitch(c, keepLong) {
 				ids = append(ids, c.ID)
 			}
 		}
@@ -805,27 +860,19 @@ func (s *Service) disconnectGroup(group string) {
 }
 
 // TestGroupDelay tests every node of group, nested groups' nodes included
-// (a group shows its fastest node's delay), one by one, so results appear
-// progressively; it returns when all are done. A node that fails or times
-// out shows 超时 rather than failing the action.
+// (a group shows its fastest node's delay), prioritizing the group's
+// fixed/last-used/current node and direct hops first. A node that fails or
+// times out shows 超时 rather than failing the action.
 func (s *Service) TestGroupDelay(group string) error {
 	if !s.running() {
 		return errCoreNotRunning
 	}
-	s.mu.Lock()
-	var members []string
-	found := false
-	for _, g := range s.state.proxies.Groups {
-		if g.Name == group {
-			found = true
-			members = s.state.proxies.GroupNodes(group)
-		}
-	}
-	s.mu.Unlock()
+	want := s.currentSelections()
+	tier1, rest, found := s.prioritizedDelayNodes(want, group)
 	if !found {
 		return fmt.Errorf(i18n.T("没有找到代理组「%s」"), group)
 	}
-	return s.testAll(members)
+	return s.testAll(append(tier1, rest...))
 }
 
 // TestProxyDelay tests one node; for a group it tests all the group's
@@ -851,22 +898,435 @@ func (s *Service) testAll(names []string) error {
 	return nil
 }
 
-// TestAllDelays tests every node, one by one, in snapshot order. It returns
+// TestAllDelays tests every node, prioritizing the user's last-used node
+// (and any dialer-proxy hops it depends on), then other groups' selected
+// nodes, direct nodes, and finally remaining relay nodes. It returns
 // ErrDelayTestsCancelled when the test ended before every node was done.
 func (s *Service) TestAllDelays() error {
 	if !s.running() {
 		return errCoreNotRunning
 	}
+	want := s.currentSelections()
+	tier1, rest, _ := s.prioritizedDelayNodes(want, "")
+	return s.testAll(append(tier1, rest...))
+}
+
+const (
+	autoDelayDefaultRetry       = 3 * time.Second
+	autoDelayForegroundCooldown = 15 * time.Second
+)
+
+// autoDelayState coordinates background startup/foreground/network recovery
+// delay checks without overlapping manual tests or leaking timers on shutdown.
+type autoDelayState struct {
+	enabled        atomic.Bool
+	mu             sync.Mutex
+	running        bool
+	pendingReason  string
+	gen            uint64
+	retryTimer     *time.Timer
+	lastForeground time.Time
+	retryDelay     time.Duration // 0 uses autoDelayDefaultRetry; tests shorten it
+}
+
+func autoDelayPriority(reason string) int {
+	switch reason {
+	case "startup":
+		return 4
+	case "network":
+		return 3
+	case "retry":
+		return 2
+	case "foreground":
+		return 1
+	default:
+		return 0
+	}
+}
+
+func isTestableDelayNode(name string, p model.Proxy, byGroup map[string]model.ProxyGroup) bool {
+	if name == "" || name == probeGroup || model.BuiltinProxy(name) || strings.HasPrefix(name, "LANFLOW-MITM-") {
+		return false
+	}
+	if _, isGroup := byGroup[name]; isGroup {
+		return false
+	}
+	if _, isGroupType := groupTypes[p.Type]; isGroupType {
+		return false
+	}
+	return true
+}
+
+// prioritizedDelayNodes returns testable nodes ordered as:
+//  1. tier1: the last-used/fixed/current leaf node (with its dialer-proxy
+//     hops ordered direct-first ahead of it);
+//  2. rest: other groups' preferred leaf nodes, then remaining direct nodes,
+//     then remaining relay nodes (with any unadded dialer-proxy hops first).
+//
+// Caller must NOT hold Service.mu or Service.selMu.
+func (s *Service) prioritizedDelayNodes(want map[string]string, onlyGroup string) (tier1, rest []string, foundGroup bool) {
 	s.mu.Lock()
-	var names []string
-	for n, p := range s.state.proxies.Proxies {
-		if _, isGroup := groupTypes[p.Type]; !isGroup && n != "DIRECT" && n != "REJECT" {
-			names = append(names, n)
-		}
+	snap := s.state.proxies.WithProviderNodes(s.state.pprovs)
+	dialers := s.state.dialers
+	mode := s.state.st.Mode
+	if mode == "" {
+		mode = s.state.settings.Mode
 	}
 	s.mu.Unlock()
-	sort.Strings(names)
-	return s.testAll(names)
+
+	byGroup := groupIndex(snap)
+	allowed := make(map[string]bool)
+	var groupOrder []string
+	if onlyGroup != "" {
+		if _, ok := byGroup[onlyGroup]; !ok {
+			return nil, nil, false
+		}
+		foundGroup = true
+		for _, n := range snap.GroupNodes(onlyGroup) {
+			if isTestableDelayNode(n, snap.Proxies[n], byGroup) && !allowed[n] {
+				allowed[n] = true
+				groupOrder = append(groupOrder, n)
+			}
+		}
+	} else {
+		foundGroup = true
+		for n, p := range snap.Proxies {
+			if isTestableDelayNode(n, p, byGroup) {
+				allowed[n] = true
+			}
+		}
+	}
+
+	resolvePreferredLeaf := func(start string) string {
+		cur := start
+		visited := map[string]bool{}
+		for i := 0; i < 16 && cur != "" && !visited[cur]; i++ {
+			visited[cur] = true
+			g, ok := byGroup[cur]
+			if !ok {
+				if allowed[cur] {
+					return cur
+				}
+				return ""
+			}
+			var next string
+			switch {
+			case g.Fixed != "" && slices.Contains(g.All, g.Fixed):
+				next = g.Fixed
+			case (g.Type == model.GroupSelect || g.Name == "GLOBAL") && want[g.Name] != "" && slices.Contains(g.All, want[g.Name]):
+				next = want[g.Name]
+			case g.Now != "":
+				next = g.Now
+			}
+			if next == "" {
+				return ""
+			}
+			cur = next
+		}
+		return ""
+	}
+
+	// dialerChain returns dialer-proxy hops leading to node, ordered from the
+	// outermost direct hop down to node itself.
+	dialerChain := func(node string) []string {
+		var rev []string
+		visited := map[string]bool{}
+		cur := node
+		for i := 0; i < 16 && cur != "" && !visited[cur]; i++ {
+			visited[cur] = true
+			rev = append(rev, cur)
+			d := dialers.dialerOf(cur, snap)
+			if d == "" {
+				break
+			}
+			if _, isGroup := byGroup[d]; isGroup {
+				d = resolvePreferredLeaf(d)
+			}
+			if d == "" || !allowed[d] {
+				break
+			}
+			cur = d
+		}
+		slices.Reverse(rev)
+		return rev
+	}
+
+	seen := make(map[string]bool, len(allowed))
+	addWithDialers := func(dst *[]string, node string) {
+		for _, n := range dialerChain(node) {
+			if allowed[n] && !seen[n] {
+				seen[n] = true
+				*dst = append(*dst, n)
+			}
+		}
+	}
+
+	primaryGroups := []string{snap.MainGroup, "GLOBAL"}
+	if mode == model.ModeGlobal {
+		primaryGroups = []string{"GLOBAL", snap.MainGroup}
+	}
+	if onlyGroup != "" {
+		if leaf := resolvePreferredLeaf(onlyGroup); leaf != "" {
+			addWithDialers(&tier1, leaf)
+		} else {
+			for _, pg := range primaryGroups {
+				if pg == "" {
+					continue
+				}
+				if leaf := resolvePreferredLeaf(pg); leaf != "" {
+					addWithDialers(&tier1, leaf)
+					break
+				}
+			}
+		}
+	} else {
+		for _, pg := range primaryGroups {
+			if pg == "" {
+				continue
+			}
+			if leaf := resolvePreferredLeaf(pg); leaf != "" {
+				addWithDialers(&tier1, leaf)
+				break
+			}
+		}
+	}
+
+	var directRest, relayRest []string
+	addRest := func(node string) {
+		if !allowed[node] || seen[node] {
+			return
+		}
+		for _, n := range dialerChain(node) {
+			if !allowed[n] || seen[n] {
+				continue
+			}
+			seen[n] = true
+			if dialers.dialerOf(n, snap) == "" {
+				directRest = append(directRest, n)
+			} else {
+				relayRest = append(relayRest, n)
+			}
+		}
+	}
+
+	if onlyGroup != "" {
+		for _, n := range groupOrder {
+			addRest(n)
+		}
+	} else {
+		for _, g := range snap.Groups {
+			if g.Hidden {
+				continue
+			}
+			if leaf := resolvePreferredLeaf(g.Name); leaf != "" {
+				addRest(leaf)
+			}
+		}
+		if snap.MainGroup != "" {
+			for _, n := range snap.GroupNodes(snap.MainGroup) {
+				addRest(n)
+			}
+		}
+		for _, g := range snap.Groups {
+			for _, n := range snap.GroupNodes(g.Name) {
+				addRest(n)
+			}
+		}
+		var leftover []string
+		for n := range allowed {
+			if !seen[n] {
+				leftover = append(leftover, n)
+			}
+		}
+		sort.Strings(leftover)
+		for _, n := range leftover {
+			addRest(n)
+		}
+	}
+
+	return tier1, append(directRest, relayRest...), true
+}
+
+func (s *Service) cancelAutoDelayRetry() {
+	s.autoDelay.mu.Lock()
+	s.autoDelay.gen++
+	if s.autoDelay.retryTimer != nil {
+		s.autoDelay.retryTimer.Stop()
+		s.autoDelay.retryTimer = nil
+	}
+	s.autoDelay.mu.Unlock()
+}
+
+func (s *Service) scheduleAutoDelayCheck(reason string) {
+	if !s.autoDelay.enabled.Load() || s.rootCtx.Err() != nil {
+		return
+	}
+	s.autoDelay.mu.Lock()
+	if s.autoDelay.running {
+		if autoDelayPriority(reason) > autoDelayPriority(s.autoDelay.pendingReason) {
+			s.autoDelay.pendingReason = reason
+		}
+		s.autoDelay.mu.Unlock()
+		return
+	}
+	s.autoDelay.running = true
+	s.autoDelay.pendingReason = ""
+	s.autoDelay.mu.Unlock()
+	s.goBackground(func() {
+		cur := reason
+		for {
+			s.runAutoDelayCheck(cur)
+			s.autoDelay.mu.Lock()
+			next := s.autoDelay.pendingReason
+			s.autoDelay.pendingReason = ""
+			if next == "" || s.rootCtx.Err() != nil {
+				s.autoDelay.running = false
+				s.autoDelay.mu.Unlock()
+				return
+			}
+			s.autoDelay.mu.Unlock()
+			cur = next
+		}
+	})
+}
+
+func delayStats(snap model.ProxySnapshot, tier1, rest []string) (ok, timedOut, untested int, tier1Bad bool, pendingRest []string) {
+	for _, n := range tier1 {
+		d := snap.Proxies[n].Delay
+		switch {
+		case d > 0:
+			ok++
+		case d < 0:
+			timedOut++
+			tier1Bad = true
+		default:
+			untested++
+			tier1Bad = true
+		}
+	}
+	for _, n := range rest {
+		d := snap.Proxies[n].Delay
+		switch {
+		case d > 0:
+			ok++
+		case d < 0:
+			timedOut++
+			pendingRest = append(pendingRest, n)
+		default:
+			untested++
+			pendingRest = append(pendingRest, n)
+		}
+	}
+	return ok, timedOut, untested, tier1Bad, pendingRest
+}
+
+func (s *Service) runAutoDelayCheck(reason string) {
+	if s.rootCtx.Err() != nil {
+		return
+	}
+	s.mu.Lock()
+	running := s.state.st.Core == model.CoreRunning
+	busy := s.state.delayTests != nil
+	sysProxyOn := s.state.st.SystemProxy
+	tunOn := s.state.st.TUN
+	s.mu.Unlock()
+	if !running || busy {
+		return
+	}
+	want := s.currentSelections()
+	tier1, rest, _ := s.prioritizedDelayNodes(want, "")
+	total := len(tier1) + len(rest)
+	if total == 0 {
+		return
+	}
+	snap := s.Proxies().WithProviderNodes(s.ProxyProviders())
+	ok, timedOut, untested, tier1Bad, pendingRest := delayStats(snap, tier1, rest)
+
+	var head, tail []string
+	switch reason {
+	case "startup":
+		head = tier1
+		if ok == 0 {
+			tail = rest
+		} else {
+			tail = pendingRest
+		}
+	case "retry":
+		if ok != 0 {
+			return
+		}
+		head, tail = tier1, rest
+	case "network":
+		if ok == 0 {
+			head, tail = tier1, rest
+		} else if timedOut >= ok {
+			head, tail = tier1, pendingRest
+		} else if tier1Bad {
+			head = tier1
+		} else {
+			return
+		}
+	case "foreground":
+		now := s.d.now()
+		s.autoDelay.mu.Lock()
+		last := s.autoDelay.lastForeground
+		s.autoDelay.mu.Unlock()
+		if !last.IsZero() && now.Sub(last) < autoDelayForegroundCooldown {
+			return
+		}
+		switch {
+		case ok == 0:
+			head, tail = tier1, rest
+		case timedOut > 0 && timedOut >= ok:
+			head, tail = tier1, pendingRest
+		case !sysProxyOn && !tunOn && untested == total:
+			head, tail = tier1, rest
+		case !sysProxyOn && !tunOn && tier1Bad:
+			head = tier1
+		default:
+			return
+		}
+		s.autoDelay.mu.Lock()
+		s.autoDelay.lastForeground = now
+		s.autoDelay.mu.Unlock()
+	default:
+		return
+	}
+
+	if len(head) == 0 && len(tail) == 0 {
+		return
+	}
+	all := make([]string, 0, len(head)+len(tail))
+	all = append(all, head...)
+	all = append(all, tail...)
+	complete := s.testNodesWithHead(all, len(head))
+	if reason == "startup" && complete && s.running() && s.rootCtx.Err() == nil {
+		after := s.Proxies().WithProviderNodes(s.ProxyProviders())
+		if afterOK, _, _, _, _ := delayStats(after, tier1, rest); afterOK == 0 {
+			s.autoDelay.mu.Lock()
+			s.autoDelay.gen++
+			gen := s.autoDelay.gen
+			if s.autoDelay.retryTimer != nil {
+				s.autoDelay.retryTimer.Stop()
+			}
+			delay := s.autoDelay.retryDelay
+			if delay <= 0 {
+				delay = autoDelayDefaultRetry
+			}
+			s.autoDelay.retryTimer = s.afterFunc(delay, func() {
+				s.autoDelay.mu.Lock()
+				match := s.autoDelay.gen == gen
+				if match {
+					s.autoDelay.retryTimer = nil
+				}
+				s.autoDelay.mu.Unlock()
+				if match && s.running() {
+					s.scheduleAutoDelayCheck("retry")
+				}
+			})
+			s.autoDelay.mu.Unlock()
+		}
+	}
 }
 
 // ---- proxy providers (代理集合) ----

@@ -335,6 +335,8 @@ func manualNodeToDoc(n model.ManualNode) syncfile.ManualNode {
 		IdleSessionCheckInterval: n.IdleSessionCheckInterval,
 		IdleSessionTimeout:       n.IdleSessionTimeout,
 		MinIdleSession:           n.MinIdleSession,
+		TFO:                      n.TFO,
+		Smux:                     n.Smux,
 	}
 }
 
@@ -389,6 +391,8 @@ func manualNodeFromDoc(n syncfile.ManualNode) model.ManualNode {
 		IdleSessionCheckInterval: n.IdleSessionCheckInterval,
 		IdleSessionTimeout:       n.IdleSessionTimeout,
 		MinIdleSession:           n.MinIdleSession,
+		TFO:                      n.TFO,
+		Smux:                     n.Smux,
 	}
 }
 

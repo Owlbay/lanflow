@@ -437,6 +437,10 @@ jobs:
             echo "linux/${arch} helper: linked ${want}, bundled ${got}"
             [ -n "$want" ] && [ "$want" = "$got" ]
             tar tzf "${d}/lanflow-"*"-linux-${arch}.tar.gz" | grep -qx mihomo || { echo "linux/${arch}: no mihomo in the archive" >&2; exit 1; }
+            tar tzf "${d}/lanflow-"*"-linux-${arch}.tar.gz" | grep -qx lanflow-helper || { echo "linux/${arch}: no lanflow-helper in the archive" >&2; exit 1; }
+            archived_helper="$(tar xzfO "${d}/lanflow-"*"-linux-${arch}.tar.gz" lanflow-helper | sha256sum | cut -d' ' -f1)"
+            echo "linux/${arch} archived helper: ${archived_helper}"
+            [ "$want" = "$archived_helper" ] || { echo "linux/${arch}: archived lanflow-helper SHA-256 mismatch" >&2; exit 1; }
             for pair in "${GEOIP_SHA256}:geoip.metadb" "${GEOSITE_SHA256}:geosite.dat" "${ASN_SHA256}:GeoLite2-ASN.mmdb"; do
               want="${pair%%:*}"; f="${pair#*:}"
               got="$(sha256sum "${d}/geo/${f}" | cut -d' ' -f1)"
@@ -659,7 +663,7 @@ jobs:
             echo
             echo "- 不确定 Mac 是哪种芯片：点左上角苹果菜单 › 关于本机，「芯片」写着 Apple M… 选第一行，「处理器」写着 Intel 选第二行。"
             echo "- 安装包没有经过 Apple / 微软签名，第一次打开会被系统拦截，放行方法见 [安装说明](${repo}#安装)。"
-            echo "- Linux 也可以不用 root、装到自己的用户目录：\`curl -fsSL ${repo}/releases/latest/download/install.sh | sh\`。这样装的会在应用内自动更新；.deb / .rpm 装的不会，新版本下载后重新安装。Linux 版目前只能设置 GNOME 的系统代理，TUN 模式还不支持；托盘图标需要 AppIndicator（GNOME 要装 AppIndicator 扩展）。"
+            echo "- Linux 也可以不用 root、装到自己的用户目录：\`curl -fsSL ${repo}/releases/latest/download/install.sh | sh\`。这样装的会在应用内自动更新；.deb / .rpm 装的不会，新版本下载后重新安装。Linux 版支持系统代理（GNOME / KDE / XFCE）与 TUN 模式（需要 systemd 与 polkit/pkexec）；托盘图标需要 AppIndicator（GNOME 要装 AppIndicator 扩展）。"
             if [ -s "artifacts/$apk" ]; then
               echo "- 安卓版会在应用内提示更新，也可以下载后直接覆盖安装，设置和订阅都会保留。"
             fi
@@ -691,7 +695,7 @@ jobs:
           subject-checksums: artifacts/SHA256SUMS.txt
 
       - name: Publish release
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           name: Lanflow ${{ github.ref_name }}
           files: artifacts/*
@@ -703,7 +707,7 @@ jobs:
       # Installed apps read update-<platform>.json of the latest release
       # (mygo.json "updates"); publishing them makes the update live.
       - name: Publish update manifests
-        uses: softprops/action-gh-release@b8fc24e13ab96efed5a0dd7ec0e96411a26065e3 # v3.1.0
+        uses: softprops/action-gh-release@4b16ca36ffa01f3b44351ceb81325d21f48602d5 # v3.1.1
         with:
           files: update-*.json
           fail_on_unmatched_files: true

@@ -3,6 +3,7 @@
   "identifier": "com.lanflow.app",
   "version": "0.2.3",
   "urlSchemes": ["lanflow", "clash"],
+  "main": "./cmd/lanflow",
   "out": "build",
   "resourcesExclude": ["icon.png"],
   "updates": {

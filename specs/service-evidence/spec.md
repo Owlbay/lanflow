@@ -1,5 +1,5 @@
 # 检测页：网页出口对比与服务明细
-状态：已定稿（用户 2026-12-25 确认；开放问题按默认处理）
+状态：已完成（用户 2026-12-25 确认；开放问题按默认处理），遗留和没验证的见文末「完成情况」
 
 基线：`main` 的 `037d185`。本文补充 `specs/merge-probe-page/spec.md`（下称「原规格」），没有提到的地方仍以原规格为准。
 
@@ -192,3 +192,9 @@ Round uint64 // 产生这份报告的那一轮；同一次 ProbeAll 的各份报
 - [ ] `TestReportRedaction` 加入网页出口不同的假数据：默认报告没有 B 的完整地址，完整报告有
 - [ ] `TestProbePageFits`、`TestNamesWhole`、`TestLargeText` 通过，并在展开状态下再查一遍
 - [ ] 运行 `LANFLOW_SNAP_DIR=<目录> LANFLOW_SNAP_ONLY=probe-evidence go test ./internal/view -run 'TestSnapshots$|TestPhoneSnapshots$'`，查看生成的图：默认与最小窗口、iPhone 与安卓、浅色与深色下没有截断和重叠
+
+## 完成情况
+2026-12-29 对照代码、测试和提交记录核对，代码已落地。任务卡等过程文件已删除，需要时查 Git 历史：`git show c2610ddc:specs/service-evidence/`。
+
+- 没有结论：开放问题 2，真实节点上「网页出口不同」有多常见，要用户在自己的节点上看一次；功能已随 0.2.2 发布。
+- 没有记录：人工看过快照。

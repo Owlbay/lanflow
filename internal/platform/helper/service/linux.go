@@ -46,11 +46,14 @@ type linuxInstaller struct {
 	stateDir, unitPath            string
 	logDir, logPath               string
 
-	euid       func() int
-	self       func() (string, error)
-	systemctl  func(ctx context.Context, args ...string) error
-	chown      func(path string, uid, gid int) error
-	waitSocket func(ctx context.Context, d time.Duration) error
+	euid          func() int
+	self          func() (string, error)
+	systemctl     func(ctx context.Context, args ...string) error
+	systemctlShow func(ctx context.Context) string
+	chown         func(path string, uid, gid int) error
+	labelExec     func(ctx context.Context, path string) error
+	restoreLabel  func(ctx context.Context, path string)
+	waitSocket    func(ctx context.Context, d time.Duration) error
 }
 
 func systemInstaller() *linuxInstaller {
@@ -70,9 +73,12 @@ func systemInstaller() *linuxInstaller {
 			}
 			return self, nil
 		},
-		systemctl:  systemctl,
-		chown:      os.Chown,
-		waitSocket: waitForSocket,
+		systemctl:     systemctl,
+		systemctlShow: systemdServiceStatus,
+		chown:         os.Chown,
+		labelExec:     labelSELinuxExec,
+		restoreLabel:  restoreSELinuxLabel,
+		waitSocket:    waitForSocket,
 	}
 }
 
@@ -104,10 +110,16 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 	if err != nil {
 		return err
 	}
-	for _, d := range []string{in.helperDir, in.configDir, in.stateDir, in.logDir, filepath.Dir(in.unitPath)} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
+	// Harden privileged directories BEFORE staging files into them: ensure
+	// each is a real directory owned by root:root with mode 0755 (stripping
+	// any pre-existing g+w, o+w, or setgid bits such as Debian's 2775 staff).
+	for _, d := range []string{in.helperDir, in.configDir, in.stateDir, in.logDir} {
+		if err := in.preparePrivilegedDir(d); err != nil {
 			return err
 		}
+	}
+	if err := os.MkdirAll(filepath.Dir(in.unitPath), 0o755); err != nil {
+		return err
 	}
 	if err := openDir(in.helperDir); err != nil {
 		return err
@@ -123,7 +135,20 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 		files.add(tmp, dst)
 		return in.chown(tmp, 0, 0)
 	}
-	if self != in.helperBin {
+	label := func(path, name string) error {
+		if in.labelExec == nil {
+			return nil
+		}
+		if lerr := in.labelExec(ctx, path); lerr != nil {
+			return fmt.Errorf("设置 %s SELinux 标签失败: %w", name, lerr)
+		}
+		return nil
+	}
+	resolvedHelperBin := in.helperBin
+	if real, rerr := filepath.EvalSymlinks(in.helperBin); rerr == nil {
+		resolvedHelperBin = real
+	}
+	if self != in.helperBin && self != resolvedHelperBin {
 		logf("copy %s -> %s", self, in.helperBin)
 		tmp, _, err := stageFile(self, in.helperDir, 0o755, "")
 		if err != nil {
@@ -132,6 +157,11 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 		if err := stage(tmp, in.helperBin); err != nil {
 			return err
 		}
+		if err := label(tmp, in.helperBin); err != nil {
+			return err
+		}
+	} else if err := label(in.helperBin, in.helperBin); err != nil {
+		return err
 	}
 	src := filepath.Clean(o.CoreBin)
 	logf("copy %s -> %s (sha256 %s)", src, in.coreBin, o.CoreSHA256)
@@ -140,6 +170,9 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 		return fmt.Errorf("复制 Mihomo 内核失败: %w", err)
 	}
 	if err := stage(tmp, in.coreBin); err != nil {
+		return err
+	}
+	if err := label(tmp, in.coreBin); err != nil {
 		return err
 	}
 	cfg, err := encodeConfig(Config{
@@ -170,11 +203,6 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 			return err
 		}
 	}
-	for _, d := range []string{in.helperDir, in.configDir, in.stateDir} {
-		if err := in.chown(d, 0, 0); err != nil {
-			return err
-		}
-	}
 
 	_, statErr := os.Lstat(in.unitPath)
 	hadService := statErr == nil
@@ -183,10 +211,14 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 			logf("stop previous service: %v", serr)
 		}
 	}
+	enabledFresh := false
 	restore := func() {
+		if !hadService && enabledFresh {
+			_ = in.systemctl(ctx, "disable", ServiceName)
+		}
 		files.rollback()
+		_ = in.systemctl(ctx, "daemon-reload")
 		if hadService {
-			_ = in.systemctl(ctx, "daemon-reload")
 			if rerr := in.systemctl(ctx, "start", ServiceName); rerr != nil {
 				logf("restore previous helper: %v", rerr)
 			} else {
@@ -198,6 +230,9 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 		restore()
 		return fmt.Errorf("替换权限组件文件失败: %w", err)
 	}
+	if in.restoreLabel != nil {
+		in.restoreLabel(ctx, in.unitPath)
+	}
 	logStart := logSize(in.logPath)
 	if err := in.systemctl(ctx, "daemon-reload"); err != nil {
 		restore()
@@ -207,46 +242,92 @@ func (in *linuxInstaller) install(ctx context.Context, o InstallOptions, logf Lo
 		restore()
 		return fmt.Errorf("启动 systemd 服务失败: %w", err)
 	}
+	enabledFresh = true
 	logf("installed; waiting for socket")
 	if err := in.waitSocket(ctx, socketWait); err != nil {
-		tail := logTail(in.logPath, logStart, 6)
-		logf("the new helper did not start: %s", tail)
+		diag := in.diagnose(ctx, logStart)
+		logf("the new helper did not start: %s", diag)
 		_ = in.systemctl(ctx, "stop", ServiceName)
 		restore()
-		if tail != "" {
-			return fmt.Errorf("%w（helper.log: %s）", err, tail)
+		if diag != "" {
+			return fmt.Errorf("%w（%s）", err, diag)
 		}
 		return err
 	}
 	files.finish()
 	if c, err := LoadConfig(in.configPath); err == nil {
-		in.registry().prune(c, logf)
+		in.registry(ctx).prune(c, logf)
 	}
 	return nil
 }
 
+func (in *linuxInstaller) preparePrivilegedDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return err
+	}
+	if !fi.IsDir() {
+		return fmt.Errorf("路径不是目录（可能是符号链接）: %s", dir)
+	}
+	if err := in.chown(dir, 0, 0); err != nil {
+		return err
+	}
+	return os.Chmod(dir, 0o755)
+}
+
+func (in *linuxInstaller) diagnose(ctx context.Context, logStart int64) string {
+	var parts []string
+	if tail := logTail(in.logPath, logStart, 6); tail != "" {
+		parts = append(parts, "helper.log: "+tail)
+	}
+	if in.systemctlShow != nil {
+		if st := in.systemctlShow(ctx); st != "" {
+			parts = append(parts, st)
+		}
+	}
+	return strings.Join(parts, "; ")
+}
+
 // Register adds a core to the installed helper (registry.register). Must run
 // as root.
-func Register(_ context.Context, o InstallOptions, keep string, logf Logf) error {
-	return systemInstaller().register(o, keep, logf)
+func Register(ctx context.Context, o InstallOptions, keep string, logf Logf) error {
+	return systemInstaller().register(ctx, o, keep, logf)
 }
 
-func (in *linuxInstaller) registry() registry {
-	return registry{configPath: in.configPath, coreBin: in.coreBin, own: func(p string) error { return in.chown(p, 0, 0) }}
+func (in *linuxInstaller) registry(ctx context.Context) registry {
+	return registry{
+		configPath: in.configPath,
+		coreBin:    in.coreBin,
+		own: func(p string) error {
+			if err := in.chown(p, 0, 0); err != nil {
+				return err
+			}
+			if filepath.Dir(p) == filepath.Dir(in.coreBin) && in.labelExec != nil {
+				if err := in.labelExec(ctx, p); err != nil {
+					return fmt.Errorf("设置 %s SELinux 标签失败: %w", p, err)
+				}
+			}
+			return nil
+		},
+	}
 }
 
-func (in *linuxInstaller) register(o InstallOptions, keep string, logf Logf) error {
+func (in *linuxInstaller) register(ctx context.Context, o InstallOptions, keep string, logf Logf) error {
 	if in.euid() != 0 {
 		return errors.New("登记内核需要管理员权限")
 	}
 	if _, err := parseUID(o.UID); err != nil {
 		return err
 	}
-	return in.registry().register(o, keep, logf)
+	return in.registry(ctx).register(o, keep, logf)
 }
 
-// Uninstall disables and stops the systemd service, then removes the unit,
-// binaries, configuration, state, socket and logs. Must run as root.
+// Uninstall disables and stops the systemd service, reaps any orphaned Mihomo
+// core, and removes the unit, binaries, configuration, state, socket and logs.
+// Must run as root.
 func Uninstall(ctx context.Context, logf Logf) error {
 	if os.Geteuid() != 0 {
 		return errors.New("移除权限组件需要管理员权限")
@@ -254,13 +335,15 @@ func Uninstall(ctx context.Context, logf Logf) error {
 	if err := systemctl(ctx, "disable", "--now", ServiceName); err != nil {
 		logf("disable service: %v", err)
 	}
+	reg := systemInstaller().registry(ctx)
+	_ = reapOrphan(PidPath, reg.managed, systemProcs(), logf)
 	var firstErr error
 	for _, p := range []string{UnitPath, HelperBin, CoreBin, ConfigPath, PidPath, protocol.SocketPath} {
 		if err := os.Remove(p); err != nil && !errors.Is(err, os.ErrNotExist) && firstErr == nil {
 			firstErr = err
 		}
 	}
-	systemInstaller().registry().prune(Config{}, logf)
+	reg.prune(Config{}, logf)
 	_ = os.RemoveAll(ConfigDir)
 	_ = os.RemoveAll(StateDir)
 	_ = os.RemoveAll(LogDir)
@@ -268,36 +351,122 @@ func Uninstall(ctx context.Context, logf Logf) error {
 	return firstErr
 }
 
+// systemdQuoteExec quotes and escapes an executable path for systemd ExecStart=.
+func systemdQuoteExec(p string) string {
+	p = strings.ReplaceAll(p, "%", "%%")
+	if strings.ContainsAny(p, " \t\"'\\") {
+		p = strings.ReplaceAll(p, `\`, `\\`)
+		p = strings.ReplaceAll(p, `"`, `\"`)
+		return `"` + p + `"`
+	}
+	return p
+}
+
 // systemdUnit renders the hardened systemd service unit for lanflow-helper.
 func systemdUnit(helperBin string) string {
 	return `[Unit]
 Description=Lanflow Privileged TUN Helper
-After=network-online.target
+After=network-online.target nftables.service iptables.service firewalld.service systemd-resolved.service
 Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=` + helperBin + ` run
+ExecStart=` + systemdQuoteExec(helperBin) + ` run
 Restart=on-failure
 RestartSec=2
+KillMode=mixed
+TimeoutStopSec=15s
 LimitNOFILE=65536
+NoNewPrivileges=yes
+RestrictSUIDSGID=yes
 ProtectSystem=full
-ProtectKernelModules=yes
 ProtectControlGroups=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
 RestrictRealtime=yes
 LockPersonality=yes
+SystemCallArchitectures=native
 
 [Install]
 WantedBy=multi-user.target
 `
 }
 
+// findSystemBin locates a system binary in fixed root-owned directories so
+// root code never trusts an inherited PATH.
+func findSystemBin(name string) (string, error) {
+	for _, dir := range []string{"/usr/bin", "/bin", "/usr/sbin", "/sbin"} {
+		p := filepath.Join(dir, name)
+		if fi, err := os.Stat(p); err == nil && fi.Mode().IsRegular() && fi.Mode().Perm()&0o111 != 0 {
+			return p, nil
+		}
+	}
+	return "", fmt.Errorf("未找到系统命令 %s", name)
+}
+
+// labelSELinuxExec labels an installed executable with SELinux type bin_t so
+// systemd (init_t) can execute it under Enforcing policy on distributions such
+// as Fedora/RHEL where /usr/local/libexec defaults to usr_t. When SELinux is
+// Enforcing ("1"), missing chcon or a labeling failure returns an error so
+// installation fails fast instead of timing out on 203/EXEC. When SELinux is
+// disabled or Permissive, it is best-effort.
+func labelSELinuxExec(ctx context.Context, path string) error {
+	raw, err := os.ReadFile("/sys/fs/selinux/enforce")
+	if err != nil {
+		return nil
+	}
+	enforcing := strings.TrimSpace(string(raw)) == "1"
+	chcon, err := findSystemBin("chcon")
+	if err != nil {
+		if enforcing {
+			return err
+		}
+		return nil
+	}
+	out, err := exec.CommandContext(ctx, chcon, "-h", "-t", "bin_t", "--", path).CombinedOutput()
+	if err != nil {
+		if enforcing {
+			return fmt.Errorf("chcon -h -t bin_t %s: %v: %s", path, err, strings.TrimSpace(string(out)))
+		}
+		return nil
+	}
+	return nil
+}
+
+func restoreSELinuxLabel(ctx context.Context, path string) {
+	if _, err := os.Stat("/sys/fs/selinux/enforce"); err != nil {
+		return
+	}
+	restorecon, err := findSystemBin("restorecon")
+	if err != nil {
+		return
+	}
+	_ = exec.CommandContext(ctx, restorecon, "--", path).Run()
+}
+
 func systemctl(ctx context.Context, args ...string) error {
-	out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput()
+	bin, err := findSystemBin("systemctl")
+	if err != nil {
+		return err
+	}
+	out, err := exec.CommandContext(ctx, bin, args...).CombinedOutput()
 	if err != nil {
 		return fmt.Errorf("systemctl %s: %v: %s", strings.Join(args, " "), err, strings.TrimSpace(string(out)))
 	}
 	return nil
+}
+
+func systemdServiceStatus(ctx context.Context) string {
+	bin, err := findSystemBin("systemctl")
+	if err != nil {
+		return ""
+	}
+	out, err := exec.CommandContext(ctx, bin, "show", "-p", "ActiveState,SubState,Result,ExecMainStatus,ExecMainCode", ServiceName).CombinedOutput()
+	if err != nil {
+		return ""
+	}
+	lines := strings.Fields(strings.TrimSpace(string(out)))
+	return strings.Join(lines, " ")
 }
 
 func waitForSocket(ctx context.Context, d time.Duration) error {
@@ -321,10 +490,12 @@ func waitForSocket(ctx context.Context, d time.Duration) error {
 }
 
 // Listen removes any stale socket at protocol.SocketPath and listens with
-// mode 0666 so the non-root desktop user can connect; Authorizer enforces
-// SO_PEERCRED on every accepted connection before any request is read.
+// mode 0600 owned by the installing desktop user, matching macOS: VFS
+// permissions block connections from other local users before accept, while
+// Authorizer enforces SO_PEERCRED as defense in depth.
 func Listen(uid string) (net.Listener, error) {
-	if _, err := parseUID(uid); err != nil {
+	n, err := parseUID(uid)
+	if err != nil {
 		return nil, err
 	}
 	_ = os.Remove(protocol.SocketPath)
@@ -334,7 +505,11 @@ func Listen(uid string) (net.Listener, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := os.Chmod(protocol.SocketPath, 0o666); err != nil {
+	if err := os.Chmod(protocol.SocketPath, 0o600); err != nil {
+		_ = l.Close()
+		return nil, err
+	}
+	if err := os.Chown(protocol.SocketPath, n, -1); err != nil {
 		_ = l.Close()
 		return nil, err
 	}
@@ -344,13 +519,17 @@ func Listen(uid string) (net.Listener, error) {
 // Authorizer checks the peer's effective uid (SO_PEERCRED): only the
 // installing desktop user or root may send commands.
 func Authorizer(uid string) func(net.Conn) error {
+	want, parseErr := parseUID(uid)
 	return func(conn net.Conn) error {
+		if parseErr != nil {
+			return parseErr
+		}
 		peer, err := PeerUID(conn)
 		if err != nil {
 			return err
 		}
-		if fmt.Sprint(peer) != uid && peer != 0 {
-			return fmt.Errorf("peer uid %d is not the installing user %s", peer, uid)
+		if peer != uint32(want) && peer != 0 {
+			return fmt.Errorf("peer uid %d is not the installing user %d", peer, want)
 		}
 		return nil
 	}
@@ -393,7 +572,7 @@ func Run(ctx context.Context, version string, logf Logf) error {
 	sup.Logf = logf
 	sup.PidFile = PidPath
 	sup.WorkDir = WorkDir
-	_ = reapOrphan(PidPath, systemInstaller().registry().managed, systemProcs(), logf) // it is logged; the start of a core says what is in its way
+	_ = reapOrphan(PidPath, systemInstaller().registry(ctx).managed, systemProcs(), logf) // it is logged; the start of a core says what is in its way
 
 	l, err := Listen(cfg.UID)
 	if err != nil {
