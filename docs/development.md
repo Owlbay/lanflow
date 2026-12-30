@@ -31,7 +31,7 @@ Lanflow 分为后台服务进程（`Lanflow --service`）和窗口进程（默�
 go vet ./... && go tool mygo vet .
 CGO_ENABLED=0 go test -shuffle=on ./...
 go test -race -shuffle=on ./...       # 需要 cgo（macOS 自带的工具链即可）
-go run ./scripts/testparts -part 1/8 -race -shuffle=on   # 只跑 CI（Linux）八份里的第 1 份
+go run ./scripts/testparts -part 1/1 -plain lanflow/internal/view -race -shuffle=on   # CI（Linux）的跑法
 go run honnef.co/go/tools/cmd/staticcheck@latest ./...
 go run golang.org/x/vuln/cmd/govulncheck@latest ./...
 go mod tidy -diff
@@ -89,7 +89,7 @@ CI 使用的 staticcheck 与 govulncheck 版本固定在 `.github/workflows/ci.y
   - `mygo vet`；对 darwin/arm64、windows/amd64、linux/amd64、windows/arm64 执行 `go vet`，对 linux/amd64、windows/arm64 执行 `go build`。
   - staticcheck、govulncheck：都是必过项，有告警即失败。
 - **Android build**（Linux）：装好 API 36、NDK 29、JDK 17 后运行 `scripts/build-android.sh`（从源码编译内核并打 arm64 APK，用 runner 的调试密钥签名），保证发布时安卓不会编不过。
-- **Test**（macOS、Windows、Linux）：先用 `fetch-core.sh` 下载内核和地理数据（有缓存；仓库变量 `CI_SKIP_CORE=1` 可跳过下载），再跑一遍 `go test`，都带 `-shuffle=on`，Linux 另带 `-race`，macOS 除界面测试（`internal/view/...`）和 `internal/app/...` 外也带（这两处的竞态检测只由 Linux 负责：它们在 macOS 上要占满机器，让多次 CI 互相排队）。测试由 `scripts/testparts` 分成几份同时跑（macOS 2 份、Linux 8 份、Windows 2 份，作业名 `Test part …`）：测试名从源码里读，新测试自动进入某一份；`Test (<系统>)` 再核对每个测试恰好跑过一次、各份都通过。每一份先把测试一次编译好，再按处理器个数同时跑若干个测试进程，耗时长的先跑，界面等大包拆成多个进程。各份的耗时按 `scripts/testparts/costs.txt` 估算（带与不带竞态检测各一个秒数），目标是每份 15 分钟内；某一份明显偏慢时，先看有没有白等或重复做重活的测试，再按 CI 日志改那里；macOS 第 1 份还要编译 iOS 隧道内核，用 `-less` 少分一些测试。失败时完整的测试输出（含界面测试打印的页面元素位置）作为 `test-output-<系统>-<第几份>` 产物保留 14 天；输出里的 `-shuffle=<种子>` 加上同一份的 `-part`，可用来在本地复现同样的顺序。
+- **Test**（macOS、Windows、Linux，各一个作业）：先用 `fetch-core.sh` 下载内核和地理数据（有缓存；仓库变量 `CI_SKIP_CORE=1` 可跳过下载），再由 `scripts/testparts` 跑一遍全部测试（`-part 1/1`），都带 `-shuffle=on`。竞态检测：Linux 除界面测试（`internal/view/...`）外都带 `-race`，界面里用到后台 goroutine 的测试另由「UI concurrency tests (-race)」一步带 `-race` 跑（五个包一次编译、同时运行）；macOS 只对自身有 macOS 或 Linux 专属文件的包带（`-same linux`：其余的包与 Linux 带着跑的是同一份代码），`internal/view/...` 和 `internal/app/...` 不带（它们在 macOS 上要占满机器）；Windows 不带。testparts 从源码里读测试名，新测试自动加入；它先把测试一次编译好，再按处理器个数同时跑若干个测试进程，耗时长的先跑，界面等大包拆成多个进程，最后核对每个测试恰好跑过一次。进程怎么拆按 `scripts/testparts/costs.txt` 估算（带与不带竞态检测各一个秒数）；某个进程明显偏慢时，先看有没有白等或重复做重活的测试，再按 CI 日志改那里。Go 构建缓存（Lint 里还有 staticcheck 的分析状态）跟着 main 走：push 到 main 的运行结束时各存一份新的，所有运行从最新的一份开始，PR 只读不存；旧的由 `cache-cleanup.yml` 在 PR 关闭时删到每种只剩两份。失败时完整的测试输出（含界面测试打印的页面元素位置）作为 `test-output-<系统>` 产物保留 7 天；输出里各进程的 `-test.shuffle <种子>` 可用来在本地复现同样的顺序。
 
 ## 打包
 
