@@ -134,6 +134,9 @@ type manualNodeDialog struct {
 	idleTimeout string
 	minIdle     string
 
+	tfo  bool
+	smux bool
+
 	advanced bool
 }
 
@@ -324,6 +327,8 @@ func (p *Page) openManualNode(n model.ManualNode) {
 		idleCheck:         idleCheck,
 		idleTimeout:       idleTimeout,
 		minIdle:           minIdle,
+		tfo:               n.TFO,
+		smux:              n.Smux,
 		advanced:          advanced,
 	}
 	orig := p.manual.fields()
@@ -453,6 +458,7 @@ func (p *Page) manualDialogView(c *ui.Context) {
 				d.number(c, "port", i18n.T("端口|节点"), "443", &d.port)
 			})
 			d.protocolRows(c)
+			d.transportTuningRows(c)
 			if d.id != "" {
 				env.RowGroup(c.Key("delete"), func() {
 					env.RowAction(c, env.Btn{Kind: env.Danger, Label: i18n.T("删除"), OnClick: func() {
@@ -671,6 +677,20 @@ func (d *manualNodeDialog) protocolRows(c *ui.Context) {
 	}
 }
 
+func (d *manualNodeDialog) transportTuningRows(c *ui.Context) {
+	isQUIC := d.typ == model.ProxyTypeHysteria || d.typ == model.ProxyTypeHysteria2 || d.typ == model.ProxyTypeTUIC
+	if isQUIC {
+		return
+	}
+	canSmux := d.typ != model.ProxyTypeAnyTLS && !(d.typ == model.ProxyTypeVLESS && strings.TrimSpace(d.flow) != "")
+	env.RowGroup(c.Key("tuning"), func() {
+		env.RowSwitch(c, "TCP Fast Open", i18n.T("降低高延迟链路下短连接的握手开销"), &d.tfo)
+		if canSmux {
+			env.RowSwitch(c, i18n.T("多路复用 (Smux)"), i18n.T("在单个 TCP 连接上复用多条子流"), &d.smux)
+		}
+	})
+}
+
 func (d *manualNodeDialog) transportRows(c *ui.Context) {
 	choice(c, i18n.T("传输方式"), &d.network, networkOptions)
 	switch d.network {
@@ -814,6 +834,8 @@ func (d *manualNodeDialog) filled() (model.ManualNode, error) {
 		IdleSessionCheckInterval: ic,
 		IdleSessionTimeout:       it,
 		MinIdleSession:           im,
+		TFO:                      d.tfo,
+		Smux:                     d.smux && d.typ != model.ProxyTypeHysteria && d.typ != model.ProxyTypeHysteria2 && d.typ != model.ProxyTypeTUIC && d.typ != model.ProxyTypeAnyTLS && !(d.typ == model.ProxyTypeVLESS && strings.TrimSpace(d.flow) != ""),
 	}, nil
 }
 

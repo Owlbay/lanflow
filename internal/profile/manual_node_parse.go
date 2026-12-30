@@ -343,6 +343,8 @@ func parseSSURI(rest string) (model.ManualNode, error) {
 		Cipher:   cipher,
 		Password: password,
 		UDP:      true,
+		TFO:      queryBool(q, "tfo", "fast-open"),
+		Smux:     queryBool(q, "smux"),
 	}
 	if pluginStr := queryFirst(q, "plugin"); pluginStr != "" {
 		parts := strings.Split(pluginStr, ";")
@@ -456,6 +458,8 @@ func parseVMessURI(rest string) (model.ManualNode, error) {
 			ClientFingerprint: queryFirst(q, "fp"),
 			ALPN:              splitALPN(queryFirst(q, "alpn")),
 			Network:           netw,
+			TFO:               queryBool(q, "tfo", "fast-open"),
+			Smux:              queryBool(q, "smux"),
 		}
 		switch netw {
 		case "ws":
@@ -542,6 +546,8 @@ func parseVLESSURI(rest string) (model.ManualNode, error) {
 		RealityPublicKey:  pbk,
 		RealityShortID:    queryFirst(q, "sid"),
 		Network:           netw,
+		TFO:               queryBool(q, "tfo", "fast-open"),
+		Smux:              queryBool(q, "smux"),
 	}
 	switch netw {
 	case "ws":
@@ -582,6 +588,8 @@ func parseTrojanURI(rest string, isGo bool) (model.ManualNode, error) {
 		ClientFingerprint: queryFirst(q, "fp"),
 		ALPN:              splitALPN(queryFirst(q, "alpn")),
 		Network:           netw,
+		TFO:               queryBool(q, "tfo", "fast-open"),
+		Smux:              queryBool(q, "smux"),
 	}
 	switch netw {
 	case "ws":
@@ -736,6 +744,7 @@ func parseAnyTLSURI(rest string) (model.ManualNode, error) {
 		IdleSessionCheckInterval: ic,
 		IdleSessionTimeout:       it,
 		MinIdleSession:           im,
+		TFO:                      queryBool(q, "tfo", "fast-open"),
 	}
 	applyURINameFallback(&n)
 	return n, nil
@@ -766,6 +775,8 @@ func parseSOCKSURI(rest string, tls bool) (model.ManualNode, error) {
 		UDP:            true,
 		TLS:            tls || queryBool(q, "tls"),
 		SkipCertVerify: queryBool(q, "insecure", "allowInsecure", "skip-cert-verify"),
+		TFO:            queryBool(q, "tfo", "fast-open"),
+		Smux:           queryBool(q, "smux"),
 	}
 	if hasUser {
 		if user, pass, ok := strings.Cut(userinfo, ":"); ok {
@@ -801,6 +812,8 @@ func parseHTTPURI(rest string, tls bool) (model.ManualNode, error) {
 		TLS:            tls || queryBool(q, "tls"),
 		SNI:            queryFirst(q, "sni", "peer"),
 		SkipCertVerify: queryBool(q, "insecure", "allowInsecure", "skip-cert-verify"),
+		TFO:            queryBool(q, "tfo", "fast-open"),
+		Smux:           queryBool(q, "smux"),
 	}
 	if hasUser {
 		if user, pass, ok := strings.Cut(userinfo, ":"); ok {
@@ -939,6 +952,10 @@ func parseYAMLNodeSnippet(text string) (model.ManualNode, bool, error) {
 		IdleSessionCheckInterval: yamlInt(m, "idle-session-check-interval"),
 		IdleSessionTimeout:       yamlInt(m, "idle-session-timeout"),
 		MinIdleSession:           yamlInt(m, "min-idle-session"),
+		TFO:                      yamlBool(m, "tfo") || yamlBool(m, "fast-open"),
+	}
+	if sm := deref(mapGet(m, "smux")); sm != nil && yamlBool(sm, "enabled") {
+		n.Smux = true
 	}
 	if n.Network == "tcp" && yamlStr(m, "network") == "" {
 		n.Network = ""

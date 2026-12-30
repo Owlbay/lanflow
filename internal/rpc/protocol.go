@@ -76,7 +76,9 @@ import (
 // InstalledCore.Waiting and NeedsUser. AgentAsks, AnswerAgent, GotAgent,
 // MissedAgent and SawAgent, without which the window would leave the agents' requests to a dialog
 // of the system, and RetryTray.
-const ProtocolVersion = 7
+// 8: RulesSince (sparse hit-count deltas for the Rules mirror) and
+// OptimizeCustomRules (dedupe & partial-order sort for custom rules).
+const ProtocolVersion = 8
 
 // Level is how much a method may change or reveal (docs/service-split.md §4).
 type Level string

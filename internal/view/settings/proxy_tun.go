@@ -67,6 +67,10 @@ func (p *Page) proxy(c *ui.Context, s model.Settings, st model.Status) {
 			s.ProbeExits = on
 			p.save(s, "", nil)
 		})
+		p.switchRow(c, i18n.T("阻止海外 QUIC (HTTP/3)"), i18n.T("对非中国大陆及非局域网的 UDP 443 流量返回拒绝，促使浏览器立即回退到 HTTP/2 (TCP)"), s.Advanced.BlockQUIC, func(on bool) {
+			s.Advanced.BlockQUIC = on
+			p.save(s, "", nil)
+		})
 	})
 	p.delaySection(c, s)
 	p.wifiSection(c, s) // 按 Wi-Fi 切换订阅 (wifi.go)

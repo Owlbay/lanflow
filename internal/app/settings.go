@@ -58,7 +58,8 @@ func defaultSettings() model.Settings {
 		DelayTimeoutMs: int(defaultDelayTimeout / time.Millisecond),
 		// unified-delay on: without it Mihomo's delay counts the TCP, proxy
 		// and TLS handshakes too, about twice what other Clash clients show.
-		Advanced: model.AdvancedSettings{UnifiedDelay: true},
+		// tcp-concurrent on: races resolved IPs in parallel to cut handshake latency.
+		Advanced: model.AdvancedSettings{UnifiedDelay: true, TCPConcurrent: true},
 
 		DNS: model.DNSSettings{
 			EnhancedMode:          "fake-ip",
@@ -66,13 +67,14 @@ func defaultSettings() model.Settings {
 			ProxyServerNameserver: []string{"https://doh.pub/dns-query"},
 			DirectNameserver:      []string{"system"},
 			Policy:                []model.KV{{Key: "geosite:geolocation-!cn", Value: "https://1.1.1.1/dns-query"}},
-			FakeIPFilter:          []string{"*.lan", "*.local", "+.msftconnecttest.com"},
+			FakeIPFilter:          append([]string(nil), profile.DefaultFakeIPFilter...),
 			UseSystemHosts:        true,
 		},
 		Sniffer: model.SnifferSettings{
-			Enable: true, HTTP: true, TLS: true,
+			Enable: true, HTTP: true, TLS: true, QUIC: true,
 			HTTPPorts: "80, 8080-8880", TLSPorts: "443, 8443", QUICPorts: "443, 8443",
 			OverrideDestination: true,
+			SkipDomain:          append([]string(nil), profile.DefaultSnifferSkipDomains...),
 		},
 		Geo: model.GeoSettings{
 			GeoIP:         geoBase + "geoip.dat",

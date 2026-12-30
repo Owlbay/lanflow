@@ -207,6 +207,15 @@ func validateManualNode(n model.ManualNode, allowMissingSecret bool) (model.Manu
 			return n, errors.New(i18n.T("AnyTLS 节点必须填写密码"))
 		}
 	}
+	// Protocols with native multiplexing / QUIC transport do not use smux.
+	switch n.Type {
+	case model.ProxyTypeHysteria, model.ProxyTypeHysteria2, model.ProxyTypeTUIC, model.ProxyTypeAnyTLS:
+		n.Smux = false
+	case model.ProxyTypeVLESS:
+		if n.Smux && n.Flow != "" {
+			return n, errors.New(i18n.T("VLESS 开启 Flow（如 xtls-rprx-vision）时不支持多路复用 (Smux)"))
+		}
+	}
 	return n, nil
 }
 
@@ -399,6 +408,13 @@ func BuildManualProxyNode(n model.ManualNode) (*yaml.Node, error) {
 		if n.MinIdleSession > 0 {
 			mapSet(m, "min-idle-session", intNode(n.MinIdleSession))
 		}
+	}
+
+	if n.TFO && n.Type != model.ProxyTypeHysteria && n.Type != model.ProxyTypeHysteria2 && n.Type != model.ProxyTypeTUIC {
+		mapSet(m, "tfo", boolNode(true))
+	}
+	if n.Smux {
+		mapSet(m, "smux", mapNode("enabled", boolNode(true)))
 	}
 
 	return m, nil

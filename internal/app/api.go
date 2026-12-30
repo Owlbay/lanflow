@@ -115,6 +115,7 @@ type API interface {
 	LogsSince(since uint64, limit int) model.LogPage
 	AppLogsSince(since uint64, limit int) model.LogPage
 	Rules() []model.Rule // runtime rules, in the core's order and spelling; custom ones carry CustomID
+	RulesSince(since uint64) model.RuleDelta
 	CustomRules() []model.CustomRule
 	RuleProviders() []model.RuleProvider
 	ExitRoutes() []model.ExitRoute // main group first
@@ -283,6 +284,7 @@ type API interface {
 	SaveCustomRule(r model.CustomRule) (model.CustomRule, error) // empty ID = new, placed first
 	DeleteCustomRule(id string) error
 	MoveCustomRule(id string, delta int) error // -1 = up
+	OptimizeCustomRules() (removed int, err error)
 	SetRuleDisabled(index int, disabled bool) error
 	TestRule(host string) (model.RuleMatch, error)
 	UpdateRuleProvider(name string) error

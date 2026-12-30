@@ -85,6 +85,10 @@ type ManualNode struct {
 	IdleSessionCheckInterval int `json:"idleSessionCheckInterval,omitempty"`
 	IdleSessionTimeout       int `json:"idleSessionTimeout,omitempty"`
 	MinIdleSession           int `json:"minIdleSession,omitempty"`
+
+	// Transport performance tuning
+	TFO  bool `json:"tfo,omitempty"`  // TCP Fast Open (`tfo: true`)
+	Smux bool `json:"smux,omitempty"` // Sing-mux multiplexing (`smux: {enabled: true}`)
 }
 
 // CloneManualNode returns a deep copy of n.

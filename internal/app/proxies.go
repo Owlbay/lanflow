@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/url"
 	"slices"
 	"sort"
@@ -804,6 +805,27 @@ func (s *Service) UnfixProxy(group string) error {
 	return nil
 }
 
+// ShouldCloseOnSwitch reports whether an active connection should be closed
+// when its proxy group switches nodes. When keepLong is true, interactive
+// remote-control ports (SSH/RDP/VNC) and active high-throughput non-web flows
+// are preserved so long-lived sessions are not disrupted.
+func ShouldCloseOnSwitch(c model.Connection, keepLong bool) bool {
+	if !keepLong {
+		return true
+	}
+	_, port, err := net.SplitHostPort(c.Host)
+	if err != nil {
+		port = ""
+	}
+	switch port {
+	case "22", "2222", "3389", "5900":
+		return false
+	case "80", "443", "8080", "8443":
+		return true
+	}
+	return c.UpSpeed+c.DownSpeed < 64<<10
+}
+
 // disconnectGroup closes the active connections going through group when
 // Settings.DisconnectOnSwitch asks for it (切换节点时断开该组的连接), so
 // they reconnect through the new node. Failures are logged, not reported:
@@ -811,10 +833,11 @@ func (s *Service) UnfixProxy(group string) error {
 func (s *Service) disconnectGroup(group string) {
 	s.mu.Lock()
 	on := s.state.settings.DisconnectOnSwitch
+	keepLong := s.state.settings.Advanced.KeepLongConnsOnSwitch
 	var ids []string
 	if on {
 		for _, c := range s.state.conns {
-			if hasID(c.Chains, group) {
+			if hasID(c.Chains, group) && ShouldCloseOnSwitch(c, keepLong) {
 				ids = append(ids, c.ID)
 			}
 		}

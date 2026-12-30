@@ -49,7 +49,9 @@ type AdvancedSettings struct {
 	// ---- core behaviour ----
 	IPv6              bool   `json:"ipv6,omitempty"`              // `ipv6`: let the core resolve and connect over IPv6
 	UnifiedDelay      bool   `json:"unifiedDelay"`                // `unified-delay`; on by default, written even when false so turning it off sticks
-	TCPConcurrent     bool   `json:"tcpConcurrent,omitempty"`     // `tcp-concurrent`
+	TCPConcurrent         bool   `json:"tcpConcurrent"`                   // `tcp-concurrent`; on by default, written even when false so turning it off sticks
+	BlockQUIC             bool   `json:"blockQuic,omitempty"`             // reject non-CN/non-LAN UDP:443 (QUIC/HTTP3) so browsers fall back to TCP/TLS HTTP/2
+	KeepLongConnsOnSwitch bool   `json:"keepLongConnsOnSwitch,omitempty"` // with DisconnectOnSwitch, keep SSH/RDP/VNC and high-rate non-web flows alive
 	FindProcessMode   string `json:"findProcessMode,omitempty"`   // `find-process-mode`: "" (always on a computer, unless an override sets it) / off / strict / always
 	KeepAliveInterval int    `json:"keepAliveInterval,omitempty"` // `keep-alive-interval`, seconds
 	KeepAliveIdle     int    `json:"keepAliveIdle,omitempty"`     // `keep-alive-idle`, seconds

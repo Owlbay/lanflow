@@ -225,7 +225,7 @@ func TestAdvancedSettingsHotAndReload(t *testing.T) {
 	h.ctrl.mu.Unlock()
 
 	set := h.s.Settings()
-	set.Advanced.HTTPPort, set.Advanced.TCPConcurrent = 7891, true
+	set.Advanced.HTTPPort, set.Advanced.TCPConcurrent = 7891, false
 	if err := h.s.SaveSettings(set); err != nil {
 		t.Fatal(err)
 	}
@@ -233,7 +233,7 @@ func TestAdvancedSettingsHotAndReload(t *testing.T) {
 	patches := append([]controller.ConfigPatch(nil), h.ctrl.patches...)
 	r := h.ctrl.reloads
 	h.ctrl.mu.Unlock()
-	if len(patches) != 1 || patches[0].Port == nil || *patches[0].Port != 7891 || patches[0].TCPConcurrent == nil || !*patches[0].TCPConcurrent {
+	if len(patches) != 1 || patches[0].Port == nil || *patches[0].Port != 7891 || patches[0].TCPConcurrent == nil || *patches[0].TCPConcurrent {
 		t.Fatalf("hot fields should be patched: %+v", patches)
 	}
 	if r != reloads {

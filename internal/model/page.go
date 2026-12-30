@@ -54,3 +54,35 @@ func SameConnection(a, b Connection) bool {
 	}
 	return true
 }
+
+// RuleHitDelta is one rule whose hit count or last-hit timestamp changed.
+type RuleHitDelta struct {
+	Index    int
+	HitCount int64
+	HitAt    int64 // UnixNano; avoids zero-value omitempty quirks
+}
+
+// RuleDelta is what changed in the runtime rules list (API.RulesSince).
+type RuleDelta struct {
+	Cursor uint64
+	Full   bool           // Rules holds the complete list: replace the copy held
+	Rules  []Rule         // non-nil when Full is true
+	Hits   []RuleHitDelta // sparse hit-count updates when Full is false
+}
+
+// CustomRuleIssueKind classifies a diagnostic finding on custom rules.
+type CustomRuleIssueKind string
+
+const (
+	RuleIssueDuplicate CustomRuleIssueKind = "duplicate" // exact duplicate of an earlier rule
+	RuleIssueShadowed  CustomRuleIssueKind = "shadowed"  // eclipsed by a broader earlier rule
+)
+
+// CustomRuleIssue reports a redundant or shadowed custom rule.
+type CustomRuleIssue struct {
+	RuleID     string
+	Index      int
+	ShadowedBy int
+	Kind       CustomRuleIssueKind
+	Detail     string
+}

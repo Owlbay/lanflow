@@ -92,8 +92,8 @@ var (
 const (
 	maxHello       = 64 << 10  // the hello message
 	maxInFlight    = 128       // requests of one connection being served
-	maxQueued      = 1024      // messages waiting for a client to read
-	maxQueuedBytes = 256 << 20 // and their size
+	maxQueued      = 1024                // messages waiting for a client to read
+	maxQueuedBytes = maxLine + (16 << 20) // room for one max-size response plus ordinary events
 	flushTimeout   = 2 * time.Second
 )
 

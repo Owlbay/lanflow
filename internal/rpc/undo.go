@@ -148,7 +148,7 @@ func onlyPaths(paths []string) func(string) bool {
 	return func(p string) bool { return pathIn(p, paths) }
 }
 
-var ruleWrites = map[string]bool{"SaveCustomRule": true, "DeleteCustomRule": true, "MoveCustomRule": true}
+var ruleWrites = map[string]bool{"SaveCustomRule": true, "DeleteCustomRule": true, "MoveCustomRule": true, "OptimizeCustomRules": true}
 
 var overrideWrites = map[string]bool{
 	"SaveOverride": true, "SaveOverrideEntry": true, "DeleteOverrideEntry": true,

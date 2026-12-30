@@ -133,6 +133,7 @@ func init() {
 			"链接可能已失效、被服务商拒绝，或需要特定的 User-Agent，请到服务商处重新复制订阅链接": "The URL may have expired, been refused by the provider, or need a specific User-Agent; copy the subscription URL from your provider again",
 			"顶层必须是键值映射（key: value），而不是列表或纯文本":                 "The top level must be a mapping (key: value), not a list or plain text",
 			"（当前订阅的代理组：%s）": " (proxy groups of the current subscription: %s)",
+			"VLESS 开启 Flow（如 xtls-rprx-vision）时不支持多路复用 (Smux)": "Multiplexing (Smux) is not supported when VLESS Flow (such as xtls-rprx-vision) is enabled",
 		}
 	})
 }

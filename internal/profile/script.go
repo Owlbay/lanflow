@@ -682,9 +682,14 @@ func definesMain(prog *ast.Program) bool {
 // so the caller (which holds the service's operation lock) is never held up
 // for long, and a panic inside goja becomes an error.
 func applyScript(script, profileName string, root *yaml.Node, log func(string)) (*yaml.Node, error) {
+	out, _, err := applyScriptWithJSON(script, profileName, root, log)
+	return out, err
+}
+
+func applyScriptWithJSON(script, profileName string, root *yaml.Node, log func(string)) (*yaml.Node, []byte, error) {
 	in, err := documentJSON(root)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	type result struct {
 		root *yaml.Node
@@ -718,13 +723,13 @@ func applyScript(script, profileName string, root *yaml.Node, log func(string)) 
 	defer deadline.Stop()
 	select {
 	case r := <-ch:
-		return r.root, r.err
+		return r.root, in, r.err
 	case <-deadline.C:
 		done.Store(true)
 		if vm := vmRef.Load(); vm != nil {
 			vm.Interrupt(timeoutStop)
 		}
-		return nil, errors.New(string(timeoutStop))
+		return nil, in, errors.New(string(timeoutStop))
 	}
 }
 

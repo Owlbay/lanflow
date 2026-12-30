@@ -547,6 +547,10 @@ func init() {
 			"读取目录列表失败：%v":               "Reading the directory listing failed: %v",
 			"目录列表不是有效的 WebDAV 应答：%v":    "The directory listing is not a valid WebDAV answer: %v",
 
+			// internal/app/rulediagnose.go
+			"与第 %d 条规则完全重复":       "Exact duplicate of rule %d",
+			"被第 %d 条规则「%s,%s」覆盖": "Shadowed by rule %d (%s,%s)",
+
 			// internal/app/wifi.go
 		}
 	})

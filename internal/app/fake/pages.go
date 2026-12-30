@@ -48,3 +48,9 @@ func (f *Fake) AppLogsSince(since uint64, limit int) model.LogPage {
 	p := seqring.SliceSince(entries, total, epoch, since, limit)
 	return model.LogPage{Entries: p.Items, Cursor: p.Cursor, Reset: p.Reset, More: p.More}
 }
+
+func (f *Fake) RulesSince(since uint64) model.RuleDelta {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return model.RuleDelta{Cursor: 1, Full: true, Rules: slices.Clone(f.rules)}
+}

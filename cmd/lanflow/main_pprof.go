@@ -9,17 +9,17 @@ import (
 // Go runtime memory behaviour.
 //
 // Role-specific soft memory limits and GC targets keep steady-state heap
-// footprint minimal:
-//   - background service (--service): 32 MiB soft limit, GOGC=30
-//   - foreground window / single process: 64 MiB soft limit, GOGC=40
+// footprint balanced between low RSS and low GC CPU overhead:
+//   - background service (--service): 64 MiB soft limit, GOGC=40
+//   - foreground window / single process: 96 MiB soft limit, GOGC=50
 //
 // The limits are soft: the process keeps working above them, the collector
 // simply runs earlier and scavenges freed spans back to the OS.
 // LANFLOW_GOMEMLIMIT=off (or explicit GOMEMLIMIT / GOGC) keeps the runtime's
 // defaults, for A/B measurements.
 const (
-	serviceSoftMemoryLimit = 32 << 20
-	windowSoftMemoryLimit  = 64 << 20
+	serviceSoftMemoryLimit = 64 << 20
+	windowSoftMemoryLimit  = 96 << 20
 )
 
 func init() {
@@ -28,9 +28,9 @@ func init() {
 	}
 	if slices.Contains(os.Args[1:], "--service") {
 		debug.SetMemoryLimit(serviceSoftMemoryLimit)
-		debug.SetGCPercent(30)
+		debug.SetGCPercent(40)
 		return
 	}
 	debug.SetMemoryLimit(windowSoftMemoryLimit)
-	debug.SetGCPercent(40)
+	debug.SetGCPercent(50)
 }

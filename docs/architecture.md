@@ -132,7 +132,7 @@ Mihomo 子进程：代理协议、路由规则、DNS
 
 - 没有闲置动画。地图上的光点只在连接成功或换节点后跑两遍（桌面 60 fps，手机和平板 30 fps），跑完就不再请求动画帧；窗口非激活时不画光点，只把出口标记的移动和视角调整以 30 fps 走完，随后停止重绘（`internal/view/overview/exitmap.go` `drawMap`、`drawRoutes`）。海面、经纬线、陆地和边缘画进一张 `ui.Canvas`，只在视角、大小或主题变化时重绘（`internal/view/overview/globe_ground.go`）。
 - 数据变化触发的重绘有节流：前台每秒至多 4 帧（手机和平板 2 帧）、非激活窗口每秒 1 帧（`internal/view/shell.go` `redrawData`）；窗口隐藏或最小化时服务层进入后台模式（`Service.SetBackground`）：连接流 3 s 一次、代理与规则 60 s 刷新一次，统计按增量累计不受影响。
-- 进程内存：`cmd/lanflow/main_pprof.go` 设 96 MiB 软上限与 GOGC 50；`LANFLOW_PPROF=127.0.0.1:6060` 开启 net/http/pprof（默认关闭）。
+- 进程内存：`cmd/lanflow/main_pprof.go` 为后台服务（`--service`）设 64 MiB 软上限与 GOGC 40，为窗口/单进程设 96 MiB 软上限与 GOGC 50；`LANFLOW_PPROF=127.0.0.1:6060` 开启 net/http/pprof（默认关闭）。
 - 内存实测（一台 16 GB 内存的 Mac，2026-12-25 记录，当时没有记下 Lanflow 版本；实际占用随订阅规模、连接数和系统而变）：
 
   | 进程 | 关闭界面 | 打开界面 |

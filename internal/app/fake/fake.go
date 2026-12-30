@@ -1036,9 +1036,10 @@ func (f *Fake) disconnectGroupLocked(group string) {
 	if !f.set.DisconnectOnSwitch {
 		return
 	}
+	keepLong := f.set.Advanced.KeepLongConnsOnSwitch
 	kept := f.conns[:0]
 	for _, c := range f.conns {
-		if !slices.Contains(c.Chains, group) {
+		if !slices.Contains(c.Chains, group) || !app.ShouldCloseOnSwitch(c, keepLong) {
 			kept = append(kept, c)
 		}
 	}
@@ -1769,6 +1770,21 @@ func (f *Fake) MoveCustomRule(id string, delta int) error {
 		}
 		return nil
 	}, app.TopicRules)
+}
+
+func (f *Fake) OptimizeCustomRules() (int, error) {
+	removed := 0
+	err := f.do(func() error {
+		next := app.SortAndDedupeCustomRules(f.custom)
+		if slices.Equal(f.custom, next) {
+			return nil
+		}
+		removed = len(f.custom) - len(next)
+		f.custom = next
+		f.rebuildRules()
+		return nil
+	}, app.TopicRules)
+	return removed, err
 }
 
 // RefreshRules counts one more hit for the rule of some connection.

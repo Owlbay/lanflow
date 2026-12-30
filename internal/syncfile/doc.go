@@ -159,6 +159,9 @@ type ManualNode struct {
 	IdleSessionCheckInterval int `sync:"idleSessionCheckInterval,omitempty"`
 	IdleSessionTimeout       int `sync:"idleSessionTimeout,omitempty"`
 	MinIdleSession           int `sync:"minIdleSession,omitempty"`
+
+	TFO  bool `sync:"tfo,omitempty"`
+	Smux bool `sync:"smux,omitempty"`
 }
 
 // ManualNodeSecretFields lists the YAML field names of ManualNode that
