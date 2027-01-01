@@ -1356,4 +1356,62 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 	if !matched {
 		t.Fatalf("expired /traffic total not replaced by fresh empty /connections: %+v", gotReplaced)
 	}
+
+	// Split-only update arriving shortly before the next 1Hz /traffic tick must
+	// not starve the fresh /traffic tick via the shared throttle timestamp.
+	tCad := base.Add(55 * time.Second)
+	now.Store(tCad)
+	h.s.onTraffic(controller.Traffic{Down: 2000})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ok := n > 0 && ah.notifs[n-1].Down == 2000 && notifyIdle()
+		ah.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Changed split arrives at 970ms (after 950ms throttle).
+	now.Store(tCad.Add(970 * time.Millisecond))
+	h.s.mu.Lock()
+	h.s.state.st.ProxyDown = 500
+	h.s.state.st.DirectDown = 1500
+	h.s.mu.Unlock()
+	h.s.pushAndroidNotification(false)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ok := n > 0 && ah.notifs[n-1].DirectDown == 1500 && notifyIdle()
+		ah.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Fresh 1Hz /traffic tick arrives 30ms later (1000ms after lastTrafficNotify).
+	now.Store(tCad.Add(time.Second))
+	h.s.onTraffic(controller.Traffic{Down: 3333})
+	deadline = time.Now().Add(2 * time.Second)
+	gotCad := tunnel.NotificationStats{}
+	matched = false
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		if n := len(ah.notifs); n > 0 {
+			gotCad = ah.notifs[n-1]
+			if gotCad.Down == 3333 {
+				matched = true
+			}
+		}
+		ah.mu.Unlock()
+		if matched {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !matched {
+		t.Fatalf("split-only update starved next 1Hz /traffic tick: %+v", gotCad)
+	}
 }

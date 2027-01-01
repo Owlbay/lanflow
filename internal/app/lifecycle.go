@@ -879,10 +879,12 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
 	s.state.histCarry = 0
+	s.state.pendingGapZeros = 0
 	s.state.histSeq = 0
 	s.state.lastHistPad = 0
 	s.clearPendingSplitsLocked()
 	s.hasLastNotify = false
+	s.lastTrafficNotify = time.Time{}
 	s.state.up, s.state.down, s.state.histAt = nil, nil, nil
 	s.setConnsLocked(nil)
 	s.state.youDone = false
@@ -1103,11 +1105,13 @@ func (s *Service) stopLocked() (err error) {
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
 	s.state.histCarry = 0
+	s.state.pendingGapZeros = 0
 	s.state.histSeq = 0
 	s.state.lastHistPad = 0
 	s.state.histAt = nil
 	s.clearPendingSplitsLocked()
 	s.hasLastNotify = false
+	s.lastTrafficNotify = time.Time{}
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	if s.state.coreBin == "" {
@@ -1917,11 +1921,13 @@ func (s *Service) coreDownLocked() coreGone {
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
 	s.state.histCarry = 0
+	s.state.pendingGapZeros = 0
 	s.state.histSeq = 0
 	s.state.lastHistPad = 0
 	s.state.histAt = nil
 	s.clearPendingSplitsLocked()
 	s.hasLastNotify = false
+	s.lastTrafficNotify = time.Time{}
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	if s.state.coreBin == "" {

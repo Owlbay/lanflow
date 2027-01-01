@@ -261,20 +261,30 @@ func (s *Service) pushAndroidNotification(force bool) {
 			return
 		}
 		gap := androidNotificationInterval(set.BatteryMode)
+		isNewTraffic := showSpeed && s.hasLastNotify && key.histSeq != s.lastNotifyKey.histSeq
 		speedEdge := showSpeed && s.hasLastNotify && s.lastNotifyKey.edgeTo(key)
-		if !speedEdge && !s.lastNotify.IsZero() && elapsedSince(now, s.lastNotify) < gap {
+		ref := s.lastNotify
+		if isNewTraffic {
+			// Fresh 1Hz /traffic ticks are paced independently so a changed
+			// /connections split snapshot right before /traffic never starves it.
+			ref = s.lastTrafficNotify
+		}
+		if !speedEdge && !ref.IsZero() && elapsedSince(now, ref) < gap {
 			s.mu.Unlock()
 			return
 		}
 	}
 	if s.notifyBusy {
-		if force || (showSpeed && s.hasLastNotify && s.lastNotifyKey.edgeTo(key)) {
+		if force || (showSpeed && s.hasLastNotify && (s.lastNotifyKey.edgeTo(key) || key.histSeq != s.lastNotifyKey.histSeq)) {
 			s.notifyAgain = true // re-send latest state once the in-flight call returns
 		}
 		s.mu.Unlock()
 		return
 	}
 	s.notifyBusy = true
+	if !s.hasLastNotify || key.histSeq != s.lastNotifyKey.histSeq {
+		s.lastTrafficNotify = now
+	}
 	s.lastNotify = now
 	s.lastNotifyKey = key
 	s.hasLastNotify = true

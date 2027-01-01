@@ -113,8 +113,9 @@ type Service struct {
 	reconcileMu   sync.Mutex    // serializes stream policy evaluation and changes (reconcileStreams)
 	notifyBusy    bool          // an Android notification update is in flight (guarded by mu)
 	notifyAgain   bool          // a forced/edge update arrived while one was in flight (guarded by mu)
-	lastNotify    time.Time     // last Android notification update (guarded by mu)
-	lastNotifyKey androidNotifyKey
+	lastNotify        time.Time     // last Android notification update (guarded by mu)
+	lastTrafficNotify time.Time     // last Android notification update that carried a new /traffic tick (guarded by mu)
+	lastNotifyKey     androidNotifyKey
 	hasLastNotify bool
 	lastExtState  tunnel.ExternalState
 	hasExtState   bool
@@ -266,7 +267,8 @@ type state struct {
 	lastTrafficAt                  time.Time // tracks live /traffic stream freshness (cleared on stop/restart)
 	lastConnsAt                    time.Time // tracks live /connections snapshot freshness (cleared on stop)
 	historyAt                      time.Time     // timestamp of newest slot in up/down history rings
-	histCarry                      time.Duration // fractional remainder carried across >=2s gaps
+	histCarry                      time.Duration // signed fractional error carried across >=1.5s gaps
+	pendingGapZeros                int           // trailing synthetic zero slots eligible for catch-up collapse
 	histSeq                        uint64        // bumped whenever non-idle up/down history rings advance
 	lastHistPad                    int           // last emitted missing-slot shift count for TrafficHistory cache invalidation
 	// Post-idle split rates observed by /connections while /traffic was fresh at 0;

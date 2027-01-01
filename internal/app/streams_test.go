@@ -607,6 +607,31 @@ func TestPostIdleSplitRatePreservedOnNextPositiveTraffic(t *testing.T) {
 	if st.Down != 1024 || st.ProxyDown != 1024 || st.DirectDown != 0 {
 		t.Fatalf("crossing window after resumed traffic leaked pre-idle direct rate: %+v", st)
 	}
+
+	// Fallback when /traffic stalls must also respect idle boundaries so a
+	// crossing inner-hop snapshot cannot suppress a subsequent direct download.
+	tFb := base.Add(40 * time.Second)
+	now = tFb
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 100000})
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "inOld", Download: 100, Start: base, Metadata: controller.Metadata{Type: model.InnerType}, Chains: []string{"INNER"}},
+		},
+	})
+	now = tFb.Add(time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	// /traffic stops/goes stale (>3s), then crossing /connections arrives.
+	now = tFb.Add(5 * time.Second)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "inOld", Download: 100 + 5*47619, Start: base, Metadata: controller.Metadata{Type: model.InnerType}, Chains: []string{"INNER"}},
+			{ID: "dNew", Download: 1024, Start: tFb.Add(4 * time.Second), Chains: []string{"DIRECT"}},
+		},
+	})
+	st = h.s.Status()
+	if st.Down != 1024 || st.DirectDown != 1024 {
+		t.Fatalf("fallback crossing window leaked pre-idle inner/direct rates: %+v", st)
+	}
 }
 
 func TestStaleInnerRatesExpiredBeforeTrafficSubtraction(t *testing.T) {
@@ -712,6 +737,24 @@ func TestTrafficHistoryCarryDoesNotTurnJitterIntoZero(t *testing.T) {
 	_, downSeq := h.s.TrafficHistory()
 	if !slices.Equal(downSeq, []int64{1, 0, 2, 0, 3}) {
 		t.Fatalf("1999ms/2001ms gaps misplaced samples: got %v, want [1 0 2 0 3]", downSeq)
+	}
+
+	// Continuous 1Hz stream with buffered catch-up frames (0, 1600, 2000, 3600,
+	// 4000ms) must collapse synthetic gap zeros instead of showing false dips.
+	baseBuf := base.Add(4 * time.Minute)
+	h.s.mu.Lock()
+	h.s.state.up, h.s.state.down, h.s.state.histAt = nil, nil, nil
+	h.s.state.historyAt = time.Time{}
+	h.s.state.histCarry = 0
+	h.s.state.pendingGapZeros = 0
+	h.s.mu.Unlock()
+	for _, off := range []time.Duration{0, 1600 * time.Millisecond, 2000 * time.Millisecond, 3600 * time.Millisecond, 4000 * time.Millisecond} {
+		now = baseBuf.Add(off)
+		h.s.onTraffic(controller.Traffic{Down: 1000})
+	}
+	_, downBuf := h.s.TrafficHistory()
+	if !slices.Equal(downBuf, []int64{1000, 1000, 1000, 1000, 1000}) {
+		t.Fatalf("buffered catch-up frames retained false zeros: got %v, want five 1000s", downBuf)
 	}
 
 	// Alternating 1999ms / 2001ms missed-sample intervals must keep a 56s-old

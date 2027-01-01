@@ -487,6 +487,7 @@ func (s *Service) stopStreams() {
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
 	s.state.histCarry = 0
+	s.state.pendingGapZeros = 0
 	s.state.histSeq = 0
 	s.state.lastHistPad = 0
 	s.state.histAt = nil
@@ -662,17 +663,39 @@ func appendTimeRing(h []time.Time, v time.Time, n int) []time.Time {
 }
 
 // padTrafficGapLocked inserts zero slots only for genuinely missed seconds
-// (raw elapsed >= 2s), keeping normal 1Hz timer jitter (e.g. 999ms / 1001ms) free
-// of false dips even when a fractional remainder is carried from an earlier gap.
+// (raw elapsed >= 1.5s), collapses one synthetic gap zero when a buffered
+// catch-up frame arrives shortly after (< 750ms), and carries signed error so
+// sample positions stay aligned with elapsed wall time.
 func (s *Service) padTrafficGapLocked(now time.Time) {
 	if s.state.historyAt.IsZero() {
 		s.state.histCarry = 0
+		s.state.pendingGapZeros = 0
 		return
+	}
+	raw := elapsedSince(now, s.state.historyAt)
+	if raw < 750*time.Millisecond && s.state.pendingGapZeros > 0 && len(s.state.histAt) >= 2 {
+		if n := len(s.state.histAt); s.state.histAt[n-2].IsZero() {
+			lastUp, lastDown, lastAt := s.state.up[n-1], s.state.down[n-1], s.state.histAt[n-1]
+			s.state.up = append(s.state.up[:n-2], lastUp)
+			s.state.down = append(s.state.down[:n-2], lastDown)
+			s.state.histAt = append(s.state.histAt[:n-2], lastAt)
+			s.state.pendingGapZeros--
+			s.state.histCarry += raw
+			return
+		}
 	}
 	pad, nextCarry := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
 	s.state.histCarry = nextCarry
 	if pad < 1 {
+		if raw >= 750*time.Millisecond {
+			s.state.pendingGapZeros = 0
+		}
 		return
+	}
+	if pad >= trafficHistory {
+		s.state.pendingGapZeros = 0
+	} else {
+		s.state.pendingGapZeros = pad
 	}
 	for range pad {
 		s.state.up = appendRing(s.state.up, 0, trafficHistory)
@@ -969,19 +992,21 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 			return
 		}
 		// Stream was canceled right after updateWithDeltas consumed deltas:
-		// preserve closed/totals/stats accounting without publishing stale
-		// live speeds or updating lastConnsAt.
+		// keep active/closed membership and totals/stats accounting consistent
+		// without publishing stale live speeds or updating lastConnsAt.
 		var inTotUp, inTotDown int64
 		activeCount := 0
-		for _, cn := range active {
-			if cn.IsInner() || cn.CaptureReturn {
-				inTotUp += cn.Upload
-				inTotDown += cn.Download
+		for i := range active {
+			active[i].UpSpeed, active[i].DownSpeed = 0, 0
+			if active[i].IsInner() || active[i].CaptureReturn {
+				inTotUp += active[i].Upload
+				inTotDown += active[i].Download
 			}
-			if !cn.CaptureReturn {
+			if !active[i].CaptureReturn {
 				activeCount++
 			}
 		}
+		s.setConnsLocked(active)
 		for i := len(closed) - 1; i >= 0; i-- {
 			s.state.closed.Push(closed[i])
 		}
@@ -996,7 +1021,9 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 		s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
 		s.mu.Unlock()
 		if changed := s.stats.recordDeltas(active, deltas, now); s.stats.shouldEmit(changed, now) {
-			s.emitUI(TopicStats)
+			s.emitUI(TopicConns, TopicStats)
+		} else {
+			s.emitUI(TopicConns)
 		}
 		return
 	}
@@ -1075,14 +1102,14 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
 	s.state.lastConnsAt = now
 	trafficFresh := s.trafficCancel != nil && !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
+	s.state.innerUp, s.state.innerDown = postInUp, postInDown
+	if !s.state.zeroUpAt.IsZero() && (s.state.st.Up > 0 || !trafficFresh) && !prevConnAt.IsZero() && prevConnAt.After(s.state.zeroUpAt) {
+		s.state.zeroUpAt = time.Time{}
+	}
+	if !s.state.zeroDownAt.IsZero() && (s.state.st.Down > 0 || !trafficFresh) && !prevConnAt.IsZero() && prevConnAt.After(s.state.zeroDownAt) {
+		s.state.zeroDownAt = time.Time{}
+	}
 	if trafficFresh {
-		s.state.innerUp, s.state.innerDown = postInUp, postInDown
-		if !s.state.zeroUpAt.IsZero() && s.state.st.Up > 0 && !prevConnAt.IsZero() && prevConnAt.After(s.state.zeroUpAt) {
-			s.state.zeroUpAt = time.Time{}
-		}
-		if !s.state.zeroDownAt.IsZero() && s.state.st.Down > 0 && !prevConnAt.IsZero() && prevConnAt.After(s.state.zeroDownAt) {
-			s.state.zeroDownAt = time.Time{}
-		}
 		// Keep authoritative zero /traffic directions cleared even when a
 		// lagging /connections snapshot still reports pre-idle bytes, and
 		// exclude pre-idle crossing windows even after /traffic resumes.
@@ -1115,12 +1142,16 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 			proxyDown, directDown = postProxyDown, postDirectDown
 		}
 	} else {
-		// Fallback to connection-derived totals when /traffic is stopped,
-		// stalled/reconnecting, or has not yet delivered its first sample.
-		s.state.innerUp, s.state.innerDown = inUp, inDown
+		// Fallback to post-idle filtered connection rates when /traffic is
+		// stopped, stalled/reconnecting, or has not yet delivered its first
+		// sample, without letting pre-idle crossing windows resurrect old speeds.
+		proxyUp, directUp = postProxyUp, postDirectUp
+		proxyDown, directDown = postProxyDown, postDirectDown
 		s.state.st.Up = proxyUp + directUp
 		s.state.st.Down = proxyDown + directDown
-		s.clearPendingSplitsLocked()
+		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+		s.state.pendingUpAt, s.state.pendingDownAt = time.Time{}, time.Time{}
 	}
 	s.state.st.ProxyUp, s.state.st.ProxyDown = proxyUp, proxyDown
 	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
