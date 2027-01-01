@@ -878,6 +878,7 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 	s.state.lastTrafficAt = time.Time{}
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
+	s.state.histCarry = 0
 	s.state.histSeq = 0
 	s.state.lastHistPad = 0
 	s.clearPendingSplitsLocked()
@@ -1101,6 +1102,7 @@ func (s *Service) stopLocked() (err error) {
 	s.state.lastTrafficAt = time.Time{}
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
+	s.state.histCarry = 0
 	s.state.histSeq = 0
 	s.state.lastHistPad = 0
 	s.state.histAt = nil
@@ -1914,6 +1916,7 @@ func (s *Service) coreDownLocked() coreGone {
 	s.state.lastTrafficAt = time.Time{}
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
+	s.state.histCarry = 0
 	s.state.histSeq = 0
 	s.state.lastHistPad = 0
 	s.state.histAt = nil

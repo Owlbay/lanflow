@@ -567,10 +567,15 @@ func TestTrafficHistoryPreservesFractionalElapsedGaps(t *testing.T) {
 	// Seed burst at t=0.
 	h.s.onTraffic(controller.Traffic{Down: 8192})
 
-	// Five 10.9s gaps (54.5s total).
+	// Five 10.9s gaps (54.5s total) must position the initial burst 54 slots
+	// back (index trafficHistory-1-54 == 5), not 50.
 	for range 5 {
 		now = now.Add(10900 * time.Millisecond)
 		h.s.onTraffic(controller.Traffic{Down: 0})
+	}
+	_, downPos := h.s.TrafficHistory()
+	if n := len(downPos); n != 55 || downPos[n-1-54] != 8192 {
+		t.Fatalf("burst misplaced after five 10.9s gaps: len=%d, want 55 with [0]==8192, got %v", n, downPos)
 	}
 	// Nine ordinary 1s ticks bring total elapsed time to 63.5s (>60s).
 	for range 9 {

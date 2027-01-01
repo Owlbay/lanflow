@@ -834,7 +834,8 @@ func TestAndroidScreenOffPausesStreamsAndNotifications(t *testing.T) {
 		return len(ah.notifs) > notifsBefore && len(ah.extStates) > extBefore
 	})
 
-	// Power Saver mode pauses /traffic while backgrounded even when screen is on.
+	// Power Saver mode pauses /traffic while backgrounded even when screen is on,
+	// clearing the live speed/chart notification once to title-only mode.
 	h.s.mu.Lock()
 	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPowerSaver
 	h.s.mu.Unlock()
@@ -844,6 +845,25 @@ func TestAndroidScreenOffPausesStreamsAndNotifications(t *testing.T) {
 		defer ctrl.mu.Unlock()
 		return ctrl.conns() == 1 && ctrl.trfActive == 0 && ctrl.logsActive == 0
 	})
+	waitCond("notification cleared to title-only in background powersaver", func() bool {
+		ah.mu.Lock()
+		defer ah.mu.Unlock()
+		return len(ah.notifs) > 0 && !ah.notifs[len(ah.notifs)-1].ShowSpeed
+	})
+
+	// Verify screen_off clears stale inner-hop rates so resumed /traffic does
+	// not subtract pre-sleep chained throughput.
+	h.s.mu.Lock()
+	h.s.state.innerUp, h.s.state.innerDown = 50000, 100000
+	h.s.mu.Unlock()
+	h.s.handleAndroidCommand("screen_off")
+	h.s.mu.RLock()
+	inUp, inDown := h.s.state.innerUp, h.s.state.innerDown
+	h.s.mu.RUnlock()
+	if inUp != 0 || inDown != 0 {
+		t.Fatalf("screen_off left stale inner-hop rates: up=%d down=%d", inUp, inDown)
+	}
+	h.s.handleAndroidCommand("screen_on")
 
 	// Foreground resumes /traffic and /logs too.
 	h.s.SetBackground(false)

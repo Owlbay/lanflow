@@ -264,9 +264,10 @@ type state struct {
 	innerClosedUp, innerClosedDown int64
 	lastTrafficAt                  time.Time // tracks live /traffic stream freshness (cleared on stop/restart)
 	lastConnsAt                    time.Time // tracks live /connections snapshot freshness (cleared on stop)
-	historyAt                      time.Time // anchored timestamp of newest slot in up/down history rings
-	histSeq                        uint64    // bumped whenever non-idle up/down history rings advance
-	lastHistPad                    int       // last emitted missing-slot shift count for TrafficHistory cache invalidation
+	historyAt                      time.Time     // timestamp of newest slot in up/down history rings
+	histCarry                      time.Duration // fractional remainder carried across >=2s gaps
+	histSeq                        uint64        // bumped whenever non-idle up/down history rings advance
+	lastHistPad                    int           // last emitted missing-slot shift count for TrafficHistory cache invalidation
 	// Post-idle split rates observed by /connections while /traffic was fresh at 0;
 	// restored on the next positive /traffic tick or discarded on the next 0 tick.
 	pendingProxyUp, pendingDirectUp     int64

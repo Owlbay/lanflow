@@ -277,6 +277,16 @@ func (s *Service) reconcileStreams() {
 		s.ensureTrafficStream()
 	} else {
 		s.stopTrafficStream()
+		if !screenOff && bg && batteryMode == model.AndroidBatteryPowerSaver {
+			// Clear the last live speed/chart once when background Power Saver
+			// pauses periodic updates so the notification never freezes stale data.
+			s.mu.RLock()
+			needClear := s.hasLastNotify && s.lastNotifyKey.showSpeed
+			s.mu.RUnlock()
+			if needClear {
+				s.pushAndroidNotification(true)
+			}
+		}
 	}
 	if !bg && !screenOff {
 		s.ensureLogStream(level)
@@ -289,6 +299,7 @@ func (s *Service) reconcileStreams() {
 		s.state.st.Up, s.state.st.Down = 0, 0
 		s.state.st.ProxyUp, s.state.st.ProxyDown = 0, 0
 		s.state.st.DirectUp, s.state.st.DirectDown = 0, 0
+		s.state.innerUp, s.state.innerDown = 0, 0
 		s.state.lastConnsAt = time.Time{}
 		s.clearPendingSplitsLocked()
 		s.mu.Unlock()
@@ -362,6 +373,14 @@ func (s *Service) SetBackground(background bool) {
 			s.goBackground(s.wifiCheck) // iOS tells of no change it slept through
 			s.goBackground(s.lookAtVPNEnd)
 			s.goBackground(s.youWithoutVPN)
+			if onAndroid() && s.running() {
+				s.mu.RLock()
+				needResume := s.hasLastNotify && !s.lastNotifyKey.showSpeed && s.state.settings.Android.NotifySpeed
+				s.mu.RUnlock()
+				if needResume {
+					s.pushAndroidNotification(true)
+				}
+			}
 			s.em.emit(TopicStatus, TopicTraffic, TopicMetrics, TopicConns, TopicStats, TopicLogs)
 		}
 	}
@@ -464,6 +483,7 @@ func (s *Service) stopStreams() {
 	s.state.lastTrafficAt = time.Time{}
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
+	s.state.histCarry = 0
 	s.state.histSeq = 0
 	s.state.lastHistPad = 0
 	s.state.histAt = nil
@@ -588,14 +608,22 @@ func appendTimeRing(h []time.Time, v time.Time, n int) []time.Time {
 
 // padTrafficGapLocked inserts zero slots only for genuinely missed seconds
 // (elapsed >= 2s), keeping normal 1Hz timer jitter (e.g. 999ms / 1001ms) free
-// of false dips. Per-sample timestamps in histAt enforce exact 60s expiry.
+// of false dips while carrying fractional remainders across >=2s gaps so
+// sample positions stay aligned with elapsed wall time.
 func (s *Service) padTrafficGapLocked(now time.Time) {
 	if s.state.historyAt.IsZero() {
+		s.state.histCarry = 0
 		return
 	}
-	steps := int(elapsedSince(now, s.state.historyAt) / time.Second)
+	total := elapsedSince(now, s.state.historyAt) + s.state.histCarry
+	steps := int(total / time.Second)
 	if steps < 2 {
 		return
+	}
+	if steps >= trafficHistory {
+		s.state.histCarry = 0
+	} else {
+		s.state.histCarry = total - time.Duration(steps)*time.Second
 	}
 	pad := min(steps-1, trafficHistory)
 	for range pad {
@@ -634,7 +662,7 @@ func (s *Service) expireHistoryLocked(now time.Time) bool {
 func (s *Service) copyExpiredHistoryLocked(now time.Time) (up, down []int64) {
 	gap := 0
 	if !now.IsZero() && !s.state.historyAt.IsZero() {
-		gap = int(elapsedSince(now, s.state.historyAt)/time.Second) - 1
+		gap = int((elapsedSince(now, s.state.historyAt)+s.state.histCarry)/time.Second) - 1
 	}
 	if gap < 0 {
 		gap = 0
@@ -872,6 +900,9 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	if checkGen && s.connsGen != gen {
 		if s.streamCancel == nil {
 			s.mu.Unlock()
+			// Preserve byte deltas already consumed from connTracker even
+			// during full core shutdown, without updating live speeds or UI.
+			_ = s.stats.recordDeltas(active, deltas, now)
 			return
 		}
 		// Stream was canceled right after updateWithDeltas consumed deltas:
@@ -1002,7 +1033,7 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	histAdvanced := false
 	histPad := 0
 	if !now.IsZero() && !s.state.historyAt.IsZero() {
-		if raw := int(elapsedSince(now, s.state.historyAt)/time.Second) - 1; raw > 0 {
+		if raw := int((elapsedSince(now, s.state.historyAt)+s.state.histCarry)/time.Second) - 1; raw > 0 {
 			histPad = min(raw, trafficHistory)
 		}
 	}
