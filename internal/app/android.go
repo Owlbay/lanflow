@@ -267,13 +267,14 @@ func (s *Service) pushAndroidNotification(force bool) {
 			return
 		}
 	}
-	if !s.notifyBusy.CompareAndSwap(false, true) {
+	if s.notifyBusy {
 		if force || (showSpeed && s.hasLastNotify && s.lastNotifyKey.edgeTo(key)) {
-			s.notifyAgain.Store(true) // re-send latest state once the in-flight call returns
+			s.notifyAgain = true // re-send latest state once the in-flight call returns
 		}
 		s.mu.Unlock()
 		return
 	}
+	s.notifyBusy = true
 	s.lastNotify = now
 	s.lastNotifyKey = key
 	s.hasLastNotify = true
@@ -294,8 +295,12 @@ func (s *Service) pushAndroidNotification(force bool) {
 	}
 	s.goBackground(func() {
 		s.d.android.UpdateNotification(ns)
-		s.notifyBusy.Store(false)
-		if s.notifyAgain.Swap(false) {
+		s.mu.Lock()
+		again := s.notifyAgain
+		s.notifyAgain = false
+		s.notifyBusy = false
+		s.mu.Unlock()
+		if again {
 			s.pushAndroidNotification(true)
 			return
 		}

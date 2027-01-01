@@ -110,8 +110,9 @@ type Service struct {
 	screenOff     atomic.Bool   // Android screen is off (LanflowVpnService screen receiver)
 	androidLogDim atomic.Bool   // Android screen-off throttled Mihomo log-level to warning
 	trimming      atomic.Bool   // a background memory trim is running (SetBackground)
-	notifyBusy    atomic.Bool   // an Android notification update is in flight (android.go)
-	notifyAgain   atomic.Bool   // a forced update came while one was in flight
+	reconcileMu   sync.Mutex    // serializes stream policy evaluation and changes (reconcileStreams)
+	notifyBusy    bool          // an Android notification update is in flight (guarded by mu)
+	notifyAgain   bool          // a forced/edge update arrived while one was in flight (guarded by mu)
 	lastNotify    time.Time     // last Android notification update (guarded by mu)
 	lastNotifyKey androidNotifyKey
 	hasLastNotify bool

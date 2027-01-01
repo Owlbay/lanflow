@@ -1273,11 +1273,16 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 		},
 	})
 	h.s.onTraffic(controller.Traffic{Up: 2048, Down: 50000})
+	notifyIdle := func() bool {
+		h.s.mu.RLock()
+		defer h.s.mu.RUnlock()
+		return !h.s.notifyBusy && !h.s.notifyAgain
+	}
 	deadline := time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
 		ah.mu.Lock()
 		n := len(ah.notifs)
-		ok := n > 0 && ah.notifs[n-1].Up == 2048 && ah.notifs[n-1].DirectDown > 0 && !h.s.notifyBusy.Load()
+		ok := n > 0 && ah.notifs[n-1].Up == 2048 && ah.notifs[n-1].DirectDown > 0 && notifyIdle()
 		ah.mu.Unlock()
 		if ok {
 			break
@@ -1313,7 +1318,7 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 	for time.Now().Before(deadline) {
 		ah.mu.Lock()
 		n := len(ah.notifs)
-		ok := n > 0 && ah.notifs[n-1].Down == 100000 && !h.s.notifyBusy.Load()
+		ok := n > 0 && ah.notifs[n-1].Down == 100000 && notifyIdle()
 		ah.mu.Unlock()
 		if ok {
 			break
@@ -1324,7 +1329,7 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 	h.s.onConnections(controller.Connections{})
 	deadline = time.Now().Add(2 * time.Second)
 	for time.Now().Before(deadline) {
-		if !h.s.notifyBusy.Load() {
+		if notifyIdle() {
 			break
 		}
 		time.Sleep(5 * time.Millisecond)

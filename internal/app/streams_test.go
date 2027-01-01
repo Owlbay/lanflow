@@ -581,6 +581,32 @@ func TestPostIdleSplitRatePreservedOnNextPositiveTraffic(t *testing.T) {
 	if st.Down != 4096 || st.DirectDown != 4096 {
 		t.Fatalf("split attribution lost across consecutive idle ticks: %+v", st)
 	}
+
+	// Crossing 3s /connections window arriving right AFTER traffic resumed
+	// must still exclude pre-idle direct bytes from the resumed split rates.
+	tCross := base.Add(30 * time.Second)
+	now = tCross
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 3000000})
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "dOld", Download: 1000, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
+	now = tCross.Add(time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	now = tCross.Add(2 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 1024})
+	now = tCross.Add(3 * time.Second)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "dOld", Download: 1000 + 3*996677, Start: base, Chains: []string{"DIRECT"}},
+			{ID: "pNew", Download: 1024, Start: tCross.Add(2 * time.Second), Chains: []string{"JP-01", "Proxy"}},
+		},
+	})
+	st = h.s.Status()
+	if st.Down != 1024 || st.ProxyDown != 1024 || st.DirectDown != 0 {
+		t.Fatalf("crossing window after resumed traffic leaked pre-idle direct rate: %+v", st)
+	}
 }
 
 func TestStaleInnerRatesExpiredBeforeTrafficSubtraction(t *testing.T) {
@@ -628,6 +654,24 @@ func TestStaleInnerRatesExpiredBeforeTrafficSubtraction(t *testing.T) {
 	if st.Down != 50000 {
 		t.Fatalf("suspend-window inner average suppressed fresh /traffic: got Down=%d, want 50000", st.Down)
 	}
+
+	// Raw zero /traffic clears innerDown immediately so a subsequent unrelated
+	// direct download (200k -> 0 -> 50k) is never suppressed to 0.
+	now = base.Add(66 * time.Second)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "inner1", Download: 6200000, Start: base.Add(-time.Second), Metadata: controller.Metadata{Type: model.InnerType}, Chains: []string{"INNER"}},
+		},
+	})
+	h.s.onTraffic(controller.Traffic{Down: 200000})
+	now = base.Add(67 * time.Second)
+	h.s.onTraffic(controller.Traffic{Down: 0})
+	now = base.Add(68 * time.Second)
+	h.s.onTraffic(controller.Traffic{Down: 50000})
+	st = h.s.Status()
+	if st.Down != 50000 {
+		t.Fatalf("raw zero /traffic did not clear innerDown: got Down=%d, want 50000", st.Down)
+	}
 }
 
 func TestTrafficHistoryCarryDoesNotTurnJitterIntoZero(t *testing.T) {
@@ -649,6 +693,25 @@ func TestTrafficHistoryCarryDoesNotTurnJitterIntoZero(t *testing.T) {
 	tail := down[len(down)-3:]
 	if !slices.Equal(tail, []int64{1500, 1500, 1500}) {
 		t.Fatalf("carry turned normal 1Hz jitter into false zero: tail=%v full=%v", tail, down)
+	}
+
+	// Consecutive 1999ms and 2001ms gaps must place samples at their actual
+	// slots [1, 0, 2, 0, 3], not [1, 2, 0, 0, 3].
+	baseSeq := base.Add(time.Minute)
+	now = baseSeq
+	h.s.mu.Lock()
+	h.s.state.up, h.s.state.down, h.s.state.histAt = nil, nil, nil
+	h.s.state.historyAt = time.Time{}
+	h.s.state.histCarry = 0
+	h.s.mu.Unlock()
+	h.s.onTraffic(controller.Traffic{Down: 1})
+	now = baseSeq.Add(1999 * time.Millisecond)
+	h.s.onTraffic(controller.Traffic{Down: 2})
+	now = baseSeq.Add(4000 * time.Millisecond)
+	h.s.onTraffic(controller.Traffic{Down: 3})
+	_, downSeq := h.s.TrafficHistory()
+	if !slices.Equal(downSeq, []int64{1, 0, 2, 0, 3}) {
+		t.Fatalf("1999ms/2001ms gaps misplaced samples: got %v, want [1 0 2 0 3]", downSeq)
 	}
 
 	// Alternating 1999ms / 2001ms missed-sample intervals must keep a 56s-old
@@ -712,8 +775,8 @@ func TestTrafficHistoryPreservesFractionalElapsedGaps(t *testing.T) {
 		h.s.onTraffic(controller.Traffic{Down: 0})
 	}
 	_, downPos := h.s.TrafficHistory()
-	if n := len(downPos); n != 55 || downPos[n-1-54] != 8192 {
-		t.Fatalf("burst misplaced after five 10.9s gaps: len=%d, want 55 with [0]==8192, got %v", n, downPos)
+	if n := len(downPos); n != 56 || downPos[n-1-55] != 8192 {
+		t.Fatalf("burst misplaced after five 10.9s gaps: len=%d, want 56 with [0]==8192, got %v", n, downPos)
 	}
 	// Nine ordinary 1s ticks bring total elapsed time to 63.5s (>60s).
 	for range 9 {

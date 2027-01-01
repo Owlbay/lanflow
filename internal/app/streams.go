@@ -148,7 +148,8 @@ func (s *Service) stopConnStream() {
 
 func (s *Service) ensureTrafficStream() {
 	s.mu.Lock()
-	if s.streamCancel == nil || s.trafficCancel != nil {
+	if s.streamCancel == nil || s.trafficCancel != nil ||
+		(onAndroid() && (s.screenOff.Load() || (s.background.Load() && s.state.settings.Android.BatteryMode == model.AndroidBatteryPowerSaver))) {
 		s.mu.Unlock()
 		return
 	}
@@ -254,6 +255,8 @@ func (s *Service) stopLogStream() {
 // reconcileStreams adjusts active streams for foreground/background and
 // Android screen-off state.
 func (s *Service) reconcileStreams() {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
 	s.mu.Lock()
 	active := s.streamCancel != nil
 	level := s.state.settings.LogLevel
@@ -611,7 +614,10 @@ func missedHistorySlots(now, historyAt time.Time, carry time.Duration) (pad int,
 		return 0, carry
 	}
 	total := raw + carry
-	steps := int(total / time.Second)
+	steps := int((total + 500*time.Millisecond) / time.Second)
+	if steps < 2 {
+		return 0, total - time.Second
+	}
 	if steps >= trafficHistory {
 		return trafficHistory, 0
 	}
@@ -773,6 +779,12 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 			splitChanged = true
 		}
 	}
+	if t.Up == 0 {
+		s.state.innerUp = 0
+	}
+	if t.Down == 0 {
+		s.state.innerDown = 0
+	}
 	up, down := max(0, t.Up-s.state.innerUp), max(0, t.Down-s.state.innerDown) // chains count once (onConnections)
 	prevUp, prevDown := s.state.st.Up, s.state.st.Down
 	// /traffic is the authoritative 1Hz source for total speed: do not guess
@@ -786,20 +798,17 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 		}
 		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
 		s.state.pendingUpAt = time.Time{}
-		if !now.IsZero() && s.state.zeroUpAt.IsZero() {
+		if !now.IsZero() && (s.state.zeroUpAt.IsZero() || prevUp > 0) {
 			s.state.zeroUpAt = now
 		}
-	} else {
-		s.state.zeroUpAt = time.Time{}
-		if !s.state.pendingUpAt.IsZero() {
-			if s.state.st.ProxyUp == 0 && s.state.st.DirectUp == 0 &&
-				(now.IsZero() || elapsedSince(now, s.state.pendingUpAt) <= trafficStaleAfter) {
-				s.state.st.ProxyUp, s.state.st.DirectUp = s.state.pendingProxyUp, s.state.pendingDirectUp
-				splitChanged = s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0
-			}
-			s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
-			s.state.pendingUpAt = time.Time{}
+	} else if !s.state.pendingUpAt.IsZero() {
+		if s.state.st.ProxyUp == 0 && s.state.st.DirectUp == 0 &&
+			(now.IsZero() || elapsedSince(now, s.state.pendingUpAt) <= trafficStaleAfter) {
+			s.state.st.ProxyUp, s.state.st.DirectUp = s.state.pendingProxyUp, s.state.pendingDirectUp
+			splitChanged = s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0
 		}
+		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+		s.state.pendingUpAt = time.Time{}
 	}
 	if down == 0 {
 		if s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0 {
@@ -808,20 +817,17 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 		}
 		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
 		s.state.pendingDownAt = time.Time{}
-		if !now.IsZero() && s.state.zeroDownAt.IsZero() {
+		if !now.IsZero() && (s.state.zeroDownAt.IsZero() || prevDown > 0) {
 			s.state.zeroDownAt = now
 		}
-	} else {
-		s.state.zeroDownAt = time.Time{}
-		if !s.state.pendingDownAt.IsZero() {
-			if s.state.st.ProxyDown == 0 && s.state.st.DirectDown == 0 &&
-				(now.IsZero() || elapsedSince(now, s.state.pendingDownAt) <= trafficStaleAfter) {
-				s.state.st.ProxyDown, s.state.st.DirectDown = s.state.pendingProxyDown, s.state.pendingDirectDown
-				splitChanged = splitChanged || s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0
-			}
-			s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
-			s.state.pendingDownAt = time.Time{}
+	} else if !s.state.pendingDownAt.IsZero() {
+		if s.state.st.ProxyDown == 0 && s.state.st.DirectDown == 0 &&
+			(now.IsZero() || elapsedSince(now, s.state.pendingDownAt) <= trafficStaleAfter) {
+			s.state.st.ProxyDown, s.state.st.DirectDown = s.state.pendingProxyDown, s.state.pendingDirectDown
+			splitChanged = splitChanged || s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0
 		}
+		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+		s.state.pendingDownAt = time.Time{}
 	}
 	idle := up == 0 && down == 0 && prevUp == 0 && prevDown == 0 &&
 		!splitChanged &&
@@ -1003,14 +1009,26 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	// return leg (lanflow-mitm-up, docs/capture.md §9) is a connection of
 	// its own whose bytes the core counts once more in its totals and in
 	// /traffic: they are taken out, so each flow counts once.
-	var inUp, inDown, inTotUp, inTotDown int64
+	var inUp, inDown, postInUp, postInDown, inTotUp, inTotDown int64
 	var proxyUp, proxyDown, directUp, directDown int64
 	var postProxyUp, postProxyDown, postDirectUp, postDirectDown int64
 	activeCount := 0
 	for i, cn := range active {
+		isPostUp := s.state.zeroUpAt.IsZero() ||
+			(!prevConnAt.IsZero() && prevConnAt.After(s.state.zeroUpAt)) ||
+			(deltas[i].isNew && !cn.Start.IsZero() && cn.Start.After(s.state.zeroUpAt))
+		isPostDown := s.state.zeroDownAt.IsZero() ||
+			(!prevConnAt.IsZero() && prevConnAt.After(s.state.zeroDownAt)) ||
+			(deltas[i].isNew && !cn.Start.IsZero() && cn.Start.After(s.state.zeroDownAt))
 		if cn.IsInner() || cn.CaptureReturn {
 			if !deltas[i].longGap {
 				inUp, inDown = inUp+cn.UpSpeed, inDown+cn.DownSpeed
+				if isPostUp {
+					postInUp += cn.UpSpeed
+				}
+				if isPostDown {
+					postInDown += cn.DownSpeed
+				}
 			}
 			inTotUp, inTotDown = inTotUp+cn.Upload, inTotDown+cn.Download
 		} else if !deltas[i].longGap {
@@ -1018,12 +1036,6 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 			if cn.CaptureLeg && len(cn.CaptureReturnChains) > 0 {
 				chains = cn.CaptureReturnChains
 			}
-			isPostUp := s.state.zeroUpAt.IsZero() ||
-				(!prevConnAt.IsZero() && prevConnAt.After(s.state.zeroUpAt)) ||
-				(deltas[i].isNew && !cn.Start.IsZero() && cn.Start.After(s.state.zeroUpAt))
-			isPostDown := s.state.zeroDownAt.IsZero() ||
-				(!prevConnAt.IsZero() && prevConnAt.After(s.state.zeroDownAt)) ||
-				(deltas[i].isNew && !cn.Start.IsZero() && cn.Start.After(s.state.zeroDownAt))
 			switch {
 			case isDirectChain(chains):
 				directUp += cn.UpSpeed
@@ -1055,7 +1067,6 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 			s.state.innerClosedDown += cn.Download
 		}
 	}
-	s.state.innerUp, s.state.innerDown = inUp, inDown
 	prevConns, prevUp, prevDown, prevMem := s.state.st.Connections, s.state.st.TotalUp, s.state.st.TotalDown, s.state.st.Memory
 	prevPUp, prevPDown, prevDUp, prevDDown := s.state.st.ProxyUp, s.state.st.ProxyDown, s.state.st.DirectUp, s.state.st.DirectDown
 	prevTotUp, prevTotDown := s.state.st.Up, s.state.st.Down
@@ -1065,9 +1076,16 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	s.state.lastConnsAt = now
 	trafficFresh := s.trafficCancel != nil && !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
 	if trafficFresh {
+		s.state.innerUp, s.state.innerDown = postInUp, postInDown
+		if !s.state.zeroUpAt.IsZero() && s.state.st.Up > 0 && !prevConnAt.IsZero() && prevConnAt.After(s.state.zeroUpAt) {
+			s.state.zeroUpAt = time.Time{}
+		}
+		if !s.state.zeroDownAt.IsZero() && s.state.st.Down > 0 && !prevConnAt.IsZero() && prevConnAt.After(s.state.zeroDownAt) {
+			s.state.zeroDownAt = time.Time{}
+		}
 		// Keep authoritative zero /traffic directions cleared even when a
-		// lagging /connections snapshot still reports pre-idle bytes, while
-		// staging only measurements proven to belong to the post-idle period.
+		// lagging /connections snapshot still reports pre-idle bytes, and
+		// exclude pre-idle crossing windows even after /traffic resumes.
 		if s.state.st.Up == 0 {
 			if postProxyUp != 0 || postDirectUp != 0 {
 				s.state.pendingProxyUp, s.state.pendingDirectUp = postProxyUp, postDirectUp
@@ -1080,6 +1098,7 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 		} else {
 			s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
 			s.state.pendingUpAt = time.Time{}
+			proxyUp, directUp = postProxyUp, postDirectUp
 		}
 		if s.state.st.Down == 0 {
 			if postProxyDown != 0 || postDirectDown != 0 {
@@ -1093,10 +1112,12 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 		} else {
 			s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
 			s.state.pendingDownAt = time.Time{}
+			proxyDown, directDown = postProxyDown, postDirectDown
 		}
 	} else {
 		// Fallback to connection-derived totals when /traffic is stopped,
 		// stalled/reconnecting, or has not yet delivered its first sample.
+		s.state.innerUp, s.state.innerDown = inUp, inDown
 		s.state.st.Up = proxyUp + directUp
 		s.state.st.Down = proxyDown + directDown
 		s.clearPendingSplitsLocked()
