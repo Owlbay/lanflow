@@ -116,6 +116,8 @@ func (s *Service) startConnStream() {
 	prev := s.connsDone
 	ctx, cancel := context.WithCancel(s.streamCtx)
 	done := make(chan struct{})
+	s.connsGen++
+	gen := s.connsGen
 	s.connsCancel, s.connsDone = cancel, done
 	s.streamWG.Add(1)
 	s.mu.Unlock()
@@ -129,7 +131,7 @@ func (s *Service) startConnStream() {
 		if ctx.Err() != nil {
 			return
 		}
-		_ = s.d.ctrl.StreamConnections(ctx, interval, s.onConnections)
+		_ = s.d.ctrl.StreamConnections(ctx, interval, func(c controller.Connections) { s.onConnectionsFor(gen, c) })
 	}()
 }
 
@@ -137,6 +139,7 @@ func (s *Service) stopConnStream() {
 	s.mu.Lock()
 	cancel := s.connsCancel
 	s.connsCancel = nil
+	s.connsGen++
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -457,10 +460,13 @@ func (s *Service) stopStreams() {
 	s.streamCancel, s.trafficCancel, s.logsCancel, s.connsCancel = nil, nil, nil, nil
 	s.streamCtx, s.trafficDone, s.logsDone, s.connsDone = nil, nil, nil, nil
 	s.trafficGen++
+	s.connsGen++
 	s.state.lastTrafficAt = time.Time{}
 	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
 	s.state.histSeq = 0
+	s.state.lastHistPad = 0
+	s.state.histAt = nil
 	s.clearPendingSplitsLocked()
 	s.mu.Unlock()
 	s.androidLogDim.Store(false)
@@ -564,31 +570,102 @@ func elapsedSince(now, prev time.Time) time.Duration {
 	return maxElapsed(now.Sub(prev), now.Round(0).Sub(prev.Round(0)))
 }
 
-// padTrafficGapLocked fills missed 1-second slots with zeros and advances
-// historyAt on an anchored 1-second grid so fractional remainders do not
-// accumulate and let stale samples outlive the 60-second window.
+const historyWindow = trafficHistory * time.Second
+
+func appendTimeRing(h []time.Time, v time.Time, n int) []time.Time {
+	if len(h) == n {
+		copy(h, h[1:])
+		h[n-1] = v
+		return h
+	}
+	h = append(h, v)
+	if len(h) > n {
+		copy(h, h[len(h)-n:])
+		h = h[:n]
+	}
+	return h
+}
+
+// padTrafficGapLocked inserts zero slots only for genuinely missed seconds
+// (elapsed >= 2s), keeping normal 1Hz timer jitter (e.g. 999ms / 1001ms) free
+// of false dips. Per-sample timestamps in histAt enforce exact 60s expiry.
 func (s *Service) padTrafficGapLocked(now time.Time) {
 	if s.state.historyAt.IsZero() {
-		s.state.historyAt = now
 		return
 	}
 	steps := int(elapsedSince(now, s.state.historyAt) / time.Second)
-	if steps < 1 {
+	if steps < 2 {
 		return
 	}
-	if steps >= trafficHistory {
-		for range trafficHistory {
-			s.state.up = appendRing(s.state.up, 0, trafficHistory)
-			s.state.down = appendRing(s.state.down, 0, trafficHistory)
-		}
-		s.state.historyAt = now
-		return
-	}
-	for range steps - 1 {
+	pad := min(steps-1, trafficHistory)
+	for range pad {
 		s.state.up = appendRing(s.state.up, 0, trafficHistory)
 		s.state.down = appendRing(s.state.down, 0, trafficHistory)
+		s.state.histAt = appendTimeRing(s.state.histAt, time.Time{}, trafficHistory)
 	}
-	s.state.historyAt = s.state.historyAt.Add(time.Duration(steps) * time.Second)
+}
+
+// expireHistoryLocked zeroes any ring slot whose sample timestamp is at least
+// 60 elapsed seconds old, bumping histSeq and returning true if any non-zero
+// value was expired.
+func (s *Service) expireHistoryLocked(now time.Time) bool {
+	if now.IsZero() {
+		return false
+	}
+	expired := false
+	n := min(len(s.state.histAt), len(s.state.up), len(s.state.down))
+	for i := range n {
+		at := s.state.histAt[i]
+		if !at.IsZero() && elapsedSince(now, at) >= historyWindow {
+			if s.state.up[i] != 0 || s.state.down[i] != 0 {
+				s.state.up[i] = 0
+				s.state.down[i] = 0
+				expired = true
+			}
+			s.state.histAt[i] = time.Time{}
+		}
+	}
+	if expired {
+		s.state.histSeq++
+	}
+	return expired
+}
+
+func (s *Service) copyExpiredHistoryLocked(now time.Time) (up, down []int64) {
+	gap := 0
+	if !now.IsZero() && !s.state.historyAt.IsZero() {
+		gap = int(elapsedSince(now, s.state.historyAt)/time.Second) - 1
+	}
+	if gap < 0 {
+		gap = 0
+	}
+	up = padHistoryCopy(s.state.up, gap)
+	down = padHistoryCopy(s.state.down, gap)
+	if !now.IsZero() && len(s.state.histAt) > 0 && gap < trafficHistory {
+		histAt := padTimeHistoryCopy(s.state.histAt, gap)
+		n := min(len(histAt), len(up), len(down))
+		for i := range n {
+			if !histAt[i].IsZero() && elapsedSince(now, histAt[i]) >= historyWindow {
+				up[i] = 0
+				down[i] = 0
+			}
+		}
+	}
+	return up, down
+}
+
+func padTimeHistoryCopy(src []time.Time, gap int) []time.Time {
+	if gap < 1 || len(src) == 0 {
+		return slices.Clone(src)
+	}
+	if gap >= trafficHistory {
+		return make([]time.Time, trafficHistory)
+	}
+	out := slices.Clone(src)
+	for range gap {
+		out = appendTimeRing(out, time.Time{}, trafficHistory)
+	}
+	return out
 }
 
 func padHistoryCopy(src []int64, gap int) []int64 {
@@ -671,9 +748,15 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 	if !now.IsZero() {
 		s.padTrafficGapLocked(now)
 		s.state.lastTrafficAt = now
+		s.state.historyAt = now
+		s.state.lastHistPad = 0
 	}
 	s.state.up = appendRing(s.state.up, up, trafficHistory)
 	s.state.down = appendRing(s.state.down, down, trafficHistory)
+	s.state.histAt = appendTimeRing(s.state.histAt, now, trafficHistory)
+	if !now.IsZero() {
+		s.expireHistoryLocked(now)
+	}
 	if !idle {
 		s.state.histSeq++
 	}
@@ -756,11 +839,73 @@ func (s *Service) resetConnTracker() {
 }
 
 func (s *Service) onConnections(c controller.Connections) {
+	s.applyConnections(0, false, c)
+}
+
+func (s *Service) onConnectionsFor(gen uint64, c controller.Connections) {
+	s.applyConnections(gen, true, c)
+}
+
+func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Connections) {
 	now := s.d.now()
+	if checkGen {
+		s.mu.RLock()
+		stale := s.connsGen != gen
+		s.mu.RUnlock()
+		if stale {
+			return
+		}
+	}
 	s.connTrackMu.Lock()
+	if checkGen {
+		s.mu.RLock()
+		stale := s.connsGen != gen
+		s.mu.RUnlock()
+		if stale {
+			s.connTrackMu.Unlock()
+			return
+		}
+	}
 	active, closed, deltas := s.state.tracker.updateWithDeltas(c, now)
 	s.connTrackMu.Unlock()
 	s.mu.Lock()
+	if checkGen && s.connsGen != gen {
+		if s.streamCancel == nil {
+			s.mu.Unlock()
+			return
+		}
+		// Stream was canceled right after updateWithDeltas consumed deltas:
+		// preserve closed/totals/stats accounting without publishing stale
+		// live speeds or updating lastConnsAt.
+		var inTotUp, inTotDown int64
+		activeCount := 0
+		for _, cn := range active {
+			if cn.IsInner() || cn.CaptureReturn {
+				inTotUp += cn.Upload
+				inTotDown += cn.Download
+			}
+			if !cn.CaptureReturn {
+				activeCount++
+			}
+		}
+		for i := len(closed) - 1; i >= 0; i-- {
+			s.state.closed.Push(closed[i])
+		}
+		for _, cn := range closed {
+			if cn.IsInner() || cn.CaptureReturn {
+				s.state.innerClosedUp += cn.Upload
+				s.state.innerClosedDown += cn.Download
+			}
+		}
+		s.state.st.Connections = activeCount
+		s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
+		s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
+		s.mu.Unlock()
+		if changed := s.stats.recordDeltas(active, deltas, now); s.stats.shouldEmit(changed, now) {
+			s.emitUI(TopicStats)
+		}
+		return
+	}
 	hadConns := len(s.state.conns) > 0
 	s.setConnsLocked(active)
 	for i := len(closed) - 1; i >= 0; i-- { // closed is newest first
@@ -853,7 +998,22 @@ func (s *Service) onConnections(c controller.Connections) {
 	if c.Memory > 0 {
 		s.state.st.Memory = c.Memory
 	}
+	histExpired := s.expireHistoryLocked(now)
+	histAdvanced := false
+	histPad := 0
+	if !now.IsZero() && !s.state.historyAt.IsZero() {
+		if raw := int(elapsedSince(now, s.state.historyAt)/time.Second) - 1; raw > 0 {
+			histPad = min(raw, trafficHistory)
+		}
+	}
+	if histExpired {
+		s.state.lastHistPad = histPad
+	} else if (!allZeroInt64(s.state.up) || !allZeroInt64(s.state.down)) && histPad != s.state.lastHistPad {
+		s.state.lastHistPad = histPad
+		histAdvanced = true
+	}
 	liveSpeedChanged := s.state.st.Up != prevTotUp || s.state.st.Down != prevTotDown
+	trafficChanged := liveSpeedChanged || histExpired || histAdvanced
 	metricsChanged := s.state.st.Connections != prevConns ||
 		s.state.st.TotalUp != prevUp || s.state.st.TotalDown != prevDown ||
 		s.state.st.ProxyUp != prevPUp || s.state.st.ProxyDown != prevPDown ||
@@ -862,8 +1022,10 @@ func (s *Service) onConnections(c controller.Connections) {
 		s.state.st.Memory != prevMem
 	s.mu.Unlock()
 	switch {
-	case metricsChanged && liveSpeedChanged:
+	case metricsChanged && trafficChanged:
 		s.emitUI(TopicConns, TopicMetrics, TopicTraffic)
+	case trafficChanged:
+		s.emitUI(TopicConns, TopicTraffic)
 	case metricsChanged:
 		s.emitUI(TopicConns, TopicMetrics)
 	default:

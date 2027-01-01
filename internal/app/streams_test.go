@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -581,5 +582,103 @@ func TestTrafficHistoryPreservesFractionalElapsedGaps(t *testing.T) {
 		if v != 0 {
 			t.Fatalf("initial burst survived past 60s window at index %d: %v", i, down)
 		}
+	}
+}
+
+func TestTrafficHistoryJitterNoFalseZeros(t *testing.T) {
+	h := newHarness(t, nil)
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+
+	offsets := []time.Duration{
+		0,
+		999 * time.Millisecond,
+		2001 * time.Millisecond,
+		2999 * time.Millisecond,
+		4001 * time.Millisecond,
+	}
+	for _, off := range offsets {
+		now = base.Add(off)
+		h.s.onTraffic(controller.Traffic{Down: 1000})
+	}
+	_, down := h.s.TrafficHistory()
+	want := []int64{1000, 1000, 1000, 1000, 1000}
+	if !slices.Equal(down, want) {
+		t.Fatalf("jittered 1Hz samples = %v, want %v", down, want)
+	}
+}
+
+func TestLateConnectionsCallbackRejectedAfterStop(t *testing.T) {
+	h := newHarness(t, nil)
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+	h.s.mu.Lock()
+	h.s.connsGen = 1
+	oldGen := h.s.connsGen
+	h.s.mu.Unlock()
+
+	h.s.stopConnStream()
+	h.s.onConnectionsFor(oldGen, controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "late", Download: 300000, Start: base.Add(-time.Second), Chains: []string{"DIRECT"}},
+		},
+	})
+	st := h.s.Status()
+	h.s.mu.RLock()
+	lastConns := h.s.state.lastConnsAt
+	h.s.mu.RUnlock()
+	if st.Down != 0 || st.DirectDown != 0 || !lastConns.IsZero() {
+		t.Fatalf("late connections callback mutated stopped state: down=%d directDown=%d lastConnsAt=%v", st.Down, st.DirectDown, lastConns)
+	}
+}
+
+func TestConnectionsEmitsTopicTrafficWhenHistoryExpires(t *testing.T) {
+	h := newHarness(t, nil)
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+
+	// Record a burst at t=0, then let /traffic stop while /connections runs steady at 0.
+	h.s.onTraffic(controller.Traffic{Down: 5000})
+	h.s.onConnections(controller.Connections{})
+	waitEmitterIdle(t, h.s.em)
+
+	var sawTraffic atomic.Bool
+	off := h.s.OnChange(func(tp Topic) {
+		if tp == TopicTraffic {
+			sawTraffic.Store(true)
+		}
+	})
+	defer off()
+
+	now = base.Add(3 * time.Second)
+	h.s.onConnections(controller.Connections{})
+	waitEmitterIdle(t, h.s.em)
+	if !sawTraffic.Load() {
+		t.Fatal("expected TopicTraffic emission as missing history slots advanced")
+	}
+
+	sawTraffic.Store(false)
+	now = base.Add(61 * time.Second)
+	h.s.onConnections(controller.Connections{})
+	waitEmitterIdle(t, h.s.em)
+	if !sawTraffic.Load() {
+		t.Fatal("expected TopicTraffic emission when stalled history sample expired past 60s")
+	}
+	_, down := h.s.TrafficHistory()
+	for i, v := range down {
+		if v != 0 {
+			t.Fatalf("expected expired history to be zero at %d: %v", i, down)
+		}
+	}
+
+	sawTraffic.Store(false)
+	now = base.Add(63 * time.Second)
+	h.s.onConnections(controller.Connections{})
+	waitEmitterIdle(t, h.s.em)
+	if sawTraffic.Load() {
+		t.Fatal("unexpected TopicTraffic emission after history was already all zeros")
 	}
 }

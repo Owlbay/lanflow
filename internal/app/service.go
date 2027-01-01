@@ -102,6 +102,7 @@ type Service struct {
 	logsDone      chan struct{} // closed when the current log stream returned
 	connsCancel   context.CancelFunc
 	connsDone     chan struct{} // closed when the current connections stream returned
+	connsGen      uint64        // bumped on connection stream start/stop to drop late callbacks
 	streamWG      sync.WaitGroup
 	refreshWake   chan struct{} // wakes refreshLoop immediately on foreground/screen-on
 	watchWake     chan struct{} // wakes watchSystem immediately on foreground
@@ -226,6 +227,7 @@ type state struct {
 	st       model.Status
 	settings model.Settings
 	up, down []int64
+	histAt   []time.Time // arrival timestamps aligned 1:1 with up/down for exact 60s expiry
 
 	proxies     model.ProxySnapshot
 	rawProxy    map[string]controller.Proxy
@@ -264,6 +266,7 @@ type state struct {
 	lastConnsAt                    time.Time // tracks live /connections snapshot freshness (cleared on stop)
 	historyAt                      time.Time // anchored timestamp of newest slot in up/down history rings
 	histSeq                        uint64    // bumped whenever non-idle up/down history rings advance
+	lastHistPad                    int       // last emitted missing-slot shift count for TrafficHistory cache invalidation
 	// Post-idle split rates observed by /connections while /traffic was fresh at 0;
 	// restored on the next positive /traffic tick or discarded on the next 0 tick.
 	pendingProxyUp, pendingDirectUp     int64
@@ -1375,14 +1378,7 @@ func (s *Service) TrafficHistory() (up, down []int64) {
 	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	gap := 0
-	if !now.IsZero() && !s.state.historyAt.IsZero() {
-		gap = int(elapsedSince(now, s.state.historyAt)/time.Second) - 1
-	}
-	if gap < 0 {
-		gap = 0
-	}
-	return padHistoryCopy(s.state.up, gap), padHistoryCopy(s.state.down, gap)
+	return s.copyExpiredHistoryLocked(now)
 }
 
 func (s *Service) Proxies() model.ProxySnapshot {

@@ -1163,3 +1163,77 @@ func TestAndroidNotificationHistoryAndIdleNonBlocking(t *testing.T) {
 		t.Fatalf("nonzero /traffic dropped after unchanged idle frames: %+v", gotWake)
 	}
 }
+
+func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	h := newHarness(t, nil)
+	var now atomic.Value
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now.Store(base)
+	h.s.d.now = func() time.Time { return now.Load().(time.Time) }
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.st.Mode = model.ModeRule
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryBalanced
+	h.s.state.settings.Android.NotifySpeed = true
+	h.s.trafficCancel = func() {}
+	h.s.mu.Unlock()
+
+	waitNotif := func(want int) tunnel.NotificationStats {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			ah.mu.Lock()
+			n := len(ah.notifs)
+			var last tunnel.NotificationStats
+			if n > 0 {
+				last = ah.notifs[n-1]
+			}
+			ah.mu.Unlock()
+			if n >= want {
+				return last
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ah.mu.Unlock()
+		t.Fatalf("got %d notifications, want >= %d", n, want)
+		return tunnel.NotificationStats{}
+	}
+
+	// /traffic reports burst first with zero splits.
+	h.s.onTraffic(controller.Traffic{Down: 300000})
+	first := waitNotif(1)
+	if first.Down != 300000 || first.DirectDown != 0 {
+		t.Fatalf("unexpected initial notification: %+v", first)
+	}
+
+	// 30ms later (tight phase offset < 150ms), /connections supplies direct attribution -> splitEdge lets it through.
+	now.Store(base.Add(30 * time.Millisecond))
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 93750, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
+	second := waitNotif(2)
+	if second.Down != 300000 || second.DirectDown != 93750 {
+		t.Fatalf("newly measured split rate dropped by throttle: %+v", second)
+	}
+
+	// 30s later, /traffic is fresh (1000 B/s) while /connections stalled ->
+	// split rates expire independently without discarding the fresh total.
+	now.Store(base.Add(30 * time.Second))
+	h.s.onTraffic(controller.Traffic{Down: 1000})
+	third := waitNotif(3)
+	if third.Down != 1000 || third.DirectDown != 0 || third.ProxyDown != 0 {
+		t.Fatalf("stale split rates kept alongside fresh /traffic total: %+v", third)
+	}
+}
