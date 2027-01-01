@@ -182,6 +182,8 @@ func (s *Service) pushAndroidNotification(force bool) {
 		showSpeed: set.NotifySpeed,
 	}
 	totUp, totDown := st.Up, st.Down
+	proxyUp, proxyDown := st.ProxyUp, st.ProxyDown
+	directUp, directDown := st.DirectUp, st.DirectDown
 	if set.NotifySpeed {
 		// Expire old history samples across pauses / screen-off gaps using
 		// historyAt (preserved across temporary stream cancellations) without
@@ -195,15 +197,34 @@ func (s *Service) pushAndroidNotification(force bool) {
 		}
 		upHist = padHistoryCopy(s.state.up, gap)
 		downHist = padHistoryCopy(s.state.down, gap)
+		// If real streams have produced timestamps before, expire stale cached
+		// speeds when neither /traffic nor /connections is fresh (e.g. resuming
+		// after a long pause before the first fresh frame arrives).
+		connStaleAfter := trafficStaleAfter
+		if set.BatteryMode == model.AndroidBatteryPowerSaver {
+			if s.background.Load() {
+				connStaleAfter = 10 * time.Second
+			} else {
+				connStaleAfter = 4 * time.Second
+			}
+		}
+		sawStream := !s.state.lastTrafficAt.IsZero() || !s.state.historyAt.IsZero() || !s.state.lastConnsAt.IsZero()
+		trafficFresh := !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
+		connsFresh := !s.state.lastConnsAt.IsZero() && elapsedSince(now, s.state.lastConnsAt) <= connStaleAfter
+		if sawStream && !trafficFresh && !connsFresh {
+			totUp, totDown = 0, 0
+			proxyUp, proxyDown = 0, 0
+			directUp, directDown = 0, 0
+		}
 		key.up = totUp
 		key.down = totDown
-		key.proxyUp = st.ProxyUp
-		key.proxyDown = st.ProxyDown
-		key.directUp = st.DirectUp
-		key.directDown = st.DirectDown
-		key.hasSpeed = totUp > 0 || totDown > 0 || st.ProxyUp > 0 || st.ProxyDown > 0 || st.DirectUp > 0 || st.DirectDown > 0
-		key.histSeq = s.state.histSeq
-		if !allZeroInt64(s.state.up) || !allZeroInt64(s.state.down) {
+		key.proxyUp = proxyUp
+		key.proxyDown = proxyDown
+		key.directUp = directUp
+		key.directDown = directDown
+		key.hasSpeed = totUp > 0 || totDown > 0 || proxyUp > 0 || proxyDown > 0 || directUp > 0 || directDown > 0
+		if !allZeroInt64(upHist) || !allZeroInt64(downHist) {
+			key.histSeq = s.state.histSeq
 			key.histPad = min(gap, trafficHistory)
 		}
 	}
@@ -252,10 +273,10 @@ func (s *Service) pushAndroidNotification(force bool) {
 		ShowSpeed:   set.NotifySpeed,
 		Up:          totUp,
 		Down:        totDown,
-		ProxyUp:     st.ProxyUp,
-		ProxyDown:   st.ProxyDown,
-		DirectUp:    st.DirectUp,
-		DirectDown:  st.DirectDown,
+		ProxyUp:     proxyUp,
+		ProxyDown:   proxyDown,
+		DirectUp:    directUp,
+		DirectDown:  directDown,
 		UpHistory:   upHist,
 		DownHistory: downHist,
 	}

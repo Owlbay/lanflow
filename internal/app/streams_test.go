@@ -457,12 +457,129 @@ func TestConnTrackerSubSecondWindowFloorAndTrafficZeroSync(t *testing.T) {
 }
 
 func TestElapsedSinceIncludesWallClockSuspend(t *testing.T) {
-	// Simulate monotonic clock lagging behind wall clock (as during Android deep suspend).
-	base := time.Now()
-	afterSuspend := base.Add(1 * time.Second).Round(0).Add(45 * time.Second)
-	// Give both timestamps monotonic reading difference of 0 while wall differs by 46s?
-	// Round(0) strips monotonic, so elapsedSince sees full wall duration of 46s.
-	if got := elapsedSince(afterSuspend, base); got < 45*time.Second || got > 47*time.Second {
-		t.Fatalf("elapsedSince = %v, want ~46s", got)
+	for _, tc := range []struct {
+		name       string
+		mono, wall time.Duration
+		want       time.Duration
+	}{
+		{name: "deep suspend wall ahead", mono: time.Second, wall: 46 * time.Second, want: 46 * time.Second},
+		{name: "normal forward tick", mono: time.Second, wall: time.Second, want: time.Second},
+		{name: "backward wall clock jump", mono: 5 * time.Second, wall: -30 * time.Second, want: 5 * time.Second},
+		{name: "both negative", mono: -time.Second, wall: -2 * time.Second, want: 0},
+	} {
+		if got := maxElapsed(tc.mono, tc.wall); got != tc.want {
+			t.Errorf("%s: maxElapsed(%v, %v) = %v, want %v", tc.name, tc.mono, tc.wall, got, tc.want)
+		}
+	}
+	if got := elapsedSince(time.Now(), time.Time{}); got != 0 {
+		t.Fatalf("elapsedSince with zero prev = %v, want 0", got)
+	}
+}
+
+func TestPostIdleSplitRatePreservedOnNextPositiveTraffic(t *testing.T) {
+	h := newHarness(t, nil)
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.st.Mode = model.ModeRule
+	h.s.trafficCancel = func() {}
+	h.s.mu.Unlock()
+
+	// Idle /traffic establishes zero total.
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+
+	// Fresh direct download starts after idle: /connections observes 5000 B/s
+	// before the next /traffic tick arrives.
+	now = base.Add(500 * time.Millisecond)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 5000, Start: base.Add(100 * time.Millisecond), Chains: []string{"DIRECT"}},
+		},
+	})
+	st := h.s.Status()
+	if st.Down != 0 || st.DirectDown != 0 || st.ProxyDown != 0 {
+		t.Fatalf("fresh zero /traffic should remain 0 before positive tick: %+v", st)
+	}
+
+	// Following positive /traffic tick restores the staged direct split rate.
+	now = base.Add(time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 5000})
+	st = h.s.Status()
+	if st.Down != 5000 || st.DirectDown != 5000 || st.ProxyDown != 0 {
+		t.Fatalf("expected DirectDown=5000 on positive /traffic tick, got %+v", st)
+	}
+
+	// When a lagging snapshot arrives after zero /traffic and the next /traffic
+	// is still zero, pending split rates are discarded and never resurrected.
+	now = base.Add(2 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	now = base.Add(2500 * time.Millisecond)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 10000, Start: base.Add(100 * time.Millisecond), Chains: []string{"DIRECT"}},
+		},
+	})
+	now = base.Add(3 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	now = base.Add(4 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 5000})
+	st = h.s.Status()
+	if st.DirectDown != 0 || st.ProxyDown != 0 {
+		t.Fatalf("stale pre-idle split rate resurrected after zero /traffic: %+v", st)
+	}
+}
+
+func TestLateTrafficCallbackRejectedAfterRestart(t *testing.T) {
+	h := newHarness(t, nil)
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+	h.s.mu.Lock()
+	h.s.streamCtx, h.s.streamCancel = context.WithCancel(h.s.rootCtx)
+	h.s.trafficGen = 1
+	oldGen := h.s.trafficGen
+	h.s.mu.Unlock()
+	t.Cleanup(h.s.stopStreams)
+
+	// Simulate restartTrafficStream clearing lastTrafficAt and bumping generation.
+	h.s.restartTrafficStream()
+
+	// Late callback from old stream generation must be ignored.
+	h.s.onTrafficFor(oldGen, controller.Traffic{Up: 1000, Down: 9000})
+	st := h.s.Status()
+	h.s.mu.RLock()
+	lastAt := h.s.state.lastTrafficAt
+	h.s.mu.RUnlock()
+	if st.Up != 0 || st.Down != 0 || !lastAt.IsZero() {
+		t.Fatalf("late callback mutated restarted stream state: up=%d down=%d lastTrafficAt=%v", st.Up, st.Down, lastAt)
+	}
+}
+
+func TestTrafficHistoryPreservesFractionalElapsedGaps(t *testing.T) {
+	h := newHarness(t, nil)
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+
+	// Seed burst at t=0.
+	h.s.onTraffic(controller.Traffic{Down: 8192})
+
+	// Five 10.9s gaps (54.5s total).
+	for range 5 {
+		now = now.Add(10900 * time.Millisecond)
+		h.s.onTraffic(controller.Traffic{Down: 0})
+	}
+	// Nine ordinary 1s ticks bring total elapsed time to 63.5s (>60s).
+	for range 9 {
+		now = now.Add(time.Second)
+		h.s.onTraffic(controller.Traffic{Down: 0})
+	}
+	_, down := h.s.TrafficHistory()
+	for i, v := range down {
+		if v != 0 {
+			t.Fatalf("initial burst survived past 60s window at index %d: %v", i, down)
+		}
 	}
 }

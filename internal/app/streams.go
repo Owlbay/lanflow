@@ -152,6 +152,8 @@ func (s *Service) ensureTrafficStream() {
 	prev := s.trafficDone
 	ctx, cancel := context.WithCancel(s.streamCtx)
 	done := make(chan struct{})
+	s.trafficGen++
+	gen := s.trafficGen
 	s.trafficCancel, s.trafficDone = cancel, done
 	s.streamWG.Add(1)
 	s.mu.Unlock()
@@ -164,7 +166,7 @@ func (s *Service) ensureTrafficStream() {
 		if ctx.Err() != nil {
 			return
 		}
-		_ = s.d.ctrl.StreamTraffic(ctx, s.onTraffic)
+		_ = s.d.ctrl.StreamTraffic(ctx, func(t controller.Traffic) { s.onTrafficFor(gen, t) })
 	}()
 }
 
@@ -172,6 +174,7 @@ func (s *Service) stopTrafficStream() {
 	s.mu.Lock()
 	cancel := s.trafficCancel
 	s.trafficCancel = nil
+	s.trafficGen++
 	s.state.lastTrafficAt = time.Time{}
 	s.mu.Unlock()
 	if cancel != nil {
@@ -188,6 +191,8 @@ func (s *Service) restartTrafficStream() {
 	if s.trafficCancel != nil {
 		s.trafficCancel()
 	}
+	s.trafficGen++
+	gen := s.trafficGen
 	s.state.lastTrafficAt = time.Time{}
 	prev := s.trafficDone
 	ctx, cancel := context.WithCancel(s.streamCtx)
@@ -204,7 +209,7 @@ func (s *Service) restartTrafficStream() {
 		if ctx.Err() != nil {
 			return
 		}
-		_ = s.d.ctrl.StreamTraffic(ctx, s.onTraffic)
+		_ = s.d.ctrl.StreamTraffic(ctx, func(t controller.Traffic) { s.onTrafficFor(gen, t) })
 	}()
 }
 
@@ -277,6 +282,13 @@ func (s *Service) reconcileStreams() {
 	}
 	if bg && screenOff {
 		s.stopConnStream()
+		s.mu.Lock()
+		s.state.st.Up, s.state.st.Down = 0, 0
+		s.state.st.ProxyUp, s.state.st.ProxyDown = 0, 0
+		s.state.st.DirectUp, s.state.st.DirectDown = 0, 0
+		s.state.lastConnsAt = time.Time{}
+		s.clearPendingSplitsLocked()
+		s.mu.Unlock()
 		s.throttleAndroidCoreLogs(true, level)
 	} else {
 		s.throttleAndroidCoreLogs(false, level)
@@ -444,9 +456,12 @@ func (s *Service) stopStreams() {
 	connCancel := s.connsCancel
 	s.streamCancel, s.trafficCancel, s.logsCancel, s.connsCancel = nil, nil, nil, nil
 	s.streamCtx, s.trafficDone, s.logsDone, s.connsDone = nil, nil, nil, nil
+	s.trafficGen++
 	s.state.lastTrafficAt = time.Time{}
+	s.state.lastConnsAt = time.Time{}
 	s.state.historyAt = time.Time{}
 	s.state.histSeq = 0
+	s.clearPendingSplitsLocked()
 	s.mu.Unlock()
 	s.androidLogDim.Store(false)
 	if trafficCancel != nil {
@@ -522,15 +537,16 @@ func (s *Service) refreshLoop(ctx context.Context) {
 
 const trafficStaleAfter = 3 * time.Second
 
-// elapsedSince returns elapsed time including OS suspend (which Go's monotonic
+func (s *Service) clearPendingSplitsLocked() {
+	s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+	s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+	s.state.pendingUpAt, s.state.pendingDownAt = time.Time{}, time.Time{}
+}
+
+// maxElapsed returns elapsed time including OS suspend (which Go's monotonic
 // clock excludes on Android/Darwin), falling back to monotonic time if the
 // wall clock jumped backward.
-func elapsedSince(now, prev time.Time) time.Duration {
-	if prev.IsZero() {
-		return 0
-	}
-	mono := now.Sub(prev)
-	wall := now.Round(0).Sub(prev.Round(0))
+func maxElapsed(mono, wall time.Duration) time.Duration {
 	if wall > mono {
 		return wall
 	}
@@ -540,21 +556,39 @@ func elapsedSince(now, prev time.Time) time.Duration {
 	return mono
 }
 
-// padTrafficGapLocked fills missed 1-second slots with zeros so the 60-slot
-// history ring always reflects at most 60 elapsed seconds across pauses,
-// screen-off intervals, or WebSocket reconnects.
+// elapsedSince returns elapsed time between now and prev using maxElapsed.
+func elapsedSince(now, prev time.Time) time.Duration {
+	if prev.IsZero() {
+		return 0
+	}
+	return maxElapsed(now.Sub(prev), now.Round(0).Sub(prev.Round(0)))
+}
+
+// padTrafficGapLocked fills missed 1-second slots with zeros and advances
+// historyAt on an anchored 1-second grid so fractional remainders do not
+// accumulate and let stale samples outlive the 60-second window.
 func (s *Service) padTrafficGapLocked(now time.Time) {
 	if s.state.historyAt.IsZero() {
+		s.state.historyAt = now
 		return
 	}
-	gap := int(elapsedSince(now, s.state.historyAt)/time.Second) - 1
-	if gap < 1 {
+	steps := int(elapsedSince(now, s.state.historyAt) / time.Second)
+	if steps < 1 {
 		return
 	}
-	for range min(gap, trafficHistory) {
+	if steps >= trafficHistory {
+		for range trafficHistory {
+			s.state.up = appendRing(s.state.up, 0, trafficHistory)
+			s.state.down = appendRing(s.state.down, 0, trafficHistory)
+		}
+		s.state.historyAt = now
+		return
+	}
+	for range steps - 1 {
 		s.state.up = appendRing(s.state.up, 0, trafficHistory)
 		s.state.down = appendRing(s.state.down, 0, trafficHistory)
 	}
+	s.state.historyAt = s.state.historyAt.Add(time.Duration(steps) * time.Second)
 }
 
 func padHistoryCopy(src []int64, gap int) []int64 {
@@ -572,27 +606,64 @@ func padHistoryCopy(src []int64, gap int) []int64 {
 }
 
 func (s *Service) onTraffic(t controller.Traffic) {
+	s.applyTraffic(0, false, t)
+}
+
+func (s *Service) onTrafficFor(gen uint64, t controller.Traffic) {
+	s.applyTraffic(gen, true, t)
+}
+
+func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) {
 	var now time.Time
 	if s.d.now != nil {
 		now = s.d.now()
 	}
 	s.mu.Lock()
+	if checkGen && s.trafficGen != gen {
+		s.mu.Unlock()
+		return
+	}
 	up, down := max(0, t.Up-s.state.innerUp), max(0, t.Down-s.state.innerDown) // chains count once (onConnections)
 	prevUp, prevDown := s.state.st.Up, s.state.st.Down
-	splitZeroed := false
+	splitChanged := false
 	// /traffic is the authoritative 1Hz source for total speed: do not guess
 	// non-zero proxy/direct attribution, only zero stale split rates when the
-	// corresponding total direction actually drops to 0.
-	if up == 0 && (s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0) {
-		s.state.st.ProxyUp, s.state.st.DirectUp = 0, 0
-		splitZeroed = true
+	// corresponding total direction actually drops to 0, or apply fresh
+	// post-idle /connections split rates once that direction turns positive.
+	if up == 0 {
+		if s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0 {
+			s.state.st.ProxyUp, s.state.st.DirectUp = 0, 0
+			splitChanged = true
+		}
+		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+		s.state.pendingUpAt = time.Time{}
+	} else if !s.state.pendingUpAt.IsZero() {
+		if s.state.st.ProxyUp == 0 && s.state.st.DirectUp == 0 &&
+			(now.IsZero() || elapsedSince(now, s.state.pendingUpAt) <= trafficStaleAfter) {
+			s.state.st.ProxyUp, s.state.st.DirectUp = s.state.pendingProxyUp, s.state.pendingDirectUp
+			splitChanged = s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0
+		}
+		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+		s.state.pendingUpAt = time.Time{}
 	}
-	if down == 0 && (s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0) {
-		s.state.st.ProxyDown, s.state.st.DirectDown = 0, 0
-		splitZeroed = true
+	if down == 0 {
+		if s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0 {
+			s.state.st.ProxyDown, s.state.st.DirectDown = 0, 0
+			splitChanged = true
+		}
+		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+		s.state.pendingDownAt = time.Time{}
+	} else if !s.state.pendingDownAt.IsZero() {
+		if s.state.st.ProxyDown == 0 && s.state.st.DirectDown == 0 &&
+			(now.IsZero() || elapsedSince(now, s.state.pendingDownAt) <= trafficStaleAfter) {
+			s.state.st.ProxyDown, s.state.st.DirectDown = s.state.pendingProxyDown, s.state.pendingDirectDown
+			splitChanged = splitChanged || s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0
+		}
+		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+		s.state.pendingDownAt = time.Time{}
 	}
 	idle := up == 0 && down == 0 && prevUp == 0 && prevDown == 0 &&
-		!splitZeroed &&
+		!splitChanged &&
 		s.state.st.ProxyUp == 0 && s.state.st.ProxyDown == 0 &&
 		s.state.st.DirectUp == 0 && s.state.st.DirectDown == 0 &&
 		len(s.state.up) >= trafficHistory && len(s.state.down) >= trafficHistory &&
@@ -600,15 +671,16 @@ func (s *Service) onTraffic(t controller.Traffic) {
 	if !now.IsZero() {
 		s.padTrafficGapLocked(now)
 		s.state.lastTrafficAt = now
-		s.state.historyAt = now
 	}
 	s.state.up = appendRing(s.state.up, up, trafficHistory)
 	s.state.down = appendRing(s.state.down, down, trafficHistory)
-	s.state.histSeq++
+	if !idle {
+		s.state.histSeq++
+	}
 	s.state.st.Up, s.state.st.Down = up, down
 	s.mu.Unlock()
 	if !idle {
-		if splitZeroed {
+		if splitChanged {
 			s.emitUI(TopicTraffic, TopicMetrics)
 		} else {
 			s.emitUI(TopicTraffic)
@@ -736,21 +808,45 @@ func (s *Service) onConnections(c controller.Connections) {
 	s.state.st.Connections = activeCount
 	s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
 	s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
+	s.state.lastConnsAt = now
 	trafficFresh := s.trafficCancel != nil && !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
 	if trafficFresh {
 		// Keep authoritative zero /traffic directions cleared even when a
-		// lagging /connections snapshot still reports pre-idle bytes.
+		// lagging /connections snapshot still reports pre-idle bytes, while
+		// staging post-idle measurements so a following positive /traffic tick
+		// does not lose split attribution.
 		if s.state.st.Up == 0 {
+			if proxyUp != 0 || directUp != 0 {
+				s.state.pendingProxyUp, s.state.pendingDirectUp = proxyUp, directUp
+				s.state.pendingUpAt = now
+			} else {
+				s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+				s.state.pendingUpAt = time.Time{}
+			}
 			proxyUp, directUp = 0, 0
+		} else {
+			s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+			s.state.pendingUpAt = time.Time{}
 		}
 		if s.state.st.Down == 0 {
+			if proxyDown != 0 || directDown != 0 {
+				s.state.pendingProxyDown, s.state.pendingDirectDown = proxyDown, directDown
+				s.state.pendingDownAt = now
+			} else {
+				s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+				s.state.pendingDownAt = time.Time{}
+			}
 			proxyDown, directDown = 0, 0
+		} else {
+			s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+			s.state.pendingDownAt = time.Time{}
 		}
 	} else {
 		// Fallback to connection-derived totals when /traffic is stopped,
 		// stalled/reconnecting, or has not yet delivered its first sample.
 		s.state.st.Up = proxyUp + directUp
 		s.state.st.Down = proxyDown + directDown
+		s.clearPendingSplitsLocked()
 	}
 	s.state.st.ProxyUp, s.state.st.ProxyDown = proxyUp, proxyDown
 	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown

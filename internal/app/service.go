@@ -97,6 +97,7 @@ type Service struct {
 	streamCancel  context.CancelFunc
 	trafficCancel context.CancelFunc
 	trafficDone   chan struct{} // closed when the current traffic stream returned
+	trafficGen    uint64        // bumped on traffic stream start/stop/restart to drop late callbacks
 	logsCancel    context.CancelFunc
 	logsDone      chan struct{} // closed when the current log stream returned
 	connsCancel   context.CancelFunc
@@ -260,8 +261,14 @@ type state struct {
 	innerUp, innerDown             int64
 	innerClosedUp, innerClosedDown int64
 	lastTrafficAt                  time.Time // tracks live /traffic stream freshness (cleared on stop/restart)
-	historyAt                      time.Time // tracks timestamp of newest sample in up/down history rings
-	histSeq                        uint64    // bumped whenever up/down history rings advance
+	lastConnsAt                    time.Time // tracks live /connections snapshot freshness (cleared on stop)
+	historyAt                      time.Time // anchored timestamp of newest slot in up/down history rings
+	histSeq                        uint64    // bumped whenever non-idle up/down history rings advance
+	// Post-idle split rates observed by /connections while /traffic was fresh at 0;
+	// restored on the next positive /traffic tick or discarded on the next 0 tick.
+	pendingProxyUp, pendingDirectUp     int64
+	pendingProxyDown, pendingDirectDown int64
+	pendingUpAt, pendingDownAt          time.Time
 
 	// Every GET /rules takes the next rulesSeq; an answer to one numbered
 	// rulesFloor or lower is dropped (refreshRules).

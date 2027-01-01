@@ -1113,6 +1113,9 @@ func TestAndroidNotificationHistoryAndIdleNonBlocking(t *testing.T) {
 	}
 	h.s.pushAndroidNotification(true)
 	gotExp := waitNotif(7)
+	if gotExp.Up != 0 || gotExp.Down != 0 || gotExp.ProxyUp != 0 || gotExp.ProxyDown != 0 || gotExp.DirectUp != 0 || gotExp.DirectDown != 0 {
+		t.Fatalf("stale speeds remained in expired notification: %+v", gotExp)
+	}
 	for _, v := range gotExp.DownHistory {
 		if v != 0 {
 			t.Fatalf("stale burst remained in expired notification chart: %v", gotExp.DownHistory)
@@ -1136,5 +1139,27 @@ func TestAndroidNotificationHistoryAndIdleNonBlocking(t *testing.T) {
 	gotIdle := waitNotif(9)
 	if gotIdle.Up != 0 || gotIdle.Down != 0 {
 		t.Fatalf("active -> 0 transition was throttled instead of fast-pathing: %+v", gotIdle)
+	}
+
+	// After 60s of all-zero idle frames, neither onTraffic(0) nor an intervening
+	// /connections callback should bump histSeq or consume the throttle window.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryBalanced
+	h.s.mu.Unlock()
+	idleAt := activeAt.Add(65 * time.Second)
+	now.Store(idleAt)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	waitNotif(10)
+	now.Store(idleAt.Add(50 * time.Millisecond))
+	h.s.onConnections(controller.Connections{})
+	time.Sleep(25 * time.Millisecond)
+	now.Store(idleAt.Add(150 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	time.Sleep(25 * time.Millisecond)
+	now.Store(idleAt.Add(250 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 128, Down: 4096})
+	gotWake := waitNotif(11)
+	if gotWake.Down != 4096 {
+		t.Fatalf("nonzero /traffic dropped after unchanged idle frames: %+v", gotWake)
 	}
 }
