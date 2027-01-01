@@ -311,17 +311,33 @@ func TestConnTrackerFirstSnapshotAndSleepGuard(t *testing.T) {
 		t.Fatalf("new conn first-snapshot speed = up:%d down:%d, want 500/4000", foundNew.UpSpeed, foundNew.DownSpeed)
 	}
 
-	// After >15s sleep gap, speeds drop to 0 (no ghost average) while byte deltas for stats are preserved.
+	// After >15s sleep gap:
+	// - Existing sustained transfer retains its true average speed (so ShouldCloseOnSwitch keeps protecting it).
+	// - New connection appearing after the gap reports 0 (no bogus burst).
+	// - Byte deltas for stats are preserved.
 	t2 := t1.Add(30 * time.Second)
 	active2, _, deltas := tr.updateWithDeltas(controller.Connections{
 		Connections: []controller.Connection{
-			{ID: "long", Upload: 11100, Download: 22200, Start: base.Add(-10 * time.Second), Chains: []string{"JP-01", "Proxy"}},
+			{ID: "long", Upload: 11100, Download: 31459480, Start: base.Add(-10 * time.Second), Metadata: controller.Metadata{Host: "dl.example.com:9000"}, Chains: []string{"JP-01", "Proxy"}},
+			{ID: "after-sleep", Upload: 5000, Download: 50000, Start: t1.Add(25 * time.Second), Chains: []string{"DIRECT"}},
 		},
 	}, t2)
-	if len(active2) != 1 || active2[0].UpSpeed != 0 || active2[0].DownSpeed != 0 {
-		t.Fatalf("expected 0 ghost speed after sleep, got %+v", active2)
+	var long2, afterSleep model.Connection
+	for _, cn := range active2 {
+		if cn.ID == "long" {
+			long2 = cn
+		}
+		if cn.ID == "after-sleep" {
+			afterSleep = cn
+		}
 	}
-	if deltas[0].du != 10000 || deltas[0].dd != 20000 {
+	if long2.DownSpeed < 64<<10 || ShouldCloseOnSwitch(long2, true) {
+		t.Fatalf("sustained transfer not protected after sleep gap: %+v", long2)
+	}
+	if afterSleep.UpSpeed != 0 || afterSleep.DownSpeed != 0 {
+		t.Fatalf("expected 0 first-snapshot speed after sleep gap, got %+v", afterSleep)
+	}
+	if deltas[0].du != 10000 || deltas[0].dd != 31457280 {
 		t.Fatalf("expected byte deltas preserved across sleep, got %+v", deltas[0])
 	}
 }
@@ -356,7 +372,8 @@ func TestConnTrackerSubSecondWindowFloorAndTrafficZeroSync(t *testing.T) {
 	}
 
 	// Verify /traffic does not misattribute non-zero bytes to idle proxy connections,
-	// zeroes stale split speeds immediately on 0, and is not overwritten by stale /connections.
+	// zeroes stale split speeds immediately on 0, is not overwritten while fresh,
+	// and falls back to /connections once /traffic goes stale (>3s).
 	h := newHarness(t, nil)
 	now := base
 	h.s.d.now = func() time.Time { return now }
@@ -385,7 +402,7 @@ func TestConnTrackerSubSecondWindowFloorAndTrafficZeroSync(t *testing.T) {
 		t.Fatalf("zero /traffic did not clear split speeds: %+v", st)
 	}
 
-	// Lagging /connections snapshot while /traffic is active must not resurrect total Up/Down from 0.
+	// Lagging /connections snapshot while /traffic is fresh (1s ago) must not resurrect total Up/Down from 0.
 	now = base.Add(time.Second)
 	h.s.onConnections(controller.Connections{
 		Connections: []controller.Connection{
@@ -394,6 +411,37 @@ func TestConnTrackerSubSecondWindowFloorAndTrafficZeroSync(t *testing.T) {
 	})
 	st = h.s.Status()
 	if st.Up != 0 || st.Down != 0 {
-		t.Fatalf("lagging /connections overwrote /traffic zero totals: up=%d down=%d", st.Up, st.Down)
+		t.Fatalf("lagging /connections overwrote fresh /traffic zero totals: up=%d down=%d", st.Up, st.Down)
+	}
+
+	// Once /traffic goes stale (>3s without a frame), /connections falls back cleanly.
+	now = base.Add(5 * time.Second)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "lagging", Upload: 9000, Download: 26000, Start: base, Chains: []string{"JP-01", "Proxy"}},
+		},
+	})
+	st = h.s.Status()
+	if st.Up != 1000 || st.Down != 4000 {
+		t.Fatalf("stale /traffic did not fall back to /connections: up=%d down=%d", st.Up, st.Down)
+	}
+
+	// After a >60s gap, next /traffic frame expires old history to zeros.
+	now = base.Add(80 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 100, Down: 200})
+	upH, downH := h.s.TrafficHistory()
+	if len(downH) != trafficHistory || downH[trafficHistory-1] != 200 || downH[trafficHistory-2] != 0 || upH[0] != 0 {
+		t.Fatalf("history did not expire across 80s gap: len=%d last=%d prev=%d", len(downH), downH[len(downH)-1], downH[len(downH)-2])
+	}
+}
+
+func TestElapsedSinceIncludesWallClockSuspend(t *testing.T) {
+	// Simulate monotonic clock lagging behind wall clock (as during Android deep suspend).
+	base := time.Now()
+	afterSuspend := base.Add(1 * time.Second).Round(0).Add(45 * time.Second)
+	// Give both timestamps monotonic reading difference of 0 while wall differs by 46s?
+	// Round(0) strips monotonic, so elapsedSince sees full wall duration of 46s.
+	if got := elapsedSince(afterSuspend, base); got < 45*time.Second || got > 47*time.Second {
+		t.Fatalf("elapsedSince = %v, want ~46s", got)
 	}
 }

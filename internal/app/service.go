@@ -259,7 +259,7 @@ type state struct {
 	// bytes of those closed, taken out of the core's counts (streams.go).
 	innerUp, innerDown             int64
 	innerClosedUp, innerClosedDown int64
-	hasTrafficSample               bool
+	lastTrafficAt                  time.Time
 
 	// Every GET /rules takes the next rulesSeq; an answer to one numbered
 	// rulesFloor or lower is dropped (refreshRules).

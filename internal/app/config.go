@@ -197,9 +197,6 @@ func (s *Service) saveSettingsFor(edit func(cur model.Settings) model.Settings, 
 		}
 		return nil // a stopped core picks the new settings up at its next start
 	}
-	if in.Android.BatteryMode != old.Android.BatteryMode {
-		s.startConnStream()
-	}
 	if (in.TUNSetDNS != old.TUNSetDNS || coexistChanged) && in.TUN == old.TUN {
 		s.syncDNS()
 	}

@@ -183,15 +183,16 @@ func (s *Service) pushAndroidNotification(force bool) {
 	}
 	totUp, totDown := st.Up, st.Down
 	if set.NotifySpeed {
-		upHist = slices.Clone(s.state.up)
-		downHist = slices.Clone(s.state.down)
+		// Expire old history samples across pauses / screen-off gaps on the
+		// notification copy without touching lastTrafficAt (which tracks real
+		// /traffic frames for staleness fallback in onConnections).
+		gap := 0
+		if !s.state.lastTrafficAt.IsZero() {
+			gap = int(elapsedSince(now, s.state.lastTrafficAt)/time.Second) - 1
+		}
+		upHist = padHistoryCopy(s.state.up, gap)
+		downHist = padHistoryCopy(s.state.down, gap)
 		histActive = !allZeroInt64(upHist) || !allZeroInt64(downHist)
-		if totUp == 0 {
-			totUp = st.ProxyUp + st.DirectUp
-		}
-		if totDown == 0 {
-			totDown = st.ProxyDown + st.DirectDown
-		}
 		key.up = totUp
 		key.down = totDown
 		key.proxyUp = st.ProxyUp
@@ -221,8 +222,8 @@ func (s *Service) pushAndroidNotification(force bool) {
 		}
 		gap := androidNotificationInterval(set.BatteryMode)
 		wakingFromZero := set.NotifySpeed && s.hasLastNotify && !s.lastNotifyKey.hasSpeed && key.hasSpeed &&
-			(s.lastNotify.IsZero() || now.Sub(s.lastNotify) >= 150*time.Millisecond)
-		if !wakingFromZero && !s.lastNotify.IsZero() && now.Sub(s.lastNotify) < gap {
+			(s.lastNotify.IsZero() || elapsedSince(now, s.lastNotify) >= 150*time.Millisecond)
+		if !wakingFromZero && !s.lastNotify.IsZero() && elapsedSince(now, s.lastNotify) < gap {
 			s.mu.Unlock()
 			return
 		}

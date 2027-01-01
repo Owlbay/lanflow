@@ -172,7 +172,7 @@ func (s *Service) stopTrafficStream() {
 	s.mu.Lock()
 	cancel := s.trafficCancel
 	s.trafficCancel = nil
-	s.state.hasTrafficSample = false
+	s.state.lastTrafficAt = time.Time{}
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -188,7 +188,7 @@ func (s *Service) restartTrafficStream() {
 	if s.trafficCancel != nil {
 		s.trafficCancel()
 	}
-	s.state.hasTrafficSample = false
+	s.state.lastTrafficAt = time.Time{}
 	prev := s.trafficDone
 	ctx, cancel := context.WithCancel(s.streamCtx)
 	done := make(chan struct{})
@@ -444,7 +444,7 @@ func (s *Service) stopStreams() {
 	connCancel := s.connsCancel
 	s.streamCancel, s.trafficCancel, s.logsCancel, s.connsCancel = nil, nil, nil, nil
 	s.streamCtx, s.trafficDone, s.logsDone, s.connsDone = nil, nil, nil, nil
-	s.state.hasTrafficSample = false
+	s.state.lastTrafficAt = time.Time{}
 	s.mu.Unlock()
 	s.androidLogDim.Store(false)
 	if trafficCancel != nil {
@@ -518,7 +518,62 @@ func (s *Service) refreshLoop(ctx context.Context) {
 
 // ---- frame handlers ----
 
+const trafficStaleAfter = 3 * time.Second
+
+// elapsedSince returns elapsed time including OS suspend (which Go's monotonic
+// clock excludes on Android/Darwin), falling back to monotonic time if the
+// wall clock jumped backward.
+func elapsedSince(now, prev time.Time) time.Duration {
+	if prev.IsZero() {
+		return 0
+	}
+	mono := now.Sub(prev)
+	wall := now.Round(0).Sub(prev.Round(0))
+	if wall > mono {
+		return wall
+	}
+	if mono < 0 {
+		return 0
+	}
+	return mono
+}
+
+// padTrafficGapLocked fills missed 1-second slots with zeros so the 60-slot
+// history ring always reflects at most 60 elapsed seconds across pauses,
+// screen-off intervals, or WebSocket reconnects.
+func (s *Service) padTrafficGapLocked(now time.Time) {
+	if s.state.lastTrafficAt.IsZero() {
+		return
+	}
+	gap := int(elapsedSince(now, s.state.lastTrafficAt)/time.Second) - 1
+	if gap < 2 {
+		return
+	}
+	for range min(gap, trafficHistory) {
+		s.state.up = appendRing(s.state.up, 0, trafficHistory)
+		s.state.down = appendRing(s.state.down, 0, trafficHistory)
+	}
+}
+
+func padHistoryCopy(src []int64, gap int) []int64 {
+	if gap < 2 || len(src) == 0 {
+		return slices.Clone(src)
+	}
+	if gap >= trafficHistory {
+		return make([]int64, trafficHistory)
+	}
+	out := slices.Clone(src)
+	for range gap {
+		out = appendRing(out, 0, trafficHistory)
+	}
+	return out
+}
+
 func (s *Service) onTraffic(t controller.Traffic) {
+	var now time.Time
+	if s.d.now != nil {
+		now = s.d.now()
+	}
 	s.mu.Lock()
 	up, down := max(0, t.Up-s.state.innerUp), max(0, t.Down-s.state.innerDown) // chains count once (onConnections)
 	prevUp, prevDown := s.state.st.Up, s.state.st.Down
@@ -540,7 +595,10 @@ func (s *Service) onTraffic(t controller.Traffic) {
 		s.state.st.DirectUp == 0 && s.state.st.DirectDown == 0 &&
 		len(s.state.up) >= trafficHistory && len(s.state.down) >= trafficHistory &&
 		allZeroInt64(s.state.up) && allZeroInt64(s.state.down)
-	s.state.hasTrafficSample = true
+	if !now.IsZero() {
+		s.padTrafficGapLocked(now)
+		s.state.lastTrafficAt = now
+	}
 	s.state.up = appendRing(s.state.up, up, trafficHistory)
 	s.state.down = appendRing(s.state.down, down, trafficHistory)
 	s.state.st.Up, s.state.st.Down = up, down
@@ -676,16 +734,12 @@ func (s *Service) onConnections(c controller.Connections) {
 	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
 	s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
 	s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
-	trafficActive := s.trafficCancel != nil && s.state.hasTrafficSample
-	if !trafficActive {
-		// Fallback to connection-derived totals only while /traffic is stopped
-		// or has not yet delivered its first sample (e.g. Power Saver bg).
+	trafficFresh := s.trafficCancel != nil && !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
+	if !trafficFresh {
+		// Fallback to connection-derived totals when /traffic is stopped,
+		// stalled/reconnecting, or has not yet delivered its first sample.
 		s.state.st.Up = proxyUp + directUp
 		s.state.st.Down = proxyDown + directDown
-		if onPhone() && s.trafficCancel == nil {
-			s.state.up = appendRing(s.state.up, s.state.st.Up, trafficHistory)
-			s.state.down = appendRing(s.state.down, s.state.st.Down, trafficHistory)
-		}
 	}
 	if c.Memory > 0 {
 		s.state.st.Memory = c.Memory
@@ -770,7 +824,7 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 	seq := t.seq
 	prevAt := t.prevAt
 	t.prevAt = now
-	slept := !prevAt.IsZero() && now.Sub(prevAt) > 15*time.Second
+	slept := !prevAt.IsZero() && elapsedSince(now, prevAt) > 15*time.Second
 	active = make([]model.Connection, 0, len(c.Connections))
 	deltas = make([]connByteDelta, 0, len(c.Connections))
 	for _, rc := range c.Connections {
@@ -784,12 +838,11 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 			if rc.Download > p.down {
 				d.dd = rc.Download - p.down
 			}
-			if !slept {
-				dt := now.Sub(p.at).Seconds()
-				if dt > 0 {
-					m.UpSpeed = int64(float64(d.du) / dt)
-					m.DownSpeed = int64(float64(d.dd) / dt)
-				}
+			// Keep suspend-inclusive average throughput for existing connections
+			// so sustained transfers stay protected by ShouldCloseOnSwitch.
+			if dt := elapsedSince(now, p.at).Seconds(); dt > 0 {
+				m.UpSpeed = int64(float64(d.du) / dt)
+				m.DownSpeed = int64(float64(d.dd) / dt)
 			}
 		} else {
 			if rc.Upload > 0 {
@@ -800,18 +853,18 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 			}
 			if !slept && (d.du > 0 || d.dd > 0) {
 				if !prevAt.IsZero() {
-					if win := now.Sub(prevAt); win > 0 {
+					if win := elapsedSince(now, prevAt); win > 0 {
 						// Floor the denominator at 1s so sub-second stream restarts
 						// (e.g. foreground/background switches) do not amplify bursts.
 						dt := max(win, time.Second)
 						if !rc.Start.IsZero() && rc.Start.After(prevAt) && now.After(rc.Start) {
-							dt = min(dt, max(now.Sub(rc.Start), time.Second))
+							dt = min(dt, max(elapsedSince(now, rc.Start), time.Second))
 						}
 						m.UpSpeed = int64(float64(d.du) / dt.Seconds())
 						m.DownSpeed = int64(float64(d.dd) / dt.Seconds())
 					}
 				} else if !rc.Start.IsZero() {
-					if age := now.Sub(rc.Start); age > 0 && age <= 2*time.Second {
+					if age := elapsedSince(now, rc.Start); age > 0 && age <= 2*time.Second {
 						dt := max(age, time.Second).Seconds()
 						m.UpSpeed = int64(float64(d.du) / dt)
 						m.DownSpeed = int64(float64(d.dd) / dt)

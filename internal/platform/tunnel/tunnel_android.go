@@ -575,16 +575,8 @@ func (t *androidTunnel) UpdateNotification(st NotificationStats) {
 		ModeLabel: i18n.Tf("模式：%s", modeLabel),
 	}
 	if st.ShowSpeed {
-		up := st.Up
-		if up == 0 {
-			up = st.ProxyUp + st.DirectUp
-		}
-		down := st.Down
-		if down == 0 {
-			down = st.ProxyDown + st.DirectDown
-		}
-		downFmt := "↓ " + fmtSpeed(down)
-		upFmt := "↑ " + fmtSpeed(up)
+		downFmt := "↓ " + fmtSpeed(st.Down)
+		upFmt := "↑ " + fmtSpeed(st.Up)
 		ns.Text = i18n.Tf("代理 ↑%s ↓%s\n直连 ↑%s ↓%s",
 			fmtSpeed(st.ProxyUp), fmtSpeed(st.ProxyDown),
 			fmtSpeed(st.DirectUp), fmtSpeed(st.DirectDown))
