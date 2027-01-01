@@ -241,15 +241,17 @@ func (s *Service) pushAndroidNotification(force bool) {
 		directUp, directDown = 0, 0
 	}
 	if !force {
-		if !set.NotifySpeed && s.hasLastNotify && key == s.lastNotifyKey {
-			// Speed display is off and title/mode/node are unchanged: skip the
-			// notification JNI call, but still keep home-screen widgets synced.
+		if !showSpeed && s.hasLastNotify && key == s.lastNotifyKey {
+			// Speed display is off (or paused in background Power Saver) and
+			// title/mode/node are unchanged: skip the notification JNI call,
+			// but still keep home-screen widgets synced.
 			s.mu.Unlock()
 			s.pushAndroidExternalState()
 			return
 		}
 		if set.BatteryMode == model.AndroidBatteryPowerSaver && s.background.Load() {
 			s.mu.Unlock()
+			s.pushAndroidExternalState()
 			return
 		}
 		if showSpeed && s.hasLastNotify && key == s.lastNotifyKey {

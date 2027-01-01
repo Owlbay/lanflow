@@ -555,6 +555,32 @@ func TestPostIdleSplitRatePreservedOnNextPositiveTraffic(t *testing.T) {
 	if st.Down != 1024 || st.DirectDown != 0 || st.ProxyDown != 0 {
 		t.Fatalf("pre-idle 3s burst paired with new positive /traffic tick: %+v", st)
 	}
+
+	// Across consecutive zero /traffic ticks, keep-alive connection bytes
+	// accumulated strictly after the idle period began remain attributable.
+	t0 := base.Add(20 * time.Second)
+	now = t0
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	now = t0.Add(700 * time.Millisecond)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "ka", Download: 100, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
+	now = t0.Add(time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	now = t0.Add(1700 * time.Millisecond)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "ka", Download: 4196, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
+	now = t0.Add(2 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 4096})
+	st = h.s.Status()
+	if st.Down != 4096 || st.DirectDown != 4096 {
+		t.Fatalf("split attribution lost across consecutive idle ticks: %+v", st)
+	}
 }
 
 func TestStaleInnerRatesExpiredBeforeTrafficSubtraction(t *testing.T) {
@@ -567,12 +593,18 @@ func TestStaleInnerRatesExpiredBeforeTrafficSubtraction(t *testing.T) {
 	h.s.trafficCancel = func() {}
 	h.s.mu.Unlock()
 
-	// Seed a 100 KB/s inner-hop estimate at t=0.
+	// Seed a 100 KB/s inner-hop estimate at t=0 (Metadata.Type must be InnerType).
 	h.s.onConnections(controller.Connections{
 		Connections: []controller.Connection{
-			{ID: "inner1", Download: 100000, Start: base.Add(-time.Second), Chains: []string{"INNER"}},
+			{ID: "inner1", Download: 100000, Start: base.Add(-time.Second), Metadata: controller.Metadata{Type: model.InnerType}, Chains: []string{"INNER"}},
 		},
 	})
+	h.s.mu.RLock()
+	seededInner := h.s.state.innerDown
+	h.s.mu.RUnlock()
+	if seededInner != 100000 {
+		t.Fatalf("expected seeded innerDown=100000, got %d", seededInner)
+	}
 	// Once /connections stalls past trafficStaleAfter (3s), applyTraffic must
 	// expire innerDown instead of suppressing a 50 KB/s direct download to 0.
 	now = base.Add(5 * time.Second)
@@ -580,6 +612,21 @@ func TestStaleInnerRatesExpiredBeforeTrafficSubtraction(t *testing.T) {
 	st := h.s.Status()
 	if st.Down != 50000 {
 		t.Fatalf("stale inner rate suppressed fresh /traffic: got Down=%d, want 50000", st.Down)
+	}
+
+	// After a 60s suspend with 6 MB transferred on the existing INNER hop,
+	// the suspend-window average is excluded from live innerDown subtraction
+	// so fresh 50 KB/s traffic is not suppressed to 0.
+	now = base.Add(65 * time.Second)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "inner1", Download: 6100000, Start: base.Add(-time.Second), Metadata: controller.Metadata{Type: model.InnerType}, Chains: []string{"INNER"}},
+		},
+	})
+	h.s.onTraffic(controller.Traffic{Down: 50000})
+	st = h.s.Status()
+	if st.Down != 50000 {
+		t.Fatalf("suspend-window inner average suppressed fresh /traffic: got Down=%d, want 50000", st.Down)
 	}
 }
 
@@ -602,6 +649,24 @@ func TestTrafficHistoryCarryDoesNotTurnJitterIntoZero(t *testing.T) {
 	tail := down[len(down)-3:]
 	if !slices.Equal(tail, []int64{1500, 1500, 1500}) {
 		t.Fatalf("carry turned normal 1Hz jitter into false zero: tail=%v full=%v", tail, down)
+	}
+
+	// Alternating 1999ms / 2001ms missed-sample intervals must keep a 56s-old
+	// sample 56 slots back instead of compressing it to ~42 slots.
+	base2 := base.Add(2 * time.Minute)
+	now = base2
+	h.s.onTraffic(controller.Traffic{Down: 7777})
+	for i := range 28 {
+		if i%2 == 0 {
+			now = now.Add(1999 * time.Millisecond)
+		} else {
+			now = now.Add(2001 * time.Millisecond)
+		}
+		h.s.onTraffic(controller.Traffic{Down: 0})
+	}
+	_, downAlt := h.s.TrafficHistory()
+	if n := len(downAlt); n <= 56 || downAlt[n-1-56] != 7777 {
+		t.Fatalf("alternating 1999/2001ms gaps misplaced 56s burst: len=%d got=%v", n, downAlt)
 	}
 }
 

@@ -1260,6 +1260,12 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 	// Sustained download split active while a 1s upload starts: upload split
 	// attribution arriving 30ms after /traffic must bypass throttle independently.
 	tUp := base.Add(35 * time.Second)
+	now.Store(tUp.Add(-time.Second))
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 998000, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
 	now.Store(tUp)
 	h.s.onConnections(controller.Connections{
 		Connections: []controller.Connection{
@@ -1271,7 +1277,7 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 	for time.Now().Before(deadline) {
 		ah.mu.Lock()
 		n := len(ah.notifs)
-		ok := n > 0 && ah.notifs[n-1].Up == 2048 && ah.notifs[n-1].DirectDown > 0
+		ok := n > 0 && ah.notifs[n-1].Up == 2048 && ah.notifs[n-1].DirectDown > 0 && !h.s.notifyBusy.Load()
 		ah.mu.Unlock()
 		if ok {
 			break
@@ -1279,6 +1285,10 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	ah.mu.Lock()
+	if n := len(ah.notifs); n == 0 || ah.notifs[n-1].Up != 2048 || ah.notifs[n-1].DirectDown <= 0 {
+		ah.mu.Unlock()
+		t.Fatalf("did not reach baseline with Up=2048 and DirectDown>0 before upload split check")
+	}
 	beforeUpSplit := len(ah.notifs)
 	ah.mu.Unlock()
 
@@ -1299,15 +1309,46 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 	tStale := base.Add(45 * time.Second)
 	now.Store(tStale)
 	h.s.onTraffic(controller.Traffic{Down: 100000})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ok := n > 0 && ah.notifs[n-1].Down == 100000 && !h.s.notifyBusy.Load()
+		ah.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	now.Store(tStale.Add(2 * time.Second))
 	h.s.onConnections(controller.Connections{})
-	ah.mu.Lock()
-	beforeStale := len(ah.notifs)
-	ah.mu.Unlock()
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if !h.s.notifyBusy.Load() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
 	now.Store(tStale.Add(4 * time.Second))
 	h.s.pushAndroidNotification(true)
-	gotReplaced := waitNotif(beforeStale + 1)
-	if gotReplaced.Down != 0 || gotReplaced.Up != 0 {
+	deadline = time.Now().Add(2 * time.Second)
+	var gotReplaced tunnel.NotificationStats
+	matched := false
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		if n := len(ah.notifs); n > 0 {
+			gotReplaced = ah.notifs[n-1]
+			if gotReplaced.Down == 0 && gotReplaced.Up == 0 {
+				matched = true
+			}
+		}
+		ah.mu.Unlock()
+		if matched {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !matched {
 		t.Fatalf("expired /traffic total not replaced by fresh empty /connections: %+v", gotReplaced)
 	}
 }

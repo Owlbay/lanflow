@@ -607,7 +607,7 @@ func missedHistorySlots(now, historyAt time.Time, carry time.Duration) (pad int,
 		return 0, 0
 	}
 	raw := elapsedSince(now, historyAt)
-	if raw < 2*time.Second {
+	if raw < 1500*time.Millisecond {
 		return 0, carry
 	}
 	total := raw + carry
@@ -786,7 +786,7 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 		}
 		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
 		s.state.pendingUpAt = time.Time{}
-		if !now.IsZero() {
+		if !now.IsZero() && s.state.zeroUpAt.IsZero() {
 			s.state.zeroUpAt = now
 		}
 	} else {
@@ -808,7 +808,7 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 		}
 		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
 		s.state.pendingDownAt = time.Time{}
-		if !now.IsZero() {
+		if !now.IsZero() && s.state.zeroDownAt.IsZero() {
 			s.state.zeroDownAt = now
 		}
 	} else {
@@ -1009,9 +1009,11 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	activeCount := 0
 	for i, cn := range active {
 		if cn.IsInner() || cn.CaptureReturn {
-			inUp, inDown = inUp+cn.UpSpeed, inDown+cn.DownSpeed
+			if !deltas[i].longGap {
+				inUp, inDown = inUp+cn.UpSpeed, inDown+cn.DownSpeed
+			}
 			inTotUp, inTotDown = inTotUp+cn.Upload, inTotDown+cn.Download
-		} else {
+		} else if !deltas[i].longGap {
 			chains := cn.Chains
 			if cn.CaptureLeg && len(cn.CaptureReturnChains) > 0 {
 				chains = cn.CaptureReturnChains
@@ -1180,8 +1182,9 @@ type connTracker struct {
 // connByteDelta carries the per-connection byte growth computed by connTracker
 // so statsStore can skip maintaining a duplicate previous-bytes map.
 type connByteDelta struct {
-	du, dd int64
-	isNew  bool
+	du, dd  int64
+	isNew   bool
+	longGap bool // average spans >15s (keep on connection for switch protection, exclude from live totals/inner)
 }
 
 // update maps the snapshot to model connections (chains outermost first,
@@ -1215,8 +1218,13 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 				d.dd = rc.Download - p.down
 			}
 			// Keep suspend-inclusive average throughput for existing connections
-			// so sustained transfers stay protected by ShouldCloseOnSwitch.
-			if dt := elapsedSince(now, p.at).Seconds(); dt > 0 {
+			// so sustained transfers stay protected by ShouldCloseOnSwitch, but
+			// mark long-gap averages so they are excluded from live aggregation.
+			gap := elapsedSince(now, p.at)
+			if gap > 15*time.Second {
+				d.longGap = true
+			}
+			if dt := gap.Seconds(); dt > 0 {
 				m.UpSpeed = int64(float64(d.du) / dt)
 				m.DownSpeed = int64(float64(d.dd) / dt)
 			}
