@@ -138,7 +138,8 @@ type androidNotifyKey struct {
 	directUp   int64
 	directDown int64
 	hasSpeed   bool
-	histActive bool
+	histSeq    uint64
+	histPad    int
 }
 
 func androidNotificationInterval(batteryMode string) time.Duration {
@@ -175,7 +176,6 @@ func (s *Service) pushAndroidNotification(force bool) {
 	}
 	node := resolveNodeMap(groupIndex(px), group)
 	var upHist, downHist []int64
-	histActive := false
 	key := androidNotifyKey{
 		mode:      st.Mode,
 		node:      node,
@@ -183,16 +183,18 @@ func (s *Service) pushAndroidNotification(force bool) {
 	}
 	totUp, totDown := st.Up, st.Down
 	if set.NotifySpeed {
-		// Expire old history samples across pauses / screen-off gaps on the
-		// notification copy without touching lastTrafficAt (which tracks real
-		// /traffic frames for staleness fallback in onConnections).
+		// Expire old history samples across pauses / screen-off gaps using
+		// historyAt (preserved across temporary stream cancellations) without
+		// touching lastTrafficAt (which tracks live stream freshness).
 		gap := 0
-		if !s.state.lastTrafficAt.IsZero() {
-			gap = int(elapsedSince(now, s.state.lastTrafficAt)/time.Second) - 1
+		if !s.state.historyAt.IsZero() {
+			gap = int(elapsedSince(now, s.state.historyAt)/time.Second) - 1
+		}
+		if gap < 0 {
+			gap = 0
 		}
 		upHist = padHistoryCopy(s.state.up, gap)
 		downHist = padHistoryCopy(s.state.down, gap)
-		histActive = !allZeroInt64(upHist) || !allZeroInt64(downHist)
 		key.up = totUp
 		key.down = totDown
 		key.proxyUp = st.ProxyUp
@@ -200,7 +202,10 @@ func (s *Service) pushAndroidNotification(force bool) {
 		key.directUp = st.DirectUp
 		key.directDown = st.DirectDown
 		key.hasSpeed = totUp > 0 || totDown > 0 || st.ProxyUp > 0 || st.ProxyDown > 0 || st.DirectUp > 0 || st.DirectDown > 0
-		key.histActive = histActive
+		key.histSeq = s.state.histSeq
+		if !allZeroInt64(s.state.up) || !allZeroInt64(s.state.down) {
+			key.histPad = min(gap, trafficHistory)
+		}
 	}
 	if !force {
 		if !set.NotifySpeed && s.hasLastNotify && key == s.lastNotifyKey {
@@ -214,16 +219,17 @@ func (s *Service) pushAndroidNotification(force bool) {
 			s.mu.Unlock()
 			return
 		}
-		if set.NotifySpeed && s.hasLastNotify && key == s.lastNotifyKey && !key.hasSpeed && !histActive {
-			// Skip unchanged idle frames without advancing lastNotify so a
-			// subsequent non-zero tick isn't dropped by the throttle window.
+		if set.NotifySpeed && s.hasLastNotify && key == s.lastNotifyKey {
+			// Skip unchanged frames (including duplicate /connections snapshots
+			// while history is active) without consuming the throttle window.
 			s.mu.Unlock()
 			return
 		}
 		gap := androidNotificationInterval(set.BatteryMode)
-		wakingFromZero := set.NotifySpeed && s.hasLastNotify && !s.lastNotifyKey.hasSpeed && key.hasSpeed &&
+		speedEdge := set.NotifySpeed && s.hasLastNotify &&
+			s.lastNotifyKey.hasSpeed != key.hasSpeed &&
 			(s.lastNotify.IsZero() || elapsedSince(now, s.lastNotify) >= 150*time.Millisecond)
-		if !wakingFromZero && !s.lastNotify.IsZero() && elapsedSince(now, s.lastNotify) < gap {
+		if !speedEdge && !s.lastNotify.IsZero() && elapsedSince(now, s.lastNotify) < gap {
 			s.mu.Unlock()
 			return
 		}

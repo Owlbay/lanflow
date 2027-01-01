@@ -415,8 +415,11 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	}
 	ah.mu.Unlock()
 
-	// Advance past balanced/powersaver interval (4s). In foreground, sends #2.
+	// Advance past balanced/powersaver interval (4s) with a changed speed. In foreground, sends #2.
 	advance(5 * time.Second)
+	h.s.mu.Lock()
+	h.s.state.st.ProxyDown = 8192
+	h.s.mu.Unlock()
 	h.s.pushAndroidNotification(false)
 	waitNotifCount(2)
 
@@ -431,7 +434,7 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	}
 	last := ah.notifs[len(ah.notifs)-1]
 	ah.mu.Unlock()
-	if last.ProxyUp != 1024 || last.ProxyDown != 4096 || last.DirectUp != 512 || last.DirectDown != 2048 {
+	if last.ProxyUp != 1024 || last.ProxyDown != 8192 || last.DirectUp != 512 || last.DirectDown != 2048 {
 		t.Fatalf("unexpected notification payload: %+v", last)
 	}
 }
@@ -1031,6 +1034,18 @@ func TestAndroidNotificationHistoryAndIdleNonBlocking(t *testing.T) {
 		t.Fatalf("1Hz tick dropped or missing history: %+v", got2)
 	}
 
+	// Duplicate /connections update at 970ms while history is active must not
+	// consume the throttle window and drop a fresh 1000ms /traffic tick.
+	now.Store(base.Add(2220 * time.Millisecond))
+	h.s.pushAndroidNotification(false)
+	time.Sleep(25 * time.Millisecond)
+	now.Store(base.Add(2250 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 2048, Down: 16384})
+	gotFresh := waitNotif(4)
+	if gotFresh.Down != 16384 {
+		t.Fatalf("fresh /traffic tick dropped after duplicate snapshot: %+v", gotFresh)
+	}
+
 	// Authoritative zero /traffic rate must stay 0 in the notification even when
 	// lagging split rates are still non-zero.
 	h.s.mu.Lock()
@@ -1039,9 +1054,9 @@ func TestAndroidNotificationHistoryAndIdleNonBlocking(t *testing.T) {
 	h.s.state.st.ProxyUp = 128
 	h.s.state.st.ProxyDown = 1000
 	h.s.mu.Unlock()
-	now.Store(base.Add(2250 * time.Millisecond))
+	now.Store(base.Add(3250 * time.Millisecond))
 	h.s.pushAndroidNotification(true)
-	gotZero := waitNotif(4)
+	gotZero := waitNotif(5)
 	if gotZero.Up != 0 || gotZero.Down != 0 {
 		t.Fatalf("authoritative zero replaced by split fallback: %+v", gotZero)
 	}
@@ -1051,45 +1066,75 @@ func TestAndroidNotificationHistoryAndIdleNonBlocking(t *testing.T) {
 	h.s.mu.Lock()
 	h.s.state.settings.Android.NotifySpeed = false
 	h.s.mu.Unlock()
-	now.Store(base.Add(3300 * time.Millisecond))
+	now.Store(base.Add(4300 * time.Millisecond))
 	h.s.pushAndroidNotification(true)
-	waitNotif(5)
+	waitNotif(6)
 	ah.mu.Lock()
 	extBefore := len(ah.extStates)
 	ah.mu.Unlock()
 
-	now.Store(base.Add(4400 * time.Millisecond))
+	now.Store(base.Add(5400 * time.Millisecond))
 	h.s.onTraffic(controller.Traffic{Up: 2048, Down: 16384})
 	time.Sleep(30 * time.Millisecond)
 	ah.mu.Lock()
 	notifAfter := len(ah.notifs)
 	extAfter := len(ah.extStates)
 	ah.mu.Unlock()
-	if notifAfter != 5 {
-		t.Fatalf("NotifySpeed=false sent extra UpdateNotification: got %d, want 5", notifAfter)
+	if notifAfter != 6 {
+		t.Fatalf("NotifySpeed=false sent extra UpdateNotification: got %d, want 6", notifAfter)
 	}
 	if extAfter <= extBefore {
 		t.Fatalf("NotifySpeed=false skipped widget sync: before=%d after=%d", extBefore, extAfter)
 	}
 
-	// History older than 60s expires to zeros on the notification copy without
-	// mutating lastTrafficAt.
+	// Temporary stopTrafficStream clears lastTrafficAt for freshness fallback
+	// while preserving historyAt so pre-pause bursts expire after 60s.
 	h.s.mu.Lock()
 	h.s.state.settings.Android.NotifySpeed = true
-	savedLastTraffic := h.s.state.lastTrafficAt
+	savedHistoryAt := h.s.state.historyAt
 	h.s.mu.Unlock()
-	now.Store(savedLastTraffic.Add(85 * time.Second))
-	h.s.pushAndroidNotification(true)
-	gotExp := waitNotif(6)
+	h.s.stopTrafficStream()
 	h.s.mu.Lock()
-	afterLastTraffic := h.s.state.lastTrafficAt
-	h.s.mu.Unlock()
-	if !afterLastTraffic.Equal(savedLastTraffic) {
-		t.Fatalf("pushAndroidNotification mutated lastTrafficAt: %v -> %v", savedLastTraffic, afterLastTraffic)
+	if !h.s.state.lastTrafficAt.IsZero() {
+		h.s.mu.Unlock()
+		t.Fatalf("stopTrafficStream did not clear lastTrafficAt")
 	}
+	if !h.s.state.historyAt.Equal(savedHistoryAt) {
+		h.s.mu.Unlock()
+		t.Fatalf("stopTrafficStream cleared historyAt: %v -> %v", savedHistoryAt, h.s.state.historyAt)
+	}
+	h.s.mu.Unlock()
+	now.Store(savedHistoryAt.Add(85 * time.Second))
+	_, downUI := h.s.TrafficHistory()
+	for _, v := range downUI {
+		if v != 0 {
+			t.Fatalf("stale burst remained in expired TrafficHistory: %v", downUI)
+		}
+	}
+	h.s.pushAndroidNotification(true)
+	gotExp := waitNotif(7)
 	for _, v := range gotExp.DownHistory {
 		if v != 0 {
 			t.Fatalf("stale burst remained in expired notification chart: %v", gotExp.DownHistory)
 		}
+	}
+
+	// Active -> 0 transition also fast-paths within <4s (>=150ms) even in
+	// Power Saver mode while foregrounded.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPowerSaver
+	h.s.mu.Unlock()
+	activeAt := savedHistoryAt.Add(90 * time.Second)
+	now.Store(activeAt)
+	h.s.onTraffic(controller.Traffic{Up: 256, Down: 2048})
+	gotActive := waitNotif(8)
+	if gotActive.Down != 2048 {
+		t.Fatalf("expected active notification before zero-edge check: %+v", gotActive)
+	}
+	now.Store(activeAt.Add(300 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	gotIdle := waitNotif(9)
+	if gotIdle.Up != 0 || gotIdle.Down != 0 {
+		t.Fatalf("active -> 0 transition was throttled instead of fast-pathing: %+v", gotIdle)
 	}
 }

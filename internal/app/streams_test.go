@@ -402,7 +402,8 @@ func TestConnTrackerSubSecondWindowFloorAndTrafficZeroSync(t *testing.T) {
 		t.Fatalf("zero /traffic did not clear split speeds: %+v", st)
 	}
 
-	// Lagging /connections snapshot while /traffic is fresh (1s ago) must not resurrect total Up/Down from 0.
+	// Lagging /connections snapshot while /traffic is fresh (1s ago) must not
+	// resurrect total Up/Down OR split speeds from authoritative zero.
 	now = base.Add(time.Second)
 	h.s.onConnections(controller.Connections{
 		Connections: []controller.Connection{
@@ -410,20 +411,40 @@ func TestConnTrackerSubSecondWindowFloorAndTrafficZeroSync(t *testing.T) {
 		},
 	})
 	st = h.s.Status()
-	if st.Up != 0 || st.Down != 0 {
-		t.Fatalf("lagging /connections overwrote fresh /traffic zero totals: up=%d down=%d", st.Up, st.Down)
+	if st.Up != 0 || st.Down != 0 || st.ProxyUp != 0 || st.ProxyDown != 0 || st.DirectUp != 0 || st.DirectDown != 0 {
+		t.Fatalf("lagging /connections overwrote fresh /traffic zero rates: %+v", st)
 	}
 
-	// Once /traffic goes stale (>3s without a frame), /connections falls back cleanly.
-	now = base.Add(5 * time.Second)
+	// Single missed /traffic sample (2s gap) inserts one zero slot.
+	now = base.Add(2 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 50, Down: 100})
+	_, downSingle := h.s.TrafficHistory()
+	if n := len(downSingle); n < 2 || downSingle[n-1] != 100 || downSingle[n-2] != 0 {
+		t.Fatalf("2s gap did not insert single zero slot: %v", downSingle)
+	}
+
+	// Once /traffic goes stale (>3s without a frame), /connections falls back
+	// cleanly AND emits TopicTraffic so desktop tray updates too.
+	var sawTraffic atomic.Bool
+	off := h.s.OnChange(func(tp Topic) {
+		if tp == TopicTraffic {
+			sawTraffic.Store(true)
+		}
+	})
+	defer off()
+	waitEmitterIdle(t, h.s.em)
+	sawTraffic.Store(false)
+
+	now = base.Add(6 * time.Second)
 	h.s.onConnections(controller.Connections{
 		Connections: []controller.Connection{
-			{ID: "lagging", Upload: 9000, Download: 26000, Start: base, Chains: []string{"JP-01", "Proxy"}},
+			{ID: "lagging", Upload: 10000, Download: 30000, Start: base, Chains: []string{"JP-01", "Proxy"}},
 		},
 	})
+	waitEmitterIdle(t, h.s.em)
 	st = h.s.Status()
-	if st.Up != 1000 || st.Down != 4000 {
-		t.Fatalf("stale /traffic did not fall back to /connections: up=%d down=%d", st.Up, st.Down)
+	if st.Up != 1000 || st.Down != 4000 || !sawTraffic.Load() {
+		t.Fatalf("stale /traffic did not fall back or emit TopicTraffic: up=%d down=%d emitted=%v", st.Up, st.Down, sawTraffic.Load())
 	}
 
 	// After a >60s gap, next /traffic frame expires old history to zeros.

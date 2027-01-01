@@ -445,6 +445,8 @@ func (s *Service) stopStreams() {
 	s.streamCancel, s.trafficCancel, s.logsCancel, s.connsCancel = nil, nil, nil, nil
 	s.streamCtx, s.trafficDone, s.logsDone, s.connsDone = nil, nil, nil, nil
 	s.state.lastTrafficAt = time.Time{}
+	s.state.historyAt = time.Time{}
+	s.state.histSeq = 0
 	s.mu.Unlock()
 	s.androidLogDim.Store(false)
 	if trafficCancel != nil {
@@ -542,11 +544,11 @@ func elapsedSince(now, prev time.Time) time.Duration {
 // history ring always reflects at most 60 elapsed seconds across pauses,
 // screen-off intervals, or WebSocket reconnects.
 func (s *Service) padTrafficGapLocked(now time.Time) {
-	if s.state.lastTrafficAt.IsZero() {
+	if s.state.historyAt.IsZero() {
 		return
 	}
-	gap := int(elapsedSince(now, s.state.lastTrafficAt)/time.Second) - 1
-	if gap < 2 {
+	gap := int(elapsedSince(now, s.state.historyAt)/time.Second) - 1
+	if gap < 1 {
 		return
 	}
 	for range min(gap, trafficHistory) {
@@ -556,7 +558,7 @@ func (s *Service) padTrafficGapLocked(now time.Time) {
 }
 
 func padHistoryCopy(src []int64, gap int) []int64 {
-	if gap < 2 || len(src) == 0 {
+	if gap < 1 || len(src) == 0 {
 		return slices.Clone(src)
 	}
 	if gap >= trafficHistory {
@@ -598,9 +600,11 @@ func (s *Service) onTraffic(t controller.Traffic) {
 	if !now.IsZero() {
 		s.padTrafficGapLocked(now)
 		s.state.lastTrafficAt = now
+		s.state.historyAt = now
 	}
 	s.state.up = appendRing(s.state.up, up, trafficHistory)
 	s.state.down = appendRing(s.state.down, down, trafficHistory)
+	s.state.histSeq++
 	s.state.st.Up, s.state.st.Down = up, down
 	s.mu.Unlock()
 	if !idle {
@@ -730,30 +734,43 @@ func (s *Service) onConnections(c controller.Connections) {
 	prevPUp, prevPDown, prevDUp, prevDDown := s.state.st.ProxyUp, s.state.st.ProxyDown, s.state.st.DirectUp, s.state.st.DirectDown
 	prevTotUp, prevTotDown := s.state.st.Up, s.state.st.Down
 	s.state.st.Connections = activeCount
-	s.state.st.ProxyUp, s.state.st.ProxyDown = proxyUp, proxyDown
-	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
 	s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
 	s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
 	trafficFresh := s.trafficCancel != nil && !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
-	if !trafficFresh {
+	if trafficFresh {
+		// Keep authoritative zero /traffic directions cleared even when a
+		// lagging /connections snapshot still reports pre-idle bytes.
+		if s.state.st.Up == 0 {
+			proxyUp, directUp = 0, 0
+		}
+		if s.state.st.Down == 0 {
+			proxyDown, directDown = 0, 0
+		}
+	} else {
 		// Fallback to connection-derived totals when /traffic is stopped,
 		// stalled/reconnecting, or has not yet delivered its first sample.
 		s.state.st.Up = proxyUp + directUp
 		s.state.st.Down = proxyDown + directDown
 	}
+	s.state.st.ProxyUp, s.state.st.ProxyDown = proxyUp, proxyDown
+	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
 	if c.Memory > 0 {
 		s.state.st.Memory = c.Memory
 	}
+	liveSpeedChanged := s.state.st.Up != prevTotUp || s.state.st.Down != prevTotDown
 	metricsChanged := s.state.st.Connections != prevConns ||
 		s.state.st.TotalUp != prevUp || s.state.st.TotalDown != prevDown ||
 		s.state.st.ProxyUp != prevPUp || s.state.st.ProxyDown != prevPDown ||
 		s.state.st.DirectUp != prevDUp || s.state.st.DirectDown != prevDDown ||
-		s.state.st.Up != prevTotUp || s.state.st.Down != prevTotDown ||
+		liveSpeedChanged ||
 		s.state.st.Memory != prevMem
 	s.mu.Unlock()
-	if metricsChanged {
+	switch {
+	case metricsChanged && liveSpeedChanged:
+		s.emitUI(TopicConns, TopicMetrics, TopicTraffic)
+	case metricsChanged:
 		s.emitUI(TopicConns, TopicMetrics)
-	} else {
+	default:
 		s.emitUI(TopicConns)
 	}
 	s.pushAndroidNotification(false)

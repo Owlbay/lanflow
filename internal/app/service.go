@@ -259,7 +259,9 @@ type state struct {
 	// bytes of those closed, taken out of the core's counts (streams.go).
 	innerUp, innerDown             int64
 	innerClosedUp, innerClosedDown int64
-	lastTrafficAt                  time.Time
+	lastTrafficAt                  time.Time // tracks live /traffic stream freshness (cleared on stop/restart)
+	historyAt                      time.Time // tracks timestamp of newest sample in up/down history rings
+	histSeq                        uint64    // bumped whenever up/down history rings advance
 
 	// Every GET /rules takes the next rulesSeq; an answer to one numbered
 	// rulesFloor or lower is dropped (refreshRules).
@@ -1360,9 +1362,20 @@ func (s *Service) DismissProxyHint() error {
 }
 
 func (s *Service) TrafficHistory() (up, down []int64) {
+	var now time.Time
+	if s.d.now != nil {
+		now = s.d.now()
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]int64(nil), s.state.up...), append([]int64(nil), s.state.down...)
+	gap := 0
+	if !now.IsZero() && !s.state.historyAt.IsZero() {
+		gap = int(elapsedSince(now, s.state.historyAt)/time.Second) - 1
+	}
+	if gap < 0 {
+		gap = 0
+	}
+	return padHistoryCopy(s.state.up, gap), padHistoryCopy(s.state.down, gap)
 }
 
 func (s *Service) Proxies() model.ProxySnapshot {
