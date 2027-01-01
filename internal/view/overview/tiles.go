@@ -95,7 +95,16 @@ type curve struct {
 func (v *curve) update(c *ui.Context, samples []int64, run bool) {
 	if run {
 		v.samples = samples
-		v.drawn = smooth(v.drawn[:0], samples)
+		switch len(samples) {
+		case 0:
+			// Show a baseline immediately after connecting instead of leaving the card blank.
+			v.drawn = append(v.drawn[:0], 0, 0)
+		case 1:
+			s := float32(samples[0])
+			v.drawn = append(v.drawn[:0], s, s)
+		default:
+			v.drawn = smooth(v.drawn[:0], samples)
+		}
 	} else if v.run {
 		v.off = c.Now()
 		if c.Instant() {

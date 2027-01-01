@@ -873,7 +873,19 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 	s.state.runningTUN = useTUN
 	st.Up, st.Down, st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0, 0, 0
 	st.TotalUp, st.TotalDown, st.Memory, st.Connections = 0, 0, 0, 0
-	s.state.up, s.state.down = nil, nil
+	s.state.innerUp, s.state.innerDown = 0, 0
+	s.state.innerClosedUp, s.state.innerClosedDown = 0, 0
+	s.state.lastTrafficAt = time.Time{}
+	s.state.lastConnsAt = time.Time{}
+	s.state.historyAt = time.Time{}
+	s.state.histCarry = 0
+	s.state.pendingGapZeros = 0
+	s.state.histSeq = 0
+	s.state.lastHistPad = 0
+	s.clearPendingSplitsLocked()
+	s.hasLastNotify = false
+	s.lastTrafficNotify = time.Time{}
+	s.state.up, s.state.down, s.state.histAt = nil, nil, nil
 	s.setConnsLocked(nil)
 	s.state.youDone = false
 	s.mu.Unlock()
@@ -1087,6 +1099,19 @@ func (s *Service) stopLocked() (err error) {
 	s.state.runningTUN = false
 	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
 	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
+	s.state.innerUp, s.state.innerDown = 0, 0
+	s.state.innerClosedUp, s.state.innerClosedDown = 0, 0
+	s.state.lastTrafficAt = time.Time{}
+	s.state.lastConnsAt = time.Time{}
+	s.state.historyAt = time.Time{}
+	s.state.histCarry = 0
+	s.state.pendingGapZeros = 0
+	s.state.histSeq = 0
+	s.state.lastHistPad = 0
+	s.state.histAt = nil
+	s.clearPendingSplitsLocked()
+	s.hasLastNotify = false
+	s.lastTrafficNotify = time.Time{}
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	if s.state.coreBin == "" {
@@ -1890,6 +1915,19 @@ func (s *Service) coreDownLocked() coreGone {
 	s.state.runningTUN = false
 	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
 	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
+	s.state.innerUp, s.state.innerDown = 0, 0
+	s.state.innerClosedUp, s.state.innerClosedDown = 0, 0
+	s.state.lastTrafficAt = time.Time{}
+	s.state.lastConnsAt = time.Time{}
+	s.state.historyAt = time.Time{}
+	s.state.histCarry = 0
+	s.state.pendingGapZeros = 0
+	s.state.histSeq = 0
+	s.state.lastHistPad = 0
+	s.state.histAt = nil
+	s.clearPendingSplitsLocked()
+	s.hasLastNotify = false
+	s.lastTrafficNotify = time.Time{}
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	if s.state.coreBin == "" {

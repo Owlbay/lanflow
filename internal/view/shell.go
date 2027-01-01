@@ -291,6 +291,11 @@ func New(api app.API, opts Options) *Shell {
 	s.later = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 	s.sys.wants, s.sys.pending = notifySwitches(api), pendingKeys(api)
 	s.unseen.Store(opts.Headless)
+	if opts.Headless {
+		if b, ok := api.(interface{ SetBackground(bool) }); ok {
+			b.SetBackground(true)
+		}
+	}
 	if opts.Remote {
 		s.agents.host, _ = api.(askHost)
 	} else {
@@ -769,7 +774,7 @@ func (s *Shell) Redraw() {
 // draws at once; the rest of the window waits for the next slot.
 const (
 	redrawActive       = 250 * time.Millisecond
-	redrawActiveMobile = 500 * time.Millisecond // on a battery
+	redrawActiveMobile = 250 * time.Millisecond
 	redrawIdle         = time.Second
 )
 

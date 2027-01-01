@@ -556,8 +556,8 @@ func (t *androidTunnel) SetAppProxy(opt AppProxyOption) {
 	}
 }
 
-// UpdateNotification formats split proxy/direct speed stats and updates the
-// Android foreground notification.
+// UpdateNotification formats split proxy/direct speed stats, 60s speed
+// history, and updates the Android foreground notification.
 func (t *androidTunnel) UpdateNotification(st NotificationStats) {
 	v, err := vpn()
 	if err != nil {
@@ -568,19 +568,31 @@ func (t *androidTunnel) UpdateNotification(st NotificationStats) {
 	if st.Node != "" && st.Mode != model.ModeDirect {
 		title = st.Node + " · " + modeLabel
 	}
-	text := ""
-	if st.ShowSpeed {
-		text = i18n.Tf("代理 ↑%s ↓%s\n直连 ↑%s ↓%s",
-			fmtSpeed(st.ProxyUp), fmtSpeed(st.ProxyDown),
-			fmtSpeed(st.DirectUp), fmtSpeed(st.DirectDown))
-	}
-	_ = v.UpdateNotification(android.NotifyStats{
+	ns := android.NotifyStats{
 		Title:     title,
-		Text:      text,
 		Locked:    i18n.T("VPN 已连接"),
 		StopLabel: i18n.T("停止"),
 		ModeLabel: i18n.Tf("模式：%s", modeLabel),
-	})
+	}
+	if st.ShowSpeed {
+		downFmt := "↓ " + fmtSpeed(st.Down)
+		upFmt := "↑ " + fmtSpeed(st.Up)
+		ns.Text = i18n.Tf("代理 ↑%s ↓%s\n直连 ↑%s ↓%s",
+			fmtSpeed(st.ProxyUp), fmtSpeed(st.ProxyDown),
+			fmtSpeed(st.DirectUp), fmtSpeed(st.DirectDown))
+		ns.Summary = downFmt + " · " + upFmt
+		ns.DownSpeed = downFmt
+		ns.UpSpeed = upFmt
+		ns.ProxyLine = i18n.T("代理") + "  ↓ " + fmtSpeed(st.ProxyDown) + "  ↑ " + fmtSpeed(st.ProxyUp)
+		ns.DirectLine = i18n.T("直连") + "  ↓ " + fmtSpeed(st.DirectDown) + "  ↑ " + fmtSpeed(st.DirectUp)
+		if len(st.UpHistory) > 0 {
+			ns.UpHistory = append([]int64(nil), st.UpHistory...)
+		}
+		if len(st.DownHistory) > 0 {
+			ns.DownHistory = append([]int64(nil), st.DownHistory...)
+		}
+	}
+	_ = v.UpdateNotification(ns)
 }
 
 func modeName(m model.Mode) string {

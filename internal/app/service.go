@@ -97,10 +97,12 @@ type Service struct {
 	streamCancel  context.CancelFunc
 	trafficCancel context.CancelFunc
 	trafficDone   chan struct{} // closed when the current traffic stream returned
+	trafficGen    uint64        // bumped on traffic stream start/stop/restart to drop late callbacks
 	logsCancel    context.CancelFunc
 	logsDone      chan struct{} // closed when the current log stream returned
 	connsCancel   context.CancelFunc
 	connsDone     chan struct{} // closed when the current connections stream returned
+	connsGen      uint64        // bumped on connection stream start/stop to drop late callbacks
 	streamWG      sync.WaitGroup
 	refreshWake   chan struct{} // wakes refreshLoop immediately on foreground/screen-on
 	watchWake     chan struct{} // wakes watchSystem immediately on foreground
@@ -108,9 +110,13 @@ type Service struct {
 	screenOff     atomic.Bool   // Android screen is off (LanflowVpnService screen receiver)
 	androidLogDim atomic.Bool   // Android screen-off throttled Mihomo log-level to warning
 	trimming      atomic.Bool   // a background memory trim is running (SetBackground)
-	notifyBusy    atomic.Bool   // an Android notification update is in flight (android.go)
-	notifyAgain   atomic.Bool   // a forced update came while one was in flight
-	lastNotify    time.Time     // last Android notification update (guarded by mu)
+	reconcileMu   sync.Mutex    // serializes stream policy evaluation and changes (reconcileStreams)
+	notifyBusy    bool          // an Android notification update is in flight (guarded by mu)
+	notifyAgain   bool          // a forced/edge update arrived while one was in flight (guarded by mu)
+	lastNotify        time.Time     // last Android notification update (guarded by mu)
+	lastTrafficNotify time.Time     // last Android notification update that carried a new /traffic tick (guarded by mu)
+	lastNotifyKey     androidNotifyKey
+	hasLastNotify bool
 	lastExtState  tunnel.ExternalState
 	hasExtState   bool
 
@@ -223,6 +229,7 @@ type state struct {
 	st       model.Status
 	settings model.Settings
 	up, down []int64
+	histAt   []time.Time // arrival timestamps aligned 1:1 with up/down for exact 60s expiry
 
 	proxies     model.ProxySnapshot
 	rawProxy    map[string]controller.Proxy
@@ -257,6 +264,19 @@ type state struct {
 	// bytes of those closed, taken out of the core's counts (streams.go).
 	innerUp, innerDown             int64
 	innerClosedUp, innerClosedDown int64
+	lastTrafficAt                  time.Time // tracks live /traffic stream freshness (cleared on stop/restart)
+	lastConnsAt                    time.Time // tracks live /connections snapshot freshness (cleared on stop)
+	historyAt                      time.Time     // timestamp of newest slot in up/down history rings
+	histCarry                      time.Duration // signed fractional error carried across >=1.5s gaps
+	pendingGapZeros                int           // trailing synthetic zero slots eligible for catch-up collapse
+	histSeq                        uint64        // bumped whenever non-idle up/down history rings advance
+	lastHistPad                    int           // last emitted missing-slot shift count for TrafficHistory cache invalidation
+	// Post-idle split rates observed by /connections while /traffic was fresh at 0;
+	// restored on the next positive /traffic tick or discarded on the next 0 tick.
+	pendingProxyUp, pendingDirectUp     int64
+	pendingProxyDown, pendingDirectDown int64
+	pendingUpAt, pendingDownAt          time.Time
+	zeroUpAt, zeroDownAt                time.Time
 
 	// Every GET /rules takes the next rulesSeq; an answer to one numbered
 	// rulesFloor or lower is dropped (refreshRules).
@@ -1357,9 +1377,13 @@ func (s *Service) DismissProxyHint() error {
 }
 
 func (s *Service) TrafficHistory() (up, down []int64) {
+	var now time.Time
+	if s.d.now != nil {
+		now = s.d.now()
+	}
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return append([]int64(nil), s.state.up...), append([]int64(nil), s.state.down...)
+	return s.copyExpiredHistoryLocked(now)
 }
 
 func (s *Service) Proxies() model.ProxySnapshot {

@@ -9,6 +9,8 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.ApplicationInfo
 import android.content.pm.ServiceInfo
+import android.content.res.Configuration
+import android.content.res.Resources
 import android.graphics.drawable.Icon
 import android.net.IpPrefix
 import android.net.VpnService
@@ -17,6 +19,7 @@ import android.os.Handler
 import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.PowerManager
+import android.widget.RemoteViews
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -161,6 +164,7 @@ class LanflowVpnService : VpnService() {
     private var dismissed = false
 
     private var lastPostedStats: NotifyStats? = null
+    private var lastNightMode: Int = Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
     private var cachedLaunchPi: PendingIntent? = null
     private var cachedStopPi: PendingIntent? = null
     private var cachedCycleModePi: PendingIntent? = null
@@ -191,6 +195,7 @@ class LanflowVpnService : VpnService() {
         cachedLaunchPi = launchIntent()
         cachedStopPi = stopIntent()
         cachedCycleModePi = cycleModeIntent()
+        lastNightMode = Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
         val filter = IntentFilter().apply {
             addAction(Intent.ACTION_SCREEN_OFF)
             addAction(Intent.ACTION_SCREEN_ON)
@@ -377,10 +382,87 @@ class LanflowVpnService : VpnService() {
             .addAction(Notification.Action.Builder(null as Icon?, st?.stopLabel.or(R.string.lanflow_notice_stop), stopPi).build())
         if (Build.VERSION.SDK_INT >= 34) nb.setDeleteIntent(dismissIntent())
         if (text.isNotEmpty()) {
-            nb.setContentText(text)
-            nb.setStyle(Notification.BigTextStyle().bigText(text))
+            val summary = st?.summary?.takeIf { it.isNotEmpty() } ?: text
+            nb.setContentText(summary)
+            val applied = runCatching {
+                val (collapsed, expanded) = buildSpeedViews(st, summary, text)
+                nb.setCustomContentView(collapsed)
+                nb.setCustomBigContentView(expanded)
+                nb.setStyle(Notification.DecoratedCustomViewStyle())
+                true
+            }.getOrDefault(false)
+            if (!applied) {
+                nb.setStyle(Notification.BigTextStyle().bigText(text))
+            }
         }
         return nb.build()
+    }
+
+    private fun buildSpeedViews(st: NotifyStats?, summary: String, fallbackText: String): Pair<RemoteViews, RemoteViews> {
+        val title = st?.title?.takeIf { it.isNotEmpty() } ?: getString(R.string.lanflow_widget_status_connecting)
+        val lines = fallbackText.split('\n')
+        val proxyLine = st?.proxyLine?.takeIf { it.isNotEmpty() } ?: lines.getOrElse(0) { fallbackText }
+        val directLine = st?.directLine?.takeIf { it.isNotEmpty() } ?: lines.getOrElse(1) { "" }
+        val downSpeed = st?.downSpeed?.takeIf { it.isNotEmpty() } ?: summary
+        val upSpeed = st?.upSpeed.orEmpty()
+        val upHist = st?.upHistory.orEmpty()
+        val downHist = st?.downHistory.orEmpty()
+
+        val collapsed = RemoteViews(packageName, R.layout.notif_vpn_collapsed)
+        val expanded = RemoteViews(packageName, R.layout.notif_vpn_expanded)
+
+        collapsed.setTextViewText(R.id.notif_collapsed_title, title)
+        collapsed.setTextViewText(R.id.notif_collapsed_summary, summary)
+        expanded.setTextViewText(R.id.notif_big_title, title)
+        expanded.setTextViewText(R.id.notif_big_down, downSpeed)
+        expanded.setTextViewText(R.id.notif_big_up, upSpeed)
+        expanded.setTextViewText(R.id.notif_big_proxy, proxyLine)
+        expanded.setTextViewText(R.id.notif_big_direct, directLine)
+
+        applyNotifPalette(collapsed, expanded)
+
+        collapsed.setImageViewBitmap(
+            R.id.notif_collapsed_chart,
+            LanflowNotificationChart.renderCollapsed(this, upHist, downHist),
+        )
+        expanded.setImageViewBitmap(
+            R.id.notif_big_chart,
+            LanflowNotificationChart.renderExpanded(this, upHist, downHist),
+        )
+        return collapsed to expanded
+    }
+
+    private fun applyNotifPalette(collapsed: RemoteViews, expanded: RemoteViews) {
+        if (Build.VERSION.SDK_INT >= 31) {
+            val light = LanflowControls.themedContext(this, "light")
+            val dark = LanflowControls.themedContext(this, "dark")
+            fun textPair(rv: RemoteViews, id: Int, colorRes: Int) {
+                rv.setColorInt(id, "setTextColor", light.getColor(colorRes), dark.getColor(colorRes))
+            }
+            fun tintPair(rv: RemoteViews, id: Int, colorRes: Int) {
+                rv.setColorInt(id, "setColorFilter", light.getColor(colorRes), dark.getColor(colorRes))
+            }
+            textPair(collapsed, R.id.notif_collapsed_title, R.color.widget_text_primary)
+            textPair(collapsed, R.id.notif_collapsed_summary, R.color.widget_text_secondary)
+            textPair(expanded, R.id.notif_big_title, R.color.widget_text_primary)
+            textPair(expanded, R.id.notif_big_down, R.color.widget_speed_down)
+            textPair(expanded, R.id.notif_big_up, R.color.widget_speed_up)
+            textPair(expanded, R.id.notif_big_proxy, R.color.widget_text_secondary)
+            textPair(expanded, R.id.notif_big_direct, R.color.widget_text_secondary)
+            tintPair(expanded, R.id.notif_big_proxy_dot, R.color.widget_speed_down)
+            tintPair(expanded, R.id.notif_big_direct_dot, R.color.widget_status_running)
+            return
+        }
+        val shade = LanflowNotificationChart.shadeContext(this)
+        collapsed.setTextColor(R.id.notif_collapsed_title, shade.getColor(R.color.widget_text_primary))
+        collapsed.setTextColor(R.id.notif_collapsed_summary, shade.getColor(R.color.widget_text_secondary))
+        expanded.setTextColor(R.id.notif_big_title, shade.getColor(R.color.widget_text_primary))
+        expanded.setTextColor(R.id.notif_big_down, shade.getColor(R.color.widget_speed_down))
+        expanded.setTextColor(R.id.notif_big_up, shade.getColor(R.color.widget_speed_up))
+        expanded.setTextColor(R.id.notif_big_proxy, shade.getColor(R.color.widget_text_secondary))
+        expanded.setTextColor(R.id.notif_big_direct, shade.getColor(R.color.widget_text_secondary))
+        expanded.setInt(R.id.notif_big_proxy_dot, "setColorFilter", shade.getColor(R.color.widget_speed_down))
+        expanded.setInt(R.id.notif_big_direct_dot, "setColorFilter", shade.getColor(R.color.widget_status_running))
     }
 
     /** Posts st, unless the notice is gone or shows it already. Under lock. */
@@ -428,6 +510,15 @@ class LanflowVpnService : VpnService() {
         asked = true
         finish()
         LanflowControls.onVpnStopped(this)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        val night = Resources.getSystem().configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        if (night != lastNightMode) {
+            lastNightMode = night
+            repostNotification()
+        }
     }
 
     override fun onDestroy() {

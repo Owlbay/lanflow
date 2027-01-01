@@ -415,8 +415,11 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	}
 	ah.mu.Unlock()
 
-	// Advance past balanced/powersaver interval (4s). In foreground, sends #2.
+	// Advance past balanced/powersaver interval (4s) with a changed speed. In foreground, sends #2.
 	advance(5 * time.Second)
+	h.s.mu.Lock()
+	h.s.state.st.ProxyDown = 8192
+	h.s.mu.Unlock()
 	h.s.pushAndroidNotification(false)
 	waitNotifCount(2)
 
@@ -431,7 +434,7 @@ func TestAndroidNotificationThrottleAndBatteryIntervals(t *testing.T) {
 	}
 	last := ah.notifs[len(ah.notifs)-1]
 	ah.mu.Unlock()
-	if last.ProxyUp != 1024 || last.ProxyDown != 4096 || last.DirectUp != 512 || last.DirectDown != 2048 {
+	if last.ProxyUp != 1024 || last.ProxyDown != 8192 || last.DirectUp != 512 || last.DirectDown != 2048 {
 		t.Fatalf("unexpected notification payload: %+v", last)
 	}
 }
@@ -818,18 +821,49 @@ func TestAndroidScreenOffPausesStreamsAndNotifications(t *testing.T) {
 	}
 	ah.mu.Unlock()
 
-	// screen_on in background resumes /connections and pushes latest notification/external state.
+	// screen_on in background resumes /connections and /traffic (unless Power Saver).
 	h.s.handleAndroidCommand("screen_on")
-	waitCond("connections resumed on screen_on", func() bool {
+	waitCond("connections and traffic resumed on screen_on", func() bool {
 		ctrl.mu.Lock()
 		defer ctrl.mu.Unlock()
-		return ctrl.conns() == 1 && ctrl.trfActive == 0 && ctrl.logsActive == 0
+		return ctrl.conns() == 1 && ctrl.trfActive == 1 && ctrl.logsActive == 0
 	})
 	waitCond("notification pushed on screen_on", func() bool {
 		ah.mu.Lock()
 		defer ah.mu.Unlock()
 		return len(ah.notifs) > notifsBefore && len(ah.extStates) > extBefore
 	})
+
+	// Power Saver mode pauses /traffic while backgrounded even when screen is on,
+	// clearing the live speed/chart notification once to title-only mode.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPowerSaver
+	h.s.mu.Unlock()
+	h.s.reconcileStreams()
+	waitCond("traffic paused in background powersaver", func() bool {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return ctrl.conns() == 1 && ctrl.trfActive == 0 && ctrl.logsActive == 0
+	})
+	waitCond("notification cleared to title-only in background powersaver", func() bool {
+		ah.mu.Lock()
+		defer ah.mu.Unlock()
+		return len(ah.notifs) > 0 && !ah.notifs[len(ah.notifs)-1].ShowSpeed
+	})
+
+	// Verify screen_off clears stale inner-hop rates so resumed /traffic does
+	// not subtract pre-sleep chained throughput.
+	h.s.mu.Lock()
+	h.s.state.innerUp, h.s.state.innerDown = 50000, 100000
+	h.s.mu.Unlock()
+	h.s.handleAndroidCommand("screen_off")
+	h.s.mu.RLock()
+	inUp, inDown := h.s.state.innerUp, h.s.state.innerDown
+	h.s.mu.RUnlock()
+	if inUp != 0 || inDown != 0 {
+		t.Fatalf("screen_off left stale inner-hop rates: up=%d down=%d", inUp, inDown)
+	}
+	h.s.handleAndroidCommand("screen_on")
 
 	// Foreground resumes /traffic and /logs too.
 	h.s.SetBackground(false)
@@ -938,5 +972,446 @@ func TestAndroidSkipsMemoryStreamAndDesktopLoops(t *testing.T) {
 	s.Shutdown()
 	if vpnCalls.Load() != 0 || tsCalls.Load() != 0 {
 		t.Fatalf("desktop detectors called on phone: vpn=%d ts=%d", vpnCalls.Load(), tsCalls.Load())
+	}
+}
+
+func TestAndroidNotificationHistoryAndIdleNonBlocking(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	h := newHarness(t, nil)
+	var now atomic.Value
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now.Store(base)
+	h.s.d.now = func() time.Time { return now.Load().(time.Time) }
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.st.Mode = model.ModeRule
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryBalanced
+	h.s.state.settings.Android.NotifySpeed = true
+	h.s.mu.Unlock()
+
+	waitNotif := func(want int) tunnel.NotificationStats {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			ah.mu.Lock()
+			n := len(ah.notifs)
+			var last tunnel.NotificationStats
+			if n > 0 {
+				last = ah.notifs[n-1]
+			}
+			ah.mu.Unlock()
+			if n >= want {
+				return last
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ah.mu.Unlock()
+		t.Fatalf("got %d notifications, want >= %d", n, want)
+		return tunnel.NotificationStats{}
+	}
+
+	// First forced push establishes baseline at 0 B/s.
+	h.s.pushAndroidNotification(true)
+	waitNotif(1)
+
+	// Unchanged idle 0 B/s frame must be skipped without advancing lastNotify.
+	now.Store(base.Add(200 * time.Millisecond))
+	h.s.pushAndroidNotification(false)
+	time.Sleep(25 * time.Millisecond)
+	ah.mu.Lock()
+	if len(ah.notifs) != 1 {
+		ah.mu.Unlock()
+		t.Fatalf("unchanged idle push should be skipped, got %d", len(ah.notifs))
+	}
+	ah.mu.Unlock()
+
+	// Immediately after (>=150ms since initial baseline), non-zero /traffic wakes
+	// notification without waiting for the 950ms throttle window.
+	now.Store(base.Add(250 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 512, Down: 4096})
+	got := waitNotif(2)
+	if got.Up != 512 || got.Down != 4096 {
+		t.Fatalf("unexpected notification speeds: %+v", got)
+	}
+	if len(got.UpHistory) != 1 || got.UpHistory[0] != 512 || len(got.DownHistory) != 1 || got.DownHistory[0] != 4096 {
+		t.Fatalf("unexpected notification history: up=%v down=%v", got.UpHistory, got.DownHistory)
+	}
+
+	// Balanced interval (950ms) accepts steady 1Hz /traffic ticks without skipping every other second.
+	now.Store(base.Add(1250 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 1024, Down: 8192})
+	got2 := waitNotif(3)
+	if got2.Down != 8192 || len(got2.DownHistory) != 2 || got2.DownHistory[1] != 8192 {
+		t.Fatalf("1Hz tick dropped or missing history: %+v", got2)
+	}
+
+	// Duplicate /connections update at 970ms while history is active must not
+	// consume the throttle window and drop a fresh 1000ms /traffic tick.
+	now.Store(base.Add(2220 * time.Millisecond))
+	h.s.pushAndroidNotification(false)
+	time.Sleep(25 * time.Millisecond)
+	now.Store(base.Add(2250 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 2048, Down: 16384})
+	gotFresh := waitNotif(4)
+	if gotFresh.Down != 16384 {
+		t.Fatalf("fresh /traffic tick dropped after duplicate snapshot: %+v", gotFresh)
+	}
+
+	// Authoritative zero /traffic rate must stay 0 in the notification even when
+	// lagging split rates are still non-zero.
+	h.s.mu.Lock()
+	h.s.state.st.Up = 0
+	h.s.state.st.Down = 0
+	h.s.state.st.ProxyUp = 128
+	h.s.state.st.ProxyDown = 1000
+	h.s.mu.Unlock()
+	now.Store(base.Add(3250 * time.Millisecond))
+	h.s.pushAndroidNotification(true)
+	gotZero := waitNotif(5)
+	if gotZero.Up != 0 || gotZero.Down != 0 {
+		t.Fatalf("authoritative zero replaced by split fallback: %+v", gotZero)
+	}
+
+	// When NotifySpeed is disabled, speed-only updates skip UpdateNotification
+	// JNI calls while still keeping external widget state in sync.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.NotifySpeed = false
+	h.s.mu.Unlock()
+	now.Store(base.Add(4300 * time.Millisecond))
+	h.s.pushAndroidNotification(true)
+	waitNotif(6)
+	ah.mu.Lock()
+	extBefore := len(ah.extStates)
+	ah.mu.Unlock()
+
+	now.Store(base.Add(5400 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 2048, Down: 16384})
+	time.Sleep(30 * time.Millisecond)
+	ah.mu.Lock()
+	notifAfter := len(ah.notifs)
+	extAfter := len(ah.extStates)
+	ah.mu.Unlock()
+	if notifAfter != 6 {
+		t.Fatalf("NotifySpeed=false sent extra UpdateNotification: got %d, want 6", notifAfter)
+	}
+	if extAfter <= extBefore {
+		t.Fatalf("NotifySpeed=false skipped widget sync: before=%d after=%d", extBefore, extAfter)
+	}
+
+	// Temporary stopTrafficStream clears lastTrafficAt for freshness fallback
+	// while preserving historyAt so pre-pause bursts expire after 60s.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.NotifySpeed = true
+	savedHistoryAt := h.s.state.historyAt
+	h.s.mu.Unlock()
+	h.s.stopTrafficStream()
+	h.s.mu.Lock()
+	if !h.s.state.lastTrafficAt.IsZero() {
+		h.s.mu.Unlock()
+		t.Fatalf("stopTrafficStream did not clear lastTrafficAt")
+	}
+	if !h.s.state.historyAt.Equal(savedHistoryAt) {
+		h.s.mu.Unlock()
+		t.Fatalf("stopTrafficStream cleared historyAt: %v -> %v", savedHistoryAt, h.s.state.historyAt)
+	}
+	h.s.mu.Unlock()
+	now.Store(savedHistoryAt.Add(85 * time.Second))
+	_, downUI := h.s.TrafficHistory()
+	for _, v := range downUI {
+		if v != 0 {
+			t.Fatalf("stale burst remained in expired TrafficHistory: %v", downUI)
+		}
+	}
+	h.s.pushAndroidNotification(true)
+	gotExp := waitNotif(7)
+	if gotExp.Up != 0 || gotExp.Down != 0 || gotExp.ProxyUp != 0 || gotExp.ProxyDown != 0 || gotExp.DirectUp != 0 || gotExp.DirectDown != 0 {
+		t.Fatalf("stale speeds remained in expired notification: %+v", gotExp)
+	}
+	for _, v := range gotExp.DownHistory {
+		if v != 0 {
+			t.Fatalf("stale burst remained in expired notification chart: %v", gotExp.DownHistory)
+		}
+	}
+
+	// Active -> 0 transition also fast-paths within <4s (>=150ms) even in
+	// Power Saver mode while foregrounded.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPowerSaver
+	h.s.mu.Unlock()
+	activeAt := savedHistoryAt.Add(90 * time.Second)
+	now.Store(activeAt)
+	h.s.onTraffic(controller.Traffic{Up: 256, Down: 2048})
+	gotActive := waitNotif(8)
+	if gotActive.Down != 2048 {
+		t.Fatalf("expected active notification before zero-edge check: %+v", gotActive)
+	}
+	now.Store(activeAt.Add(300 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	gotIdle := waitNotif(9)
+	if gotIdle.Up != 0 || gotIdle.Down != 0 {
+		t.Fatalf("active -> 0 transition was throttled instead of fast-pathing: %+v", gotIdle)
+	}
+
+	// After 60s of all-zero idle frames, neither onTraffic(0) nor an intervening
+	// /connections callback should bump histSeq or consume the throttle window.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryBalanced
+	h.s.mu.Unlock()
+	idleAt := activeAt.Add(65 * time.Second)
+	now.Store(idleAt)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	waitNotif(10)
+	now.Store(idleAt.Add(50 * time.Millisecond))
+	h.s.onConnections(controller.Connections{})
+	time.Sleep(25 * time.Millisecond)
+	now.Store(idleAt.Add(150 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	time.Sleep(25 * time.Millisecond)
+	now.Store(idleAt.Add(250 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 128, Down: 4096})
+	gotWake := waitNotif(11)
+	if gotWake.Down != 4096 {
+		t.Fatalf("nonzero /traffic dropped after unchanged idle frames: %+v", gotWake)
+	}
+}
+
+func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	h := newHarness(t, nil)
+	var now atomic.Value
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now.Store(base)
+	h.s.d.now = func() time.Time { return now.Load().(time.Time) }
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.st.Mode = model.ModeRule
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryBalanced
+	h.s.state.settings.Android.NotifySpeed = true
+	h.s.trafficCancel = func() {}
+	h.s.mu.Unlock()
+
+	waitNotif := func(want int) tunnel.NotificationStats {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			ah.mu.Lock()
+			n := len(ah.notifs)
+			var last tunnel.NotificationStats
+			if n > 0 {
+				last = ah.notifs[n-1]
+			}
+			ah.mu.Unlock()
+			if n >= want {
+				return last
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ah.mu.Unlock()
+		t.Fatalf("got %d notifications, want >= %d", n, want)
+		return tunnel.NotificationStats{}
+	}
+
+	// /traffic reports burst first with zero splits.
+	h.s.onTraffic(controller.Traffic{Down: 300000})
+	first := waitNotif(1)
+	if first.Down != 300000 || first.DirectDown != 0 {
+		t.Fatalf("unexpected initial notification: %+v", first)
+	}
+
+	// 30ms later (tight phase offset < 150ms), /connections supplies direct attribution -> splitEdge lets it through.
+	now.Store(base.Add(30 * time.Millisecond))
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 93750, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
+	second := waitNotif(2)
+	if second.Down != 300000 || second.DirectDown != 93750 {
+		t.Fatalf("newly measured split rate dropped by throttle: %+v", second)
+	}
+
+	// 30s later, /traffic is fresh (1000 B/s) while /connections stalled ->
+	// split rates expire independently without discarding the fresh total.
+	now.Store(base.Add(30 * time.Second))
+	h.s.onTraffic(controller.Traffic{Down: 1000})
+	third := waitNotif(3)
+	if third.Down != 1000 || third.DirectDown != 0 || third.ProxyDown != 0 {
+		t.Fatalf("stale split rates kept alongside fresh /traffic total: %+v", third)
+	}
+
+	// Sustained download split active while a 1s upload starts: upload split
+	// attribution arriving 30ms after /traffic must bypass throttle independently.
+	tUp := base.Add(35 * time.Second)
+	now.Store(tUp.Add(-time.Second))
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 998000, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
+	now.Store(tUp)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 1000000, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
+	h.s.onTraffic(controller.Traffic{Up: 2048, Down: 50000})
+	notifyIdle := func() bool {
+		h.s.mu.RLock()
+		defer h.s.mu.RUnlock()
+		return !h.s.notifyBusy && !h.s.notifyAgain
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ok := n > 0 && ah.notifs[n-1].Up == 2048 && ah.notifs[n-1].DirectDown > 0 && notifyIdle()
+		ah.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	ah.mu.Lock()
+	if n := len(ah.notifs); n == 0 || ah.notifs[n-1].Up != 2048 || ah.notifs[n-1].DirectDown <= 0 {
+		ah.mu.Unlock()
+		t.Fatalf("did not reach baseline with Up=2048 and DirectDown>0 before upload split check")
+	}
+	beforeUpSplit := len(ah.notifs)
+	ah.mu.Unlock()
+
+	now.Store(tUp.Add(30 * time.Millisecond))
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 1001500, Start: base, Chains: []string{"DIRECT"}},
+			{ID: "u1", Upload: 2048, Start: tUp, Chains: []string{"DIRECT"}},
+		},
+	})
+	gotUpSplit := waitNotif(beforeUpSplit + 1)
+	if gotUpSplit.DirectUp != 2048 {
+		t.Fatalf("upload split edge suppressed while download split active: %+v", gotUpSplit)
+	}
+
+	// When /traffic is stale (>3s) but /connections is fresh and empty,
+	// notification replaces expired /traffic total with 0 instead of stale bytes.
+	tStale := base.Add(45 * time.Second)
+	now.Store(tStale)
+	h.s.onTraffic(controller.Traffic{Down: 100000})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ok := n > 0 && ah.notifs[n-1].Down == 100000 && notifyIdle()
+		ah.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	now.Store(tStale.Add(2 * time.Second))
+	h.s.onConnections(controller.Connections{})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		if notifyIdle() {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	now.Store(tStale.Add(4 * time.Second))
+	h.s.pushAndroidNotification(true)
+	deadline = time.Now().Add(2 * time.Second)
+	var gotReplaced tunnel.NotificationStats
+	matched := false
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		if n := len(ah.notifs); n > 0 {
+			gotReplaced = ah.notifs[n-1]
+			if gotReplaced.Down == 0 && gotReplaced.Up == 0 {
+				matched = true
+			}
+		}
+		ah.mu.Unlock()
+		if matched {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !matched {
+		t.Fatalf("expired /traffic total not replaced by fresh empty /connections: %+v", gotReplaced)
+	}
+
+	// Split-only update arriving shortly before the next 1Hz /traffic tick must
+	// not starve the fresh /traffic tick via the shared throttle timestamp.
+	tCad := base.Add(55 * time.Second)
+	now.Store(tCad)
+	h.s.onTraffic(controller.Traffic{Down: 2000})
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ok := n > 0 && ah.notifs[n-1].Down == 2000 && notifyIdle()
+		ah.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Changed split arrives at 970ms (after 950ms throttle).
+	now.Store(tCad.Add(970 * time.Millisecond))
+	h.s.mu.Lock()
+	h.s.state.st.ProxyDown = 500
+	h.s.state.st.DirectDown = 1500
+	h.s.mu.Unlock()
+	h.s.pushAndroidNotification(false)
+	deadline = time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ok := n > 0 && ah.notifs[n-1].DirectDown == 1500 && notifyIdle()
+		ah.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	// Fresh 1Hz /traffic tick arrives 30ms later (1000ms after lastTrafficNotify).
+	now.Store(tCad.Add(time.Second))
+	h.s.onTraffic(controller.Traffic{Down: 3333})
+	deadline = time.Now().Add(2 * time.Second)
+	gotCad := tunnel.NotificationStats{}
+	matched = false
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		if n := len(ah.notifs); n > 0 {
+			gotCad = ah.notifs[n-1]
+			if gotCad.Down == 3333 {
+				matched = true
+			}
+		}
+		ah.mu.Unlock()
+		if matched {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	if !matched {
+		t.Fatalf("split-only update starved next 1Hz /traffic tick: %+v", gotCad)
 	}
 }

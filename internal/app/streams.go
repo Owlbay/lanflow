@@ -116,6 +116,8 @@ func (s *Service) startConnStream() {
 	prev := s.connsDone
 	ctx, cancel := context.WithCancel(s.streamCtx)
 	done := make(chan struct{})
+	s.connsGen++
+	gen := s.connsGen
 	s.connsCancel, s.connsDone = cancel, done
 	s.streamWG.Add(1)
 	s.mu.Unlock()
@@ -129,7 +131,7 @@ func (s *Service) startConnStream() {
 		if ctx.Err() != nil {
 			return
 		}
-		_ = s.d.ctrl.StreamConnections(ctx, interval, s.onConnections)
+		_ = s.d.ctrl.StreamConnections(ctx, interval, func(c controller.Connections) { s.onConnectionsFor(gen, c) })
 	}()
 }
 
@@ -137,6 +139,7 @@ func (s *Service) stopConnStream() {
 	s.mu.Lock()
 	cancel := s.connsCancel
 	s.connsCancel = nil
+	s.connsGen++
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
@@ -145,10 +148,56 @@ func (s *Service) stopConnStream() {
 
 func (s *Service) ensureTrafficStream() {
 	s.mu.Lock()
-	if s.streamCancel == nil || s.trafficCancel != nil {
+	if s.streamCancel == nil || s.trafficCancel != nil ||
+		(onAndroid() && (s.screenOff.Load() || (s.background.Load() && s.state.settings.Android.BatteryMode == model.AndroidBatteryPowerSaver))) {
 		s.mu.Unlock()
 		return
 	}
+	prev := s.trafficDone
+	ctx, cancel := context.WithCancel(s.streamCtx)
+	done := make(chan struct{})
+	s.trafficGen++
+	gen := s.trafficGen
+	s.trafficCancel, s.trafficDone = cancel, done
+	s.streamWG.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.streamWG.Done()
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		_ = s.d.ctrl.StreamTraffic(ctx, func(t controller.Traffic) { s.onTrafficFor(gen, t) })
+	}()
+}
+
+func (s *Service) stopTrafficStream() {
+	s.mu.Lock()
+	cancel := s.trafficCancel
+	s.trafficCancel = nil
+	s.trafficGen++
+	s.state.lastTrafficAt = time.Time{}
+	s.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+}
+
+func (s *Service) restartTrafficStream() {
+	s.mu.Lock()
+	if s.streamCancel == nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.trafficCancel != nil {
+		s.trafficCancel()
+	}
+	s.trafficGen++
+	gen := s.trafficGen
+	s.state.lastTrafficAt = time.Time{}
 	prev := s.trafficDone
 	ctx, cancel := context.WithCancel(s.streamCtx)
 	done := make(chan struct{})
@@ -164,18 +213,8 @@ func (s *Service) ensureTrafficStream() {
 		if ctx.Err() != nil {
 			return
 		}
-		_ = s.d.ctrl.StreamTraffic(ctx, s.onTraffic)
+		_ = s.d.ctrl.StreamTraffic(ctx, func(t controller.Traffic) { s.onTrafficFor(gen, t) })
 	}()
-}
-
-func (s *Service) stopTrafficStream() {
-	s.mu.Lock()
-	cancel := s.trafficCancel
-	s.trafficCancel = nil
-	s.mu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
 }
 
 func (s *Service) ensureLogStream(level string) {
@@ -216,9 +255,12 @@ func (s *Service) stopLogStream() {
 // reconcileStreams adjusts active streams for foreground/background and
 // Android screen-off state.
 func (s *Service) reconcileStreams() {
+	s.reconcileMu.Lock()
+	defer s.reconcileMu.Unlock()
 	s.mu.Lock()
 	active := s.streamCancel != nil
 	level := s.state.settings.LogLevel
+	batteryMode := s.state.settings.Android.BatteryMode
 	s.mu.Unlock()
 	if !active {
 		return
@@ -231,15 +273,39 @@ func (s *Service) reconcileStreams() {
 	}
 	bg := s.background.Load()
 	screenOff := s.screenOff.Load()
-	if !bg && !screenOff {
+	// Keep the lightweight 1Hz /traffic stream active while the screen is on
+	// (unless backgrounded in Power Saver mode) so the notification speed &
+	// trend chart stay live and returning to the app has no cold-start gap.
+	if !screenOff && (!bg || batteryMode != model.AndroidBatteryPowerSaver) {
 		s.ensureTrafficStream()
-		s.ensureLogStream(level)
 	} else {
 		s.stopTrafficStream()
+		if !screenOff && bg && batteryMode == model.AndroidBatteryPowerSaver {
+			// Clear the last live speed/chart once when background Power Saver
+			// pauses periodic updates so the notification never freezes stale data.
+			s.mu.RLock()
+			needClear := s.hasLastNotify && s.lastNotifyKey.showSpeed
+			s.mu.RUnlock()
+			if needClear {
+				s.pushAndroidNotification(true)
+			}
+		}
+	}
+	if !bg && !screenOff {
+		s.ensureLogStream(level)
+	} else {
 		s.stopLogStream()
 	}
 	if bg && screenOff {
 		s.stopConnStream()
+		s.mu.Lock()
+		s.state.st.Up, s.state.st.Down = 0, 0
+		s.state.st.ProxyUp, s.state.st.ProxyDown = 0, 0
+		s.state.st.DirectUp, s.state.st.DirectDown = 0, 0
+		s.state.innerUp, s.state.innerDown = 0, 0
+		s.state.lastConnsAt = time.Time{}
+		s.clearPendingSplitsLocked()
+		s.mu.Unlock()
 		s.throttleAndroidCoreLogs(true, level)
 	} else {
 		s.throttleAndroidCoreLogs(false, level)
@@ -302,11 +368,22 @@ func (s *Service) SetBackground(background bool) {
 		s.scheduleAutoDelayCheck("foreground")
 		s.RecheckPermissions() // the user may come from the system settings
 		if onPhone() {
+			if !onAndroid() {
+				// Re-open /traffic on iOS resume in case suspension left the
+				// unix socket WebSocket stale.
+				s.restartTrafficStream()
+			}
 			s.goBackground(s.wifiCheck) // iOS tells of no change it slept through
 			s.goBackground(s.lookAtVPNEnd)
 			s.goBackground(s.youWithoutVPN)
-		}
-		if onAndroid() {
+			if onAndroid() && s.running() {
+				s.mu.RLock()
+				needResume := s.hasLastNotify && !s.lastNotifyKey.showSpeed && s.state.settings.Android.NotifySpeed
+				s.mu.RUnlock()
+				if needResume {
+					s.pushAndroidNotification(true)
+				}
+			}
 			s.em.emit(TopicStatus, TopicTraffic, TopicMetrics, TopicConns, TopicStats, TopicLogs)
 		}
 	}
@@ -404,6 +481,17 @@ func (s *Service) stopStreams() {
 	connCancel := s.connsCancel
 	s.streamCancel, s.trafficCancel, s.logsCancel, s.connsCancel = nil, nil, nil, nil
 	s.streamCtx, s.trafficDone, s.logsDone, s.connsDone = nil, nil, nil, nil
+	s.trafficGen++
+	s.connsGen++
+	s.state.lastTrafficAt = time.Time{}
+	s.state.lastConnsAt = time.Time{}
+	s.state.historyAt = time.Time{}
+	s.state.histCarry = 0
+	s.state.pendingGapZeros = 0
+	s.state.histSeq = 0
+	s.state.lastHistPad = 0
+	s.state.histAt = nil
+	s.clearPendingSplitsLocked()
 	s.mu.Unlock()
 	s.androidLogDim.Store(false)
 	if trafficCancel != nil {
@@ -477,19 +565,323 @@ func (s *Service) refreshLoop(ctx context.Context) {
 
 // ---- frame handlers ----
 
+const trafficStaleAfter = 3 * time.Second
+
+func (s *Service) clearPendingSplitsLocked() {
+	s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+	s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+	s.state.pendingUpAt, s.state.pendingDownAt = time.Time{}, time.Time{}
+	s.state.zeroUpAt, s.state.zeroDownAt = time.Time{}, time.Time{}
+}
+
+func (s *Service) connStaleWindowLocked() time.Duration {
+	bg := s.background.Load()
+	if onAndroid() {
+		switch s.state.settings.Android.BatteryMode {
+		case model.AndroidBatteryPerformance:
+			if bg {
+				return 4 * time.Second
+			}
+			return trafficStaleAfter
+		case model.AndroidBatteryPowerSaver:
+			if bg {
+				return 10 * time.Second
+			}
+			return 4 * time.Second
+		}
+	}
+	if bg {
+		return connIntervalHidden + 2*time.Second
+	}
+	return trafficStaleAfter
+}
+
+func (s *Service) connsFreshLocked(now time.Time) bool {
+	if s.state.lastConnsAt.IsZero() {
+		return false
+	}
+	if now.IsZero() {
+		return true
+	}
+	return elapsedSince(now, s.state.lastConnsAt) <= s.connStaleWindowLocked()
+}
+
+func missedHistorySlots(now, historyAt time.Time, carry time.Duration) (pad int, nextCarry time.Duration) {
+	if now.IsZero() || historyAt.IsZero() {
+		return 0, 0
+	}
+	raw := elapsedSince(now, historyAt)
+	if raw < 1500*time.Millisecond {
+		return 0, carry
+	}
+	total := raw + carry
+	steps := int((total + 500*time.Millisecond) / time.Second)
+	if steps < 2 {
+		return 0, total - time.Second
+	}
+	if steps >= trafficHistory {
+		return trafficHistory, 0
+	}
+	return steps - 1, total - time.Duration(steps)*time.Second
+}
+
+// maxElapsed returns elapsed time including OS suspend (which Go's monotonic
+// clock excludes on Android/Darwin), falling back to monotonic time if the
+// wall clock jumped backward.
+func maxElapsed(mono, wall time.Duration) time.Duration {
+	if wall > mono {
+		return wall
+	}
+	if mono < 0 {
+		return 0
+	}
+	return mono
+}
+
+// elapsedSince returns elapsed time between now and prev using maxElapsed.
+func elapsedSince(now, prev time.Time) time.Duration {
+	if prev.IsZero() {
+		return 0
+	}
+	return maxElapsed(now.Sub(prev), now.Round(0).Sub(prev.Round(0)))
+}
+
+const historyWindow = trafficHistory * time.Second
+
+func appendTimeRing(h []time.Time, v time.Time, n int) []time.Time {
+	if len(h) == n {
+		copy(h, h[1:])
+		h[n-1] = v
+		return h
+	}
+	h = append(h, v)
+	if len(h) > n {
+		copy(h, h[len(h)-n:])
+		h = h[:n]
+	}
+	return h
+}
+
+// padTrafficGapLocked inserts zero slots only for genuinely missed seconds
+// (raw elapsed >= 1.5s), collapses one synthetic gap zero when a buffered
+// catch-up frame arrives shortly after (< 750ms), and carries signed error so
+// sample positions stay aligned with elapsed wall time.
+func (s *Service) padTrafficGapLocked(now time.Time) {
+	if s.state.historyAt.IsZero() {
+		s.state.histCarry = 0
+		s.state.pendingGapZeros = 0
+		return
+	}
+	raw := elapsedSince(now, s.state.historyAt)
+	if raw < 750*time.Millisecond && s.state.pendingGapZeros > 0 && len(s.state.histAt) >= 2 {
+		if n := len(s.state.histAt); s.state.histAt[n-2].IsZero() {
+			lastUp, lastDown, lastAt := s.state.up[n-1], s.state.down[n-1], s.state.histAt[n-1]
+			s.state.up = append(s.state.up[:n-2], lastUp)
+			s.state.down = append(s.state.down[:n-2], lastDown)
+			s.state.histAt = append(s.state.histAt[:n-2], lastAt)
+			s.state.pendingGapZeros--
+			s.state.histCarry += raw
+			return
+		}
+	}
+	pad, nextCarry := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
+	s.state.histCarry = nextCarry
+	if pad < 1 {
+		if raw >= 750*time.Millisecond {
+			s.state.pendingGapZeros = 0
+		}
+		return
+	}
+	if pad >= trafficHistory {
+		s.state.pendingGapZeros = 0
+	} else {
+		s.state.pendingGapZeros = pad
+	}
+	for range pad {
+		s.state.up = appendRing(s.state.up, 0, trafficHistory)
+		s.state.down = appendRing(s.state.down, 0, trafficHistory)
+		s.state.histAt = appendTimeRing(s.state.histAt, time.Time{}, trafficHistory)
+	}
+}
+
+// expireHistoryLocked zeroes any ring slot whose sample timestamp is at least
+// 60 elapsed seconds old, bumping histSeq and returning true if any non-zero
+// value was expired.
+func (s *Service) expireHistoryLocked(now time.Time) bool {
+	if now.IsZero() {
+		return false
+	}
+	expired := false
+	n := min(len(s.state.histAt), len(s.state.up), len(s.state.down))
+	for i := range n {
+		at := s.state.histAt[i]
+		if !at.IsZero() && elapsedSince(now, at) >= historyWindow {
+			if s.state.up[i] != 0 || s.state.down[i] != 0 {
+				s.state.up[i] = 0
+				s.state.down[i] = 0
+				expired = true
+			}
+			s.state.histAt[i] = time.Time{}
+		}
+	}
+	if expired {
+		s.state.histSeq++
+	}
+	return expired
+}
+
+func (s *Service) copyExpiredHistoryLocked(now time.Time) (up, down []int64) {
+	gap, _ := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
+	up = padHistoryCopy(s.state.up, gap)
+	down = padHistoryCopy(s.state.down, gap)
+	if !now.IsZero() && len(s.state.histAt) > 0 && gap < trafficHistory {
+		histAt := padTimeHistoryCopy(s.state.histAt, gap)
+		n := min(len(histAt), len(up), len(down))
+		for i := range n {
+			if !histAt[i].IsZero() && elapsedSince(now, histAt[i]) >= historyWindow {
+				up[i] = 0
+				down[i] = 0
+			}
+		}
+	}
+	return up, down
+}
+
+func padTimeHistoryCopy(src []time.Time, gap int) []time.Time {
+	if gap < 1 || len(src) == 0 {
+		return slices.Clone(src)
+	}
+	if gap >= trafficHistory {
+		return make([]time.Time, trafficHistory)
+	}
+	out := slices.Clone(src)
+	for range gap {
+		out = appendTimeRing(out, time.Time{}, trafficHistory)
+	}
+	return out
+}
+
+func padHistoryCopy(src []int64, gap int) []int64 {
+	if gap < 1 || len(src) == 0 {
+		return slices.Clone(src)
+	}
+	if gap >= trafficHistory {
+		return make([]int64, trafficHistory)
+	}
+	out := slices.Clone(src)
+	for range gap {
+		out = appendRing(out, 0, trafficHistory)
+	}
+	return out
+}
+
 func (s *Service) onTraffic(t controller.Traffic) {
+	s.applyTraffic(0, false, t)
+}
+
+func (s *Service) onTrafficFor(gen uint64, t controller.Traffic) {
+	s.applyTraffic(gen, true, t)
+}
+
+func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) {
+	var now time.Time
+	if s.d.now != nil {
+		now = s.d.now()
+	}
 	s.mu.Lock()
+	if checkGen && s.trafficGen != gen {
+		s.mu.Unlock()
+		return
+	}
+	splitChanged := false
+	if !now.IsZero() && !s.state.lastConnsAt.IsZero() && !s.connsFreshLocked(now) {
+		s.state.innerUp, s.state.innerDown = 0, 0
+		if s.state.st.ProxyUp != 0 || s.state.st.ProxyDown != 0 || s.state.st.DirectUp != 0 || s.state.st.DirectDown != 0 {
+			s.state.st.ProxyUp, s.state.st.ProxyDown = 0, 0
+			s.state.st.DirectUp, s.state.st.DirectDown = 0, 0
+			splitChanged = true
+		}
+	}
+	if t.Up == 0 {
+		s.state.innerUp = 0
+	}
+	if t.Down == 0 {
+		s.state.innerDown = 0
+	}
 	up, down := max(0, t.Up-s.state.innerUp), max(0, t.Down-s.state.innerDown) // chains count once (onConnections)
 	prevUp, prevDown := s.state.st.Up, s.state.st.Down
+	// /traffic is the authoritative 1Hz source for total speed: do not guess
+	// non-zero proxy/direct attribution, only zero stale split rates when the
+	// corresponding total direction actually drops to 0, or apply fresh
+	// post-idle /connections split rates once that direction turns positive.
+	if up == 0 {
+		if s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0 {
+			s.state.st.ProxyUp, s.state.st.DirectUp = 0, 0
+			splitChanged = true
+		}
+		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+		s.state.pendingUpAt = time.Time{}
+		if !now.IsZero() && (s.state.zeroUpAt.IsZero() || prevUp > 0) {
+			s.state.zeroUpAt = now
+		}
+	} else if !s.state.pendingUpAt.IsZero() {
+		if s.state.st.ProxyUp == 0 && s.state.st.DirectUp == 0 &&
+			(now.IsZero() || elapsedSince(now, s.state.pendingUpAt) <= trafficStaleAfter) {
+			s.state.st.ProxyUp, s.state.st.DirectUp = s.state.pendingProxyUp, s.state.pendingDirectUp
+			splitChanged = s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0
+		}
+		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+		s.state.pendingUpAt = time.Time{}
+	}
+	if down == 0 {
+		if s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0 {
+			s.state.st.ProxyDown, s.state.st.DirectDown = 0, 0
+			splitChanged = true
+		}
+		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+		s.state.pendingDownAt = time.Time{}
+		if !now.IsZero() && (s.state.zeroDownAt.IsZero() || prevDown > 0) {
+			s.state.zeroDownAt = now
+		}
+	} else if !s.state.pendingDownAt.IsZero() {
+		if s.state.st.ProxyDown == 0 && s.state.st.DirectDown == 0 &&
+			(now.IsZero() || elapsedSince(now, s.state.pendingDownAt) <= trafficStaleAfter) {
+			s.state.st.ProxyDown, s.state.st.DirectDown = s.state.pendingProxyDown, s.state.pendingDirectDown
+			splitChanged = splitChanged || s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0
+		}
+		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+		s.state.pendingDownAt = time.Time{}
+	}
 	idle := up == 0 && down == 0 && prevUp == 0 && prevDown == 0 &&
+		!splitChanged &&
+		s.state.st.ProxyUp == 0 && s.state.st.ProxyDown == 0 &&
+		s.state.st.DirectUp == 0 && s.state.st.DirectDown == 0 &&
 		len(s.state.up) >= trafficHistory && len(s.state.down) >= trafficHistory &&
 		allZeroInt64(s.state.up) && allZeroInt64(s.state.down)
+	if !now.IsZero() {
+		s.padTrafficGapLocked(now)
+		s.state.lastTrafficAt = now
+		s.state.historyAt = now
+		s.state.lastHistPad = 0
+	}
 	s.state.up = appendRing(s.state.up, up, trafficHistory)
 	s.state.down = appendRing(s.state.down, down, trafficHistory)
+	s.state.histAt = appendTimeRing(s.state.histAt, now, trafficHistory)
+	if !now.IsZero() {
+		s.expireHistoryLocked(now)
+	}
+	if !idle {
+		s.state.histSeq++
+	}
 	s.state.st.Up, s.state.st.Down = up, down
 	s.mu.Unlock()
 	if !idle {
-		s.emitUI(TopicTraffic)
+		if splitChanged {
+			s.emitUI(TopicTraffic, TopicMetrics)
+		} else {
+			s.emitUI(TopicTraffic)
+		}
+		s.pushAndroidNotification(false)
 	}
 }
 
@@ -560,11 +952,81 @@ func (s *Service) resetConnTracker() {
 }
 
 func (s *Service) onConnections(c controller.Connections) {
+	s.applyConnections(0, false, c)
+}
+
+func (s *Service) onConnectionsFor(gen uint64, c controller.Connections) {
+	s.applyConnections(gen, true, c)
+}
+
+func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Connections) {
 	now := s.d.now()
+	if checkGen {
+		s.mu.RLock()
+		stale := s.connsGen != gen
+		s.mu.RUnlock()
+		if stale {
+			return
+		}
+	}
 	s.connTrackMu.Lock()
+	if checkGen {
+		s.mu.RLock()
+		stale := s.connsGen != gen
+		s.mu.RUnlock()
+		if stale {
+			s.connTrackMu.Unlock()
+			return
+		}
+	}
+	prevConnAt := s.state.tracker.prevAt
 	active, closed, deltas := s.state.tracker.updateWithDeltas(c, now)
 	s.connTrackMu.Unlock()
 	s.mu.Lock()
+	if checkGen && s.connsGen != gen {
+		if s.streamCancel == nil {
+			s.mu.Unlock()
+			// Preserve byte deltas already consumed from connTracker even
+			// during full core shutdown, without updating live speeds or UI.
+			_ = s.stats.recordDeltas(active, deltas, now)
+			return
+		}
+		// Stream was canceled right after updateWithDeltas consumed deltas:
+		// keep active/closed membership and totals/stats accounting consistent
+		// without publishing stale live speeds or updating lastConnsAt.
+		var inTotUp, inTotDown int64
+		activeCount := 0
+		for i := range active {
+			active[i].UpSpeed, active[i].DownSpeed = 0, 0
+			if active[i].IsInner() || active[i].CaptureReturn {
+				inTotUp += active[i].Upload
+				inTotDown += active[i].Download
+			}
+			if !active[i].CaptureReturn {
+				activeCount++
+			}
+		}
+		s.setConnsLocked(active)
+		for i := len(closed) - 1; i >= 0; i-- {
+			s.state.closed.Push(closed[i])
+		}
+		for _, cn := range closed {
+			if cn.IsInner() || cn.CaptureReturn {
+				s.state.innerClosedUp += cn.Upload
+				s.state.innerClosedDown += cn.Download
+			}
+		}
+		s.state.st.Connections = activeCount
+		s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
+		s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
+		s.mu.Unlock()
+		if changed := s.stats.recordDeltas(active, deltas, now); s.stats.shouldEmit(changed, now) {
+			s.emitUI(TopicConns, TopicStats)
+		} else {
+			s.emitUI(TopicConns)
+		}
+		return
+	}
 	hadConns := len(s.state.conns) > 0
 	s.setConnsLocked(active)
 	for i := len(closed) - 1; i >= 0; i-- { // closed is newest first
@@ -574,14 +1036,29 @@ func (s *Service) onConnections(c controller.Connections) {
 	// return leg (lanflow-mitm-up, docs/capture.md §9) is a connection of
 	// its own whose bytes the core counts once more in its totals and in
 	// /traffic: they are taken out, so each flow counts once.
-	var inUp, inDown, inTotUp, inTotDown int64
+	var inUp, inDown, postInUp, postInDown, inTotUp, inTotDown int64
 	var proxyUp, proxyDown, directUp, directDown int64
+	var postProxyUp, postProxyDown, postDirectUp, postDirectDown int64
 	activeCount := 0
-	for _, cn := range active {
+	for i, cn := range active {
+		isPostUp := s.state.zeroUpAt.IsZero() ||
+			(!prevConnAt.IsZero() && prevConnAt.After(s.state.zeroUpAt)) ||
+			(deltas[i].isNew && !cn.Start.IsZero() && cn.Start.After(s.state.zeroUpAt))
+		isPostDown := s.state.zeroDownAt.IsZero() ||
+			(!prevConnAt.IsZero() && prevConnAt.After(s.state.zeroDownAt)) ||
+			(deltas[i].isNew && !cn.Start.IsZero() && cn.Start.After(s.state.zeroDownAt))
 		if cn.IsInner() || cn.CaptureReturn {
-			inUp, inDown = inUp+cn.UpSpeed, inDown+cn.DownSpeed
+			if !deltas[i].longGap {
+				inUp, inDown = inUp+cn.UpSpeed, inDown+cn.DownSpeed
+				if isPostUp {
+					postInUp += cn.UpSpeed
+				}
+				if isPostDown {
+					postInDown += cn.DownSpeed
+				}
+			}
 			inTotUp, inTotDown = inTotUp+cn.Upload, inTotDown+cn.Download
-		} else {
+		} else if !deltas[i].longGap {
 			chains := cn.Chains
 			if cn.CaptureLeg && len(cn.CaptureReturnChains) > 0 {
 				chains = cn.CaptureReturnChains
@@ -590,9 +1067,21 @@ func (s *Service) onConnections(c controller.Connections) {
 			case isDirectChain(chains):
 				directUp += cn.UpSpeed
 				directDown += cn.DownSpeed
+				if isPostUp {
+					postDirectUp += cn.UpSpeed
+				}
+				if isPostDown {
+					postDirectDown += cn.DownSpeed
+				}
 			case !isRejectChain(chains):
 				proxyUp += cn.UpSpeed
 				proxyDown += cn.DownSpeed
+				if isPostUp {
+					postProxyUp += cn.UpSpeed
+				}
+				if isPostDown {
+					postProxyDown += cn.DownSpeed
+				}
 			}
 		}
 		if !cn.CaptureReturn {
@@ -605,32 +1094,96 @@ func (s *Service) onConnections(c controller.Connections) {
 			s.state.innerClosedDown += cn.Download
 		}
 	}
-	s.state.innerUp, s.state.innerDown = inUp, inDown
 	prevConns, prevUp, prevDown, prevMem := s.state.st.Connections, s.state.st.TotalUp, s.state.st.TotalDown, s.state.st.Memory
 	prevPUp, prevPDown, prevDUp, prevDDown := s.state.st.ProxyUp, s.state.st.ProxyDown, s.state.st.DirectUp, s.state.st.DirectDown
+	prevTotUp, prevTotDown := s.state.st.Up, s.state.st.Down
 	s.state.st.Connections = activeCount
-	s.state.st.ProxyUp, s.state.st.ProxyDown = proxyUp, proxyDown
-	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
 	s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
 	s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
-	if onAndroid() && (s.background.Load() || s.screenOff.Load()) {
-		// /traffic is paused off-screen on Android; derive total speeds from
-		// active connections so widget updates stay accurate.
+	s.state.lastConnsAt = now
+	trafficFresh := s.trafficCancel != nil && !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
+	s.state.innerUp, s.state.innerDown = postInUp, postInDown
+	if !s.state.zeroUpAt.IsZero() && (s.state.st.Up > 0 || !trafficFresh) && !prevConnAt.IsZero() && prevConnAt.After(s.state.zeroUpAt) {
+		s.state.zeroUpAt = time.Time{}
+	}
+	if !s.state.zeroDownAt.IsZero() && (s.state.st.Down > 0 || !trafficFresh) && !prevConnAt.IsZero() && prevConnAt.After(s.state.zeroDownAt) {
+		s.state.zeroDownAt = time.Time{}
+	}
+	if trafficFresh {
+		// Keep authoritative zero /traffic directions cleared even when a
+		// lagging /connections snapshot still reports pre-idle bytes, and
+		// exclude pre-idle crossing windows even after /traffic resumes.
+		if s.state.st.Up == 0 {
+			if postProxyUp != 0 || postDirectUp != 0 {
+				s.state.pendingProxyUp, s.state.pendingDirectUp = postProxyUp, postDirectUp
+				s.state.pendingUpAt = now
+			} else {
+				s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+				s.state.pendingUpAt = time.Time{}
+			}
+			proxyUp, directUp = 0, 0
+		} else {
+			s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+			s.state.pendingUpAt = time.Time{}
+			proxyUp, directUp = postProxyUp, postDirectUp
+		}
+		if s.state.st.Down == 0 {
+			if postProxyDown != 0 || postDirectDown != 0 {
+				s.state.pendingProxyDown, s.state.pendingDirectDown = postProxyDown, postDirectDown
+				s.state.pendingDownAt = now
+			} else {
+				s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+				s.state.pendingDownAt = time.Time{}
+			}
+			proxyDown, directDown = 0, 0
+		} else {
+			s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+			s.state.pendingDownAt = time.Time{}
+			proxyDown, directDown = postProxyDown, postDirectDown
+		}
+	} else {
+		// Fallback to post-idle filtered connection rates when /traffic is
+		// stopped, stalled/reconnecting, or has not yet delivered its first
+		// sample, without letting pre-idle crossing windows resurrect old speeds.
+		proxyUp, directUp = postProxyUp, postDirectUp
+		proxyDown, directDown = postProxyDown, postDirectDown
 		s.state.st.Up = proxyUp + directUp
 		s.state.st.Down = proxyDown + directDown
+		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+		s.state.pendingUpAt, s.state.pendingDownAt = time.Time{}, time.Time{}
 	}
+	s.state.st.ProxyUp, s.state.st.ProxyDown = proxyUp, proxyDown
+	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
 	if c.Memory > 0 {
 		s.state.st.Memory = c.Memory
 	}
+	histExpired := s.expireHistoryLocked(now)
+	histAdvanced := false
+	histPad, _ := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
+	if histExpired {
+		s.state.lastHistPad = histPad
+	} else if (!allZeroInt64(s.state.up) || !allZeroInt64(s.state.down)) && histPad != s.state.lastHistPad {
+		s.state.lastHistPad = histPad
+		histAdvanced = true
+	}
+	liveSpeedChanged := s.state.st.Up != prevTotUp || s.state.st.Down != prevTotDown
+	trafficChanged := liveSpeedChanged || histExpired || histAdvanced
 	metricsChanged := s.state.st.Connections != prevConns ||
 		s.state.st.TotalUp != prevUp || s.state.st.TotalDown != prevDown ||
 		s.state.st.ProxyUp != prevPUp || s.state.st.ProxyDown != prevPDown ||
 		s.state.st.DirectUp != prevDUp || s.state.st.DirectDown != prevDDown ||
+		liveSpeedChanged ||
 		s.state.st.Memory != prevMem
 	s.mu.Unlock()
-	if metricsChanged {
+	switch {
+	case metricsChanged && trafficChanged:
+		s.emitUI(TopicConns, TopicMetrics, TopicTraffic)
+	case trafficChanged:
+		s.emitUI(TopicConns, TopicTraffic)
+	case metricsChanged:
 		s.emitUI(TopicConns, TopicMetrics)
-	} else {
+	default:
 		s.emitUI(TopicConns)
 	}
 	s.pushAndroidNotification(false)
@@ -673,6 +1226,7 @@ type connSample struct {
 // of connections that disappeared since the previous snapshot.
 type connTracker struct {
 	prev          map[string]connSample
+	prevAt        time.Time
 	seq           uint64
 	captureChains map[string][]string // downstream conn ID → paired return chains
 }
@@ -680,8 +1234,9 @@ type connTracker struct {
 // connByteDelta carries the per-connection byte growth computed by connTracker
 // so statsStore can skip maintaining a duplicate previous-bytes map.
 type connByteDelta struct {
-	du, dd int64
-	isNew  bool
+	du, dd  int64
+	isNew   bool
+	longGap bool // average spans >15s (keep on connection for switch protection, exclude from live totals/inner)
 }
 
 // update maps the snapshot to model connections (chains outermost first,
@@ -698,6 +1253,9 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 	}
 	t.seq++
 	seq := t.seq
+	prevAt := t.prevAt
+	t.prevAt = now
+	slept := !prevAt.IsZero() && elapsedSince(now, prevAt) > 15*time.Second
 	active = make([]model.Connection, 0, len(c.Connections))
 	deltas = make([]connByteDelta, 0, len(c.Connections))
 	for _, rc := range c.Connections {
@@ -711,8 +1269,14 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 			if rc.Download > p.down {
 				d.dd = rc.Download - p.down
 			}
-			dt := now.Sub(p.at).Seconds()
-			if dt > 0 {
+			// Keep suspend-inclusive average throughput for existing connections
+			// so sustained transfers stay protected by ShouldCloseOnSwitch, but
+			// mark long-gap averages so they are excluded from live aggregation.
+			gap := elapsedSince(now, p.at)
+			if gap > 15*time.Second {
+				d.longGap = true
+			}
+			if dt := gap.Seconds(); dt > 0 {
 				m.UpSpeed = int64(float64(d.du) / dt)
 				m.DownSpeed = int64(float64(d.dd) / dt)
 			}
@@ -722,6 +1286,26 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 			}
 			if rc.Download > 0 {
 				d.dd = rc.Download
+			}
+			if !slept && (d.du > 0 || d.dd > 0) {
+				if !prevAt.IsZero() {
+					if win := elapsedSince(now, prevAt); win > 0 {
+						// Floor the denominator at 1s so sub-second stream restarts
+						// (e.g. foreground/background switches) do not amplify bursts.
+						dt := max(win, time.Second)
+						if !rc.Start.IsZero() && rc.Start.After(prevAt) && now.After(rc.Start) {
+							dt = min(dt, max(elapsedSince(now, rc.Start), time.Second))
+						}
+						m.UpSpeed = int64(float64(d.du) / dt.Seconds())
+						m.DownSpeed = int64(float64(d.dd) / dt.Seconds())
+					}
+				} else if !rc.Start.IsZero() {
+					if age := elapsedSince(now, rc.Start); age > 0 && age <= 2*time.Second {
+						dt := max(age, time.Second).Seconds()
+						m.UpSpeed = int64(float64(d.du) / dt)
+						m.DownSpeed = int64(float64(d.dd) / dt)
+					}
+				}
 			}
 		}
 		t.prev[rc.ID] = connSample{up: rc.Upload, down: rc.Download, at: now, conn: m, seenSeq: seq}

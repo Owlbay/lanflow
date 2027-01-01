@@ -127,14 +127,40 @@ func (s *Service) androidBatteryMode() string {
 	return mode
 }
 
+type androidNotifyKey struct {
+	mode       model.Mode
+	node       string
+	showSpeed  bool
+	up         int64
+	down       int64
+	proxyUp    int64
+	proxyDown  int64
+	directUp   int64
+	directDown int64
+	hasUp      bool
+	hasDown    bool
+	hasSplitUp bool
+	hasSplitDn bool
+	histSeq    uint64
+	histPad    int
+}
+
+func (prev androidNotifyKey) edgeTo(next androidNotifyKey) bool {
+	return prev.hasUp != next.hasUp ||
+		prev.hasDown != next.hasDown ||
+		(!prev.hasSplitUp && next.hasSplitUp) ||
+		(!prev.hasSplitDn && next.hasSplitDn)
+}
+
 func androidNotificationInterval(batteryMode string) time.Duration {
 	switch batteryMode {
 	case model.AndroidBatteryPerformance:
-		return time.Second
+		return 900 * time.Millisecond
 	case model.AndroidBatteryPowerSaver:
 		return 4 * time.Second
 	default:
-		return 1500 * time.Millisecond
+		// Slightly under 1s so the 1Hz /traffic stream never skips every other tick.
+		return 950 * time.Millisecond
 	}
 }
 
@@ -154,44 +180,137 @@ func (s *Service) pushAndroidNotification(force bool) {
 		s.mu.Unlock()
 		return
 	}
-	if !force {
-		if set.BatteryMode == model.AndroidBatteryPowerSaver && s.background.Load() {
-			s.mu.Unlock()
-			return
-		}
-		gap := androidNotificationInterval(set.BatteryMode)
-		if !s.lastNotify.IsZero() && now.Sub(s.lastNotify) < gap {
-			s.mu.Unlock()
-			return
-		}
-	}
-	s.lastNotify = now
-	s.mu.Unlock()
-
-	if !s.notifyBusy.CompareAndSwap(false, true) {
-		if force {
-			s.notifyAgain.Store(true) // sent when the one in flight is done
-		}
-		return
-	}
 	group := px.MainGroup
 	if st.Mode == model.ModeGlobal {
 		group = "GLOBAL"
 	}
 	node := resolveNodeMap(groupIndex(px), group)
+	showSpeed := set.NotifySpeed && !(set.BatteryMode == model.AndroidBatteryPowerSaver && s.background.Load())
+	var upHist, downHist []int64
+	key := androidNotifyKey{
+		mode:      st.Mode,
+		node:      node,
+		showSpeed: showSpeed,
+	}
+	totUp, totDown := st.Up, st.Down
+	proxyUp, proxyDown := st.ProxyUp, st.ProxyDown
+	directUp, directDown := st.DirectUp, st.DirectDown
+	if showSpeed {
+		// Expire old history samples across pauses / screen-off gaps using
+		// historyAt (preserved across temporary stream cancellations) without
+		// touching lastTrafficAt (which tracks live stream freshness).
+		gap, _ := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
+		upHist, downHist = s.copyExpiredHistoryLocked(now)
+		// Expire cached totals and connection-derived split rates independently
+		// based on each source's own freshness window.
+		sawTraffic := !s.state.lastTrafficAt.IsZero() || !s.state.historyAt.IsZero()
+		sawConns := !s.state.lastConnsAt.IsZero()
+		trafficFresh := !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
+		connsFresh := s.connsFreshLocked(now)
+		if sawTraffic || sawConns {
+			if !connsFresh {
+				proxyUp, proxyDown = 0, 0
+				directUp, directDown = 0, 0
+			}
+			if !trafficFresh {
+				if connsFresh {
+					totUp = proxyUp + directUp
+					totDown = proxyDown + directDown
+				} else {
+					totUp, totDown = 0, 0
+				}
+			}
+		}
+		key.up = totUp
+		key.down = totDown
+		key.proxyUp = proxyUp
+		key.proxyDown = proxyDown
+		key.directUp = directUp
+		key.directDown = directDown
+		key.hasSplitUp = proxyUp > 0 || directUp > 0
+		key.hasSplitDn = proxyDown > 0 || directDown > 0
+		key.hasUp = totUp > 0 || key.hasSplitUp
+		key.hasDown = totDown > 0 || key.hasSplitDn
+		if !allZeroInt64(upHist) || !allZeroInt64(downHist) {
+			key.histSeq = s.state.histSeq
+			key.histPad = min(gap, trafficHistory)
+		}
+	} else {
+		totUp, totDown = 0, 0
+		proxyUp, proxyDown = 0, 0
+		directUp, directDown = 0, 0
+	}
+	if !force {
+		if !showSpeed && s.hasLastNotify && key == s.lastNotifyKey {
+			// Speed display is off (or paused in background Power Saver) and
+			// title/mode/node are unchanged: skip the notification JNI call,
+			// but still keep home-screen widgets synced.
+			s.mu.Unlock()
+			s.pushAndroidExternalState()
+			return
+		}
+		if set.BatteryMode == model.AndroidBatteryPowerSaver && s.background.Load() {
+			s.mu.Unlock()
+			s.pushAndroidExternalState()
+			return
+		}
+		if showSpeed && s.hasLastNotify && key == s.lastNotifyKey {
+			// Skip unchanged frames (including duplicate /connections snapshots
+			// while history is active) without consuming the throttle window.
+			s.mu.Unlock()
+			return
+		}
+		gap := androidNotificationInterval(set.BatteryMode)
+		isNewTraffic := showSpeed && s.hasLastNotify && key.histSeq != s.lastNotifyKey.histSeq
+		speedEdge := showSpeed && s.hasLastNotify && s.lastNotifyKey.edgeTo(key)
+		ref := s.lastNotify
+		if isNewTraffic {
+			// Fresh 1Hz /traffic ticks are paced independently so a changed
+			// /connections split snapshot right before /traffic never starves it.
+			ref = s.lastTrafficNotify
+		}
+		if !speedEdge && !ref.IsZero() && elapsedSince(now, ref) < gap {
+			s.mu.Unlock()
+			return
+		}
+	}
+	if s.notifyBusy {
+		if force || (showSpeed && s.hasLastNotify && (s.lastNotifyKey.edgeTo(key) || key.histSeq != s.lastNotifyKey.histSeq)) {
+			s.notifyAgain = true // re-send latest state once the in-flight call returns
+		}
+		s.mu.Unlock()
+		return
+	}
+	s.notifyBusy = true
+	if !s.hasLastNotify || key.histSeq != s.lastNotifyKey.histSeq {
+		s.lastTrafficNotify = now
+	}
+	s.lastNotify = now
+	s.lastNotifyKey = key
+	s.hasLastNotify = true
+	s.mu.Unlock()
+
 	ns := tunnel.NotificationStats{
-		Mode:       st.Mode,
-		Node:       node,
-		ShowSpeed:  set.NotifySpeed,
-		ProxyUp:    st.ProxyUp,
-		ProxyDown:  st.ProxyDown,
-		DirectUp:   st.DirectUp,
-		DirectDown: st.DirectDown,
+		Mode:        st.Mode,
+		Node:        node,
+		ShowSpeed:   showSpeed,
+		Up:          totUp,
+		Down:        totDown,
+		ProxyUp:     proxyUp,
+		ProxyDown:   proxyDown,
+		DirectUp:    directUp,
+		DirectDown:  directDown,
+		UpHistory:   upHist,
+		DownHistory: downHist,
 	}
 	s.goBackground(func() {
 		s.d.android.UpdateNotification(ns)
-		s.notifyBusy.Store(false)
-		if s.notifyAgain.Swap(false) {
+		s.mu.Lock()
+		again := s.notifyAgain
+		s.notifyAgain = false
+		s.notifyBusy = false
+		s.mu.Unlock()
+		if again {
 			s.pushAndroidNotification(true)
 			return
 		}

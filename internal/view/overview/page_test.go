@@ -512,6 +512,29 @@ func TestCurveGoesFlat(t *testing.T) {
 	}
 }
 
+// TestCurveEarlySamples: a running core with 0 or 1 samples still draws a
+// baseline or rising segment instead of leaving the speed card blank.
+func TestCurveEarlySamples(t *testing.T) {
+	var v curve
+	tt := ui.NewTester(func(c *ui.Context) {
+		v.update(c, nil, true)
+	}, 200, 100)
+	tt.Frame()
+	if len(v.drawn) != 2 || v.drawn[0] != 0 || v.drawn[1] != 0 {
+		t.Fatalf("0 samples drawn = %v, want [0 0]", v.drawn)
+	}
+	tt = ui.NewTester(func(c *ui.Context) {
+		v.update(c, []int64{4096}, true)
+	}, 200, 100)
+	tt.Frame()
+	if len(v.drawn) != 2 || v.drawn[0] != 4096 || v.drawn[1] != 4096 {
+		t.Fatalf("1 sample drawn = %v, want [4096 4096]", v.drawn)
+	}
+	if len(v.samples) != 1 || v.samples[0] != 4096 {
+		t.Fatalf("1 sample raw = %v, want [4096]", v.samples)
+	}
+}
+
 // today is the fake API with known traffic at 13 o'clock and before.
 type today struct{ *fake.Fake }
 

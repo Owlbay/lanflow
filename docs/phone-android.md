@@ -145,8 +145,8 @@ keytool -list -v -keystore lanflow-release.jks -alias lanflow
   - **自动选取与图标展示**：分应用代理页内置常见国内/海外应用规则（`model.AutoSelectAndroidApps`），支持一键「自动绕过国内应用（推荐）」、「自动仅代理海外应用」及模式内「自动选取」，减少手动逐个勾选；原生通过 `PackageManager.getApplicationIcon` 导出 96×96 PNG 图标（`VPN.AppIcon` -> `API.AppIcon`）并在分应用列表行内异步缓存渲染。
   - 通过 `AndroidManifest.xml` 声明 `QUERY_ALL_PACKAGES`，由 `Android.kt` / `LanflowVpnService.kt` 查询已安装应用并同步给应用列表。勾选的应用先记在页面上，点「应用更改」或离开页面时一次保存；VPN 运行中改了模式、包名或「绕过系统应用」会自动重启隧道使其生效。
 - **通知栏分流速度统计**（`NotifySpeed` + `tunnel.AndroidHost.UpdateNotification`）：
-  - `Service.onConnections` 按出口链拆分代理与直连上下行速率（`ProxyUp` / `ProxyDown` / `DirectUp` / `DirectDown`），节流后推送至 `LanflowVpnService`。
-  - 常驻通知的标题是「节点 · 模式」（直连模式只写模式，还不知道时写「正在连接…」）；「通知栏实时速度」（设置 › 常规）打开时正文是代理/直连两行分流速率，关闭时没有正文。带两个按钮：「模式：规则」点一次换到下一个模式，「停止」断开 VPN。安卓 14 起常驻通知可以划掉，划掉后到下次启动 VPN 前不再出现。`setOnlyAlertOnce(true)` 防响铃；息屏状态下自动跳过通知刷新。
+  - 亮屏期间（省电模式后台除外）保持轻量的 `/traffic` 1Hz 流提供实时总速率（`Up` / `Down`）与 60 秒趋势历史，`/connections` 提供真实代理/直连分流速率（`ProxyUp` / `ProxyDown` / `DirectUp` / `DirectDown`），并在对应方向总速率归零时同步清零；息屏或省电模式后台自动暂停 `/traffic` 以省电；节流后推送至 `LanflowVpnService`。
+  - 常驻通知的标题是「节点 · 模式」（直连模式只写模式，还不知道时写「正在连接…」）；「通知栏实时速度」（设置 › 常规）打开时使用 `DecoratedCustomViewStyle` 自定义视图，折叠态显示总上下行摘要与迷你趋势火花线，展开态显示总下载/上传速率、代理/直连两行分流明细及 60 秒上下行双曲线速度趋势图（算法参考主界面速度趋势图：右对齐 60 秒窗口、五点加权平滑、水平切线三次贝塞尔曲线、渐变填充与最新采样点），并跟随系统通知栏深浅色；关闭时没有正文。带两个按钮：「模式：规则」点一次换到下一个模式，「停止」断开 VPN。安卓 14 起常驻通知可以划掉，划掉后到下次启动 VPN 前不再出现。`setOnlyAlertOnce(true)` 防响铃；息屏状态下自动跳过通知刷新。
 - **通知渠道与锁屏**：
   - 三个渠道：连接状态（`lanflow.vpn`，常驻通知，低打扰）、连接中断（`lanflow.conn`，高）、订阅与同步（`lanflow.subs`，默认）；旧的 `mygo` 渠道删掉，在系统里关掉或调低过它的，沿用到「连接中断」和「订阅与同步」。在系统里关掉某个渠道后，设置里对应开关写「已在系统中关闭」。
   - 用户在系统里选了锁屏隐藏敏感内容时，锁屏上换成公开版：常驻通知是「VPN 已连接」，事件通知只有固定标题，不带订阅、节点和网络名。没选时照常显示全文，应用不能强制。
