@@ -1256,4 +1256,58 @@ func TestAndroidNotificationSplitEdgeAndIndependentExpiry(t *testing.T) {
 	if third.Down != 1000 || third.DirectDown != 0 || third.ProxyDown != 0 {
 		t.Fatalf("stale split rates kept alongside fresh /traffic total: %+v", third)
 	}
+
+	// Sustained download split active while a 1s upload starts: upload split
+	// attribution arriving 30ms after /traffic must bypass throttle independently.
+	tUp := base.Add(35 * time.Second)
+	now.Store(tUp)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 1000000, Start: base, Chains: []string{"DIRECT"}},
+		},
+	})
+	h.s.onTraffic(controller.Traffic{Up: 2048, Down: 50000})
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ok := n > 0 && ah.notifs[n-1].Up == 2048 && ah.notifs[n-1].DirectDown > 0
+		ah.mu.Unlock()
+		if ok {
+			break
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	ah.mu.Lock()
+	beforeUpSplit := len(ah.notifs)
+	ah.mu.Unlock()
+
+	now.Store(tUp.Add(30 * time.Millisecond))
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "d1", Download: 1001500, Start: base, Chains: []string{"DIRECT"}},
+			{ID: "u1", Upload: 2048, Start: tUp, Chains: []string{"DIRECT"}},
+		},
+	})
+	gotUpSplit := waitNotif(beforeUpSplit + 1)
+	if gotUpSplit.DirectUp != 2048 {
+		t.Fatalf("upload split edge suppressed while download split active: %+v", gotUpSplit)
+	}
+
+	// When /traffic is stale (>3s) but /connections is fresh and empty,
+	// notification replaces expired /traffic total with 0 instead of stale bytes.
+	tStale := base.Add(45 * time.Second)
+	now.Store(tStale)
+	h.s.onTraffic(controller.Traffic{Down: 100000})
+	now.Store(tStale.Add(2 * time.Second))
+	h.s.onConnections(controller.Connections{})
+	ah.mu.Lock()
+	beforeStale := len(ah.notifs)
+	ah.mu.Unlock()
+	now.Store(tStale.Add(4 * time.Second))
+	h.s.pushAndroidNotification(true)
+	gotReplaced := waitNotif(beforeStale + 1)
+	if gotReplaced.Down != 0 || gotReplaced.Up != 0 {
+		t.Fatalf("expired /traffic total not replaced by fresh empty /connections: %+v", gotReplaced)
+	}
 }

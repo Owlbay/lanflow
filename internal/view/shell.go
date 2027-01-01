@@ -291,6 +291,11 @@ func New(api app.API, opts Options) *Shell {
 	s.later = func(d time.Duration, fn func()) { time.AfterFunc(d, fn) }
 	s.sys.wants, s.sys.pending = notifySwitches(api), pendingKeys(api)
 	s.unseen.Store(opts.Headless)
+	if opts.Headless {
+		if b, ok := api.(interface{ SetBackground(bool) }); ok {
+			b.SetBackground(true)
+		}
+	}
 	if opts.Remote {
 		s.agents.host, _ = api.(askHost)
 	} else {

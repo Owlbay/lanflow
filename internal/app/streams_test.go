@@ -530,6 +530,79 @@ func TestPostIdleSplitRatePreservedOnNextPositiveTraffic(t *testing.T) {
 	if st.DirectDown != 0 || st.ProxyDown != 0 {
 		t.Fatalf("stale pre-idle split rate resurrected after zero /traffic: %+v", st)
 	}
+
+	// Pre-idle burst spanning a 3s background /connections interval (started
+	// before zeroDownAt) must NOT be staged or paired with a new positive tick.
+	now = base.Add(10 * time.Second)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "preidle", Download: 1000, Start: base.Add(8 * time.Second), Chains: []string{"DIRECT"}},
+		},
+	})
+	now = base.Add(11 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	now = base.Add(12 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	now = base.Add(13 * time.Second)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "preidle", Download: 1000 + 3*996677, Start: base.Add(8 * time.Second), Chains: []string{"DIRECT"}},
+		},
+	})
+	now = base.Add(14 * time.Second)
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 1024})
+	st = h.s.Status()
+	if st.Down != 1024 || st.DirectDown != 0 || st.ProxyDown != 0 {
+		t.Fatalf("pre-idle 3s burst paired with new positive /traffic tick: %+v", st)
+	}
+}
+
+func TestStaleInnerRatesExpiredBeforeTrafficSubtraction(t *testing.T) {
+	h := newHarness(t, nil)
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.trafficCancel = func() {}
+	h.s.mu.Unlock()
+
+	// Seed a 100 KB/s inner-hop estimate at t=0.
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "inner1", Download: 100000, Start: base.Add(-time.Second), Chains: []string{"INNER"}},
+		},
+	})
+	// Once /connections stalls past trafficStaleAfter (3s), applyTraffic must
+	// expire innerDown instead of suppressing a 50 KB/s direct download to 0.
+	now = base.Add(5 * time.Second)
+	h.s.onTraffic(controller.Traffic{Down: 50000})
+	st := h.s.Status()
+	if st.Down != 50000 {
+		t.Fatalf("stale inner rate suppressed fresh /traffic: got Down=%d, want 50000", st.Down)
+	}
+}
+
+func TestTrafficHistoryCarryDoesNotTurnJitterIntoZero(t *testing.T) {
+	h := newHarness(t, nil)
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+
+	// Seed a 10.999s gap leaving histCarry=999ms, then ordinary 1Hz jitter.
+	h.s.onTraffic(controller.Traffic{Down: 1500})
+	now = now.Add(10999 * time.Millisecond)
+	h.s.onTraffic(controller.Traffic{Down: 1500})
+	now = now.Add(999 * time.Millisecond)
+	h.s.onTraffic(controller.Traffic{Down: 1500})
+	now = now.Add(1001 * time.Millisecond)
+	h.s.onTraffic(controller.Traffic{Down: 1500})
+
+	_, down := h.s.TrafficHistory()
+	tail := down[len(down)-3:]
+	if !slices.Equal(tail, []int64{1500, 1500, 1500}) {
+		t.Fatalf("carry turned normal 1Hz jitter into false zero: tail=%v full=%v", tail, down)
+	}
 }
 
 func TestLateTrafficCallbackRejectedAfterRestart(t *testing.T) {

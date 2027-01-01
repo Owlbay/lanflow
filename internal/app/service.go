@@ -273,6 +273,7 @@ type state struct {
 	pendingProxyUp, pendingDirectUp     int64
 	pendingProxyDown, pendingDirectDown int64
 	pendingUpAt, pendingDownAt          time.Time
+	zeroUpAt, zeroDownAt                time.Time
 
 	// Every GET /rules takes the next rulesSeq; an answer to one numbered
 	// rulesFloor or lower is dropped (refreshRules).

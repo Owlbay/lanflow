@@ -1019,6 +1019,24 @@ func TestHeadlessPhone(t *testing.T) {
 		p.clock.pass(time.Minute)
 		is(t, p, true)
 	})
+	t.Run("headless notifies service background until shown", func(t *testing.T) {
+		api := &bgSpyAPI{Fake: fake.NewInstant()}
+		s := New(api, Options{Mobile: true, Sync: true, Headless: true})
+		t.Cleanup(s.Close)
+		api.mu.Lock()
+		got1 := slices.Clone(api.calls)
+		api.mu.Unlock()
+		if !slices.Equal(got1, []bool{true}) {
+			t.Fatalf("headless New calls = %v, want [true]", got1)
+		}
+		s.Shown()
+		api.mu.Lock()
+		got2 := slices.Clone(api.calls)
+		api.mu.Unlock()
+		if !slices.Equal(got2, []bool{true, false}) {
+			t.Fatalf("after Shown calls = %v, want [true false]", got2)
+		}
+	})
 }
 
 // TestWindowBeforeStart: a service that takes the place of another has the window
@@ -1073,6 +1091,18 @@ func TestWindowReplaced(t *testing.T) {
 type backHost struct {
 	*Background
 	fronts chan bool
+}
+
+type bgSpyAPI struct {
+	*fake.Fake
+	mu    sync.Mutex
+	calls []bool
+}
+
+func (a *bgSpyAPI) SetBackground(hidden bool) {
+	a.mu.Lock()
+	a.calls = append(a.calls, hidden)
+	a.mu.Unlock()
 }
 
 func (backHost) Split() bool                      { return true }

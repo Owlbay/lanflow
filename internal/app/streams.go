@@ -567,6 +567,55 @@ func (s *Service) clearPendingSplitsLocked() {
 	s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
 	s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
 	s.state.pendingUpAt, s.state.pendingDownAt = time.Time{}, time.Time{}
+	s.state.zeroUpAt, s.state.zeroDownAt = time.Time{}, time.Time{}
+}
+
+func (s *Service) connStaleWindowLocked() time.Duration {
+	bg := s.background.Load()
+	if onAndroid() {
+		switch s.state.settings.Android.BatteryMode {
+		case model.AndroidBatteryPerformance:
+			if bg {
+				return 4 * time.Second
+			}
+			return trafficStaleAfter
+		case model.AndroidBatteryPowerSaver:
+			if bg {
+				return 10 * time.Second
+			}
+			return 4 * time.Second
+		}
+	}
+	if bg {
+		return connIntervalHidden + 2*time.Second
+	}
+	return trafficStaleAfter
+}
+
+func (s *Service) connsFreshLocked(now time.Time) bool {
+	if s.state.lastConnsAt.IsZero() {
+		return false
+	}
+	if now.IsZero() {
+		return true
+	}
+	return elapsedSince(now, s.state.lastConnsAt) <= s.connStaleWindowLocked()
+}
+
+func missedHistorySlots(now, historyAt time.Time, carry time.Duration) (pad int, nextCarry time.Duration) {
+	if now.IsZero() || historyAt.IsZero() {
+		return 0, 0
+	}
+	raw := elapsedSince(now, historyAt)
+	if raw < 2*time.Second {
+		return 0, carry
+	}
+	total := raw + carry
+	steps := int(total / time.Second)
+	if steps >= trafficHistory {
+		return trafficHistory, 0
+	}
+	return steps - 1, total - time.Duration(steps)*time.Second
 }
 
 // maxElapsed returns elapsed time including OS suspend (which Go's monotonic
@@ -607,25 +656,18 @@ func appendTimeRing(h []time.Time, v time.Time, n int) []time.Time {
 }
 
 // padTrafficGapLocked inserts zero slots only for genuinely missed seconds
-// (elapsed >= 2s), keeping normal 1Hz timer jitter (e.g. 999ms / 1001ms) free
-// of false dips while carrying fractional remainders across >=2s gaps so
-// sample positions stay aligned with elapsed wall time.
+// (raw elapsed >= 2s), keeping normal 1Hz timer jitter (e.g. 999ms / 1001ms) free
+// of false dips even when a fractional remainder is carried from an earlier gap.
 func (s *Service) padTrafficGapLocked(now time.Time) {
 	if s.state.historyAt.IsZero() {
 		s.state.histCarry = 0
 		return
 	}
-	total := elapsedSince(now, s.state.historyAt) + s.state.histCarry
-	steps := int(total / time.Second)
-	if steps < 2 {
+	pad, nextCarry := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
+	s.state.histCarry = nextCarry
+	if pad < 1 {
 		return
 	}
-	if steps >= trafficHistory {
-		s.state.histCarry = 0
-	} else {
-		s.state.histCarry = total - time.Duration(steps)*time.Second
-	}
-	pad := min(steps-1, trafficHistory)
 	for range pad {
 		s.state.up = appendRing(s.state.up, 0, trafficHistory)
 		s.state.down = appendRing(s.state.down, 0, trafficHistory)
@@ -660,13 +702,7 @@ func (s *Service) expireHistoryLocked(now time.Time) bool {
 }
 
 func (s *Service) copyExpiredHistoryLocked(now time.Time) (up, down []int64) {
-	gap := 0
-	if !now.IsZero() && !s.state.historyAt.IsZero() {
-		gap = int((elapsedSince(now, s.state.historyAt)+s.state.histCarry)/time.Second) - 1
-	}
-	if gap < 0 {
-		gap = 0
-	}
+	gap, _ := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
 	up = padHistoryCopy(s.state.up, gap)
 	down = padHistoryCopy(s.state.down, gap)
 	if !now.IsZero() && len(s.state.histAt) > 0 && gap < trafficHistory {
@@ -728,9 +764,17 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 		s.mu.Unlock()
 		return
 	}
+	splitChanged := false
+	if !now.IsZero() && !s.state.lastConnsAt.IsZero() && !s.connsFreshLocked(now) {
+		s.state.innerUp, s.state.innerDown = 0, 0
+		if s.state.st.ProxyUp != 0 || s.state.st.ProxyDown != 0 || s.state.st.DirectUp != 0 || s.state.st.DirectDown != 0 {
+			s.state.st.ProxyUp, s.state.st.ProxyDown = 0, 0
+			s.state.st.DirectUp, s.state.st.DirectDown = 0, 0
+			splitChanged = true
+		}
+	}
 	up, down := max(0, t.Up-s.state.innerUp), max(0, t.Down-s.state.innerDown) // chains count once (onConnections)
 	prevUp, prevDown := s.state.st.Up, s.state.st.Down
-	splitChanged := false
 	// /traffic is the authoritative 1Hz source for total speed: do not guess
 	// non-zero proxy/direct attribution, only zero stale split rates when the
 	// corresponding total direction actually drops to 0, or apply fresh
@@ -742,14 +786,20 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 		}
 		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
 		s.state.pendingUpAt = time.Time{}
-	} else if !s.state.pendingUpAt.IsZero() {
-		if s.state.st.ProxyUp == 0 && s.state.st.DirectUp == 0 &&
-			(now.IsZero() || elapsedSince(now, s.state.pendingUpAt) <= trafficStaleAfter) {
-			s.state.st.ProxyUp, s.state.st.DirectUp = s.state.pendingProxyUp, s.state.pendingDirectUp
-			splitChanged = s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0
+		if !now.IsZero() {
+			s.state.zeroUpAt = now
 		}
-		s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
-		s.state.pendingUpAt = time.Time{}
+	} else {
+		s.state.zeroUpAt = time.Time{}
+		if !s.state.pendingUpAt.IsZero() {
+			if s.state.st.ProxyUp == 0 && s.state.st.DirectUp == 0 &&
+				(now.IsZero() || elapsedSince(now, s.state.pendingUpAt) <= trafficStaleAfter) {
+				s.state.st.ProxyUp, s.state.st.DirectUp = s.state.pendingProxyUp, s.state.pendingDirectUp
+				splitChanged = s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0
+			}
+			s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
+			s.state.pendingUpAt = time.Time{}
+		}
 	}
 	if down == 0 {
 		if s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0 {
@@ -758,14 +808,20 @@ func (s *Service) applyTraffic(gen uint64, checkGen bool, t controller.Traffic) 
 		}
 		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
 		s.state.pendingDownAt = time.Time{}
-	} else if !s.state.pendingDownAt.IsZero() {
-		if s.state.st.ProxyDown == 0 && s.state.st.DirectDown == 0 &&
-			(now.IsZero() || elapsedSince(now, s.state.pendingDownAt) <= trafficStaleAfter) {
-			s.state.st.ProxyDown, s.state.st.DirectDown = s.state.pendingProxyDown, s.state.pendingDirectDown
-			splitChanged = splitChanged || s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0
+		if !now.IsZero() {
+			s.state.zeroDownAt = now
 		}
-		s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
-		s.state.pendingDownAt = time.Time{}
+	} else {
+		s.state.zeroDownAt = time.Time{}
+		if !s.state.pendingDownAt.IsZero() {
+			if s.state.st.ProxyDown == 0 && s.state.st.DirectDown == 0 &&
+				(now.IsZero() || elapsedSince(now, s.state.pendingDownAt) <= trafficStaleAfter) {
+				s.state.st.ProxyDown, s.state.st.DirectDown = s.state.pendingProxyDown, s.state.pendingDirectDown
+				splitChanged = splitChanged || s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0
+			}
+			s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
+			s.state.pendingDownAt = time.Time{}
+		}
 	}
 	idle := up == 0 && down == 0 && prevUp == 0 && prevDown == 0 &&
 		!splitChanged &&
@@ -894,6 +950,7 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 			return
 		}
 	}
+	prevConnAt := s.state.tracker.prevAt
 	active, closed, deltas := s.state.tracker.updateWithDeltas(c, now)
 	s.connTrackMu.Unlock()
 	s.mu.Lock()
@@ -948,8 +1005,9 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	// /traffic: they are taken out, so each flow counts once.
 	var inUp, inDown, inTotUp, inTotDown int64
 	var proxyUp, proxyDown, directUp, directDown int64
+	var postProxyUp, postProxyDown, postDirectUp, postDirectDown int64
 	activeCount := 0
-	for _, cn := range active {
+	for i, cn := range active {
 		if cn.IsInner() || cn.CaptureReturn {
 			inUp, inDown = inUp+cn.UpSpeed, inDown+cn.DownSpeed
 			inTotUp, inTotDown = inTotUp+cn.Upload, inTotDown+cn.Download
@@ -958,13 +1016,31 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 			if cn.CaptureLeg && len(cn.CaptureReturnChains) > 0 {
 				chains = cn.CaptureReturnChains
 			}
+			isPostUp := s.state.zeroUpAt.IsZero() ||
+				(!prevConnAt.IsZero() && prevConnAt.After(s.state.zeroUpAt)) ||
+				(deltas[i].isNew && !cn.Start.IsZero() && cn.Start.After(s.state.zeroUpAt))
+			isPostDown := s.state.zeroDownAt.IsZero() ||
+				(!prevConnAt.IsZero() && prevConnAt.After(s.state.zeroDownAt)) ||
+				(deltas[i].isNew && !cn.Start.IsZero() && cn.Start.After(s.state.zeroDownAt))
 			switch {
 			case isDirectChain(chains):
 				directUp += cn.UpSpeed
 				directDown += cn.DownSpeed
+				if isPostUp {
+					postDirectUp += cn.UpSpeed
+				}
+				if isPostDown {
+					postDirectDown += cn.DownSpeed
+				}
 			case !isRejectChain(chains):
 				proxyUp += cn.UpSpeed
 				proxyDown += cn.DownSpeed
+				if isPostUp {
+					postProxyUp += cn.UpSpeed
+				}
+				if isPostDown {
+					postProxyDown += cn.DownSpeed
+				}
 			}
 		}
 		if !cn.CaptureReturn {
@@ -989,11 +1065,10 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	if trafficFresh {
 		// Keep authoritative zero /traffic directions cleared even when a
 		// lagging /connections snapshot still reports pre-idle bytes, while
-		// staging post-idle measurements so a following positive /traffic tick
-		// does not lose split attribution.
+		// staging only measurements proven to belong to the post-idle period.
 		if s.state.st.Up == 0 {
-			if proxyUp != 0 || directUp != 0 {
-				s.state.pendingProxyUp, s.state.pendingDirectUp = proxyUp, directUp
+			if postProxyUp != 0 || postDirectUp != 0 {
+				s.state.pendingProxyUp, s.state.pendingDirectUp = postProxyUp, postDirectUp
 				s.state.pendingUpAt = now
 			} else {
 				s.state.pendingProxyUp, s.state.pendingDirectUp = 0, 0
@@ -1005,8 +1080,8 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 			s.state.pendingUpAt = time.Time{}
 		}
 		if s.state.st.Down == 0 {
-			if proxyDown != 0 || directDown != 0 {
-				s.state.pendingProxyDown, s.state.pendingDirectDown = proxyDown, directDown
+			if postProxyDown != 0 || postDirectDown != 0 {
+				s.state.pendingProxyDown, s.state.pendingDirectDown = postProxyDown, postDirectDown
 				s.state.pendingDownAt = now
 			} else {
 				s.state.pendingProxyDown, s.state.pendingDirectDown = 0, 0
@@ -1031,12 +1106,7 @@ func (s *Service) applyConnections(gen uint64, checkGen bool, c controller.Conne
 	}
 	histExpired := s.expireHistoryLocked(now)
 	histAdvanced := false
-	histPad := 0
-	if !now.IsZero() && !s.state.historyAt.IsZero() {
-		if raw := int((elapsedSince(now, s.state.historyAt)+s.state.histCarry)/time.Second) - 1; raw > 0 {
-			histPad = min(raw, trafficHistory)
-		}
-	}
+	histPad, _ := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
 	if histExpired {
 		s.state.lastHistPad = histPad
 	} else if (!allZeroInt64(s.state.up) || !allZeroInt64(s.state.down)) && histPad != s.state.lastHistPad {

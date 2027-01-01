@@ -137,10 +137,19 @@ type androidNotifyKey struct {
 	proxyDown  int64
 	directUp   int64
 	directDown int64
-	hasSpeed   bool
-	hasSplit   bool
+	hasUp      bool
+	hasDown    bool
+	hasSplitUp bool
+	hasSplitDn bool
 	histSeq    uint64
 	histPad    int
+}
+
+func (prev androidNotifyKey) edgeTo(next androidNotifyKey) bool {
+	return prev.hasUp != next.hasUp ||
+		prev.hasDown != next.hasDown ||
+		(!prev.hasSplitUp && next.hasSplitUp) ||
+		(!prev.hasSplitDn && next.hasSplitDn)
 }
 
 func androidNotificationInterval(batteryMode string) time.Duration {
@@ -190,35 +199,26 @@ func (s *Service) pushAndroidNotification(force bool) {
 		// Expire old history samples across pauses / screen-off gaps using
 		// historyAt (preserved across temporary stream cancellations) without
 		// touching lastTrafficAt (which tracks live stream freshness).
-		gap := 0
-		if !s.state.historyAt.IsZero() {
-			gap = int((elapsedSince(now, s.state.historyAt)+s.state.histCarry)/time.Second) - 1
-		}
-		if gap < 0 {
-			gap = 0
-		}
+		gap, _ := missedHistorySlots(now, s.state.historyAt, s.state.histCarry)
 		upHist, downHist = s.copyExpiredHistoryLocked(now)
 		// Expire cached totals and connection-derived split rates independently
 		// based on each source's own freshness window.
-		connStaleAfter := trafficStaleAfter
-		if set.BatteryMode == model.AndroidBatteryPowerSaver {
-			if s.background.Load() {
-				connStaleAfter = 10 * time.Second
-			} else {
-				connStaleAfter = 4 * time.Second
-			}
-		}
 		sawTraffic := !s.state.lastTrafficAt.IsZero() || !s.state.historyAt.IsZero()
 		sawConns := !s.state.lastConnsAt.IsZero()
 		trafficFresh := !s.state.lastTrafficAt.IsZero() && elapsedSince(now, s.state.lastTrafficAt) <= trafficStaleAfter
-		connsFresh := !s.state.lastConnsAt.IsZero() && elapsedSince(now, s.state.lastConnsAt) <= connStaleAfter
+		connsFresh := s.connsFreshLocked(now)
 		if sawTraffic || sawConns {
-			if !trafficFresh && !connsFresh {
-				totUp, totDown = 0, 0
-			}
 			if !connsFresh {
 				proxyUp, proxyDown = 0, 0
 				directUp, directDown = 0, 0
+			}
+			if !trafficFresh {
+				if connsFresh {
+					totUp = proxyUp + directUp
+					totDown = proxyDown + directDown
+				} else {
+					totUp, totDown = 0, 0
+				}
 			}
 		}
 		key.up = totUp
@@ -227,8 +227,10 @@ func (s *Service) pushAndroidNotification(force bool) {
 		key.proxyDown = proxyDown
 		key.directUp = directUp
 		key.directDown = directDown
-		key.hasSplit = proxyUp > 0 || proxyDown > 0 || directUp > 0 || directDown > 0
-		key.hasSpeed = totUp > 0 || totDown > 0 || key.hasSplit
+		key.hasSplitUp = proxyUp > 0 || directUp > 0
+		key.hasSplitDn = proxyDown > 0 || directDown > 0
+		key.hasUp = totUp > 0 || key.hasSplitUp
+		key.hasDown = totDown > 0 || key.hasSplitDn
 		if !allZeroInt64(upHist) || !allZeroInt64(downHist) {
 			key.histSeq = s.state.histSeq
 			key.histPad = min(gap, trafficHistory)
@@ -257,17 +259,14 @@ func (s *Service) pushAndroidNotification(force bool) {
 			return
 		}
 		gap := androidNotificationInterval(set.BatteryMode)
-		splitEdge := !s.lastNotifyKey.hasSplit && key.hasSplit
-		speedEdge := showSpeed && s.hasLastNotify &&
-			(s.lastNotifyKey.hasSpeed != key.hasSpeed || splitEdge)
+		speedEdge := showSpeed && s.hasLastNotify && s.lastNotifyKey.edgeTo(key)
 		if !speedEdge && !s.lastNotify.IsZero() && elapsedSince(now, s.lastNotify) < gap {
 			s.mu.Unlock()
 			return
 		}
 	}
 	if !s.notifyBusy.CompareAndSwap(false, true) {
-		splitEdge := !s.lastNotifyKey.hasSplit && key.hasSplit
-		if force || (showSpeed && s.hasLastNotify && (s.lastNotifyKey.hasSpeed != key.hasSpeed || splitEdge)) {
+		if force || (showSpeed && s.hasLastNotify && s.lastNotifyKey.edgeTo(key)) {
 			s.notifyAgain.Store(true) // re-send latest state once the in-flight call returns
 		}
 		s.mu.Unlock()
