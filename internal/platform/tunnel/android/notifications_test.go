@@ -186,3 +186,50 @@ func TestOldChannel(t *testing.T) {
 		at = i
 	}
 }
+
+// TestVPNNotificationSpeedChart: when speed text is enabled the ongoing VPN
+// notification uses DecoratedCustomViewStyle with collapsed/expanded layouts
+// and the native 60s trend chart renderer, falling back to BigTextStyle.
+func TestVPNNotificationSpeedChart(t *testing.T) {
+	svc := read(t, filepath.Join(kotlinDir, "LanflowVpnService.kt"))
+	for _, want := range []string{
+		"Notification.DecoratedCustomViewStyle()",
+		"setCustomContentView(collapsed)",
+		"setCustomBigContentView(expanded)",
+		"LanflowNotificationChart.renderCollapsed",
+		"LanflowNotificationChart.renderExpanded",
+		"Notification.BigTextStyle().bigText(text)",
+		"override fun onConfigurationChanged(",
+	} {
+		if !strings.Contains(svc, want) {
+			t.Errorf("LanflowVpnService.kt missing %q", want)
+		}
+	}
+
+	chart := read(t, filepath.Join(kotlinDir, "LanflowNotificationChart.kt"))
+	for _, want := range []string{
+		"private const val WINDOW = 60",
+		"private const val NOISE_FLOOR = 1024f",
+		"floatArrayOf(1f, 2f, 3f, 2f, 1f)",
+		"cubicTo(",
+		"Resources.getSystem().configuration.uiMode",
+	} {
+		if !strings.Contains(chart, want) {
+			t.Errorf("LanflowNotificationChart.kt missing %q", want)
+		}
+	}
+
+	collapsed := read(t, filepath.Join(resDir, "layout", "notif_vpn_collapsed.xml"))
+	for _, id := range []string{"notif_collapsed_title", "notif_collapsed_summary", "notif_collapsed_chart"} {
+		if !strings.Contains(collapsed, "@+id/"+id) {
+			t.Errorf("notif_vpn_collapsed.xml missing id %s", id)
+		}
+	}
+
+	expanded := read(t, filepath.Join(resDir, "layout", "notif_vpn_expanded.xml"))
+	for _, id := range []string{"notif_big_title", "notif_big_down", "notif_big_up", "notif_big_proxy", "notif_big_direct", "notif_big_chart"} {
+		if !strings.Contains(expanded, "@+id/"+id) {
+			t.Errorf("notif_vpn_expanded.xml missing id %s", id)
+		}
+	}
+}

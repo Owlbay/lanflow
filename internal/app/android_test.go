@@ -818,17 +818,28 @@ func TestAndroidScreenOffPausesStreamsAndNotifications(t *testing.T) {
 	}
 	ah.mu.Unlock()
 
-	// screen_on in background resumes /connections and pushes latest notification/external state.
+	// screen_on in background resumes /connections and /traffic (unless Power Saver).
 	h.s.handleAndroidCommand("screen_on")
-	waitCond("connections resumed on screen_on", func() bool {
+	waitCond("connections and traffic resumed on screen_on", func() bool {
 		ctrl.mu.Lock()
 		defer ctrl.mu.Unlock()
-		return ctrl.conns() == 1 && ctrl.trfActive == 0 && ctrl.logsActive == 0
+		return ctrl.conns() == 1 && ctrl.trfActive == 1 && ctrl.logsActive == 0
 	})
 	waitCond("notification pushed on screen_on", func() bool {
 		ah.mu.Lock()
 		defer ah.mu.Unlock()
 		return len(ah.notifs) > notifsBefore && len(ah.extStates) > extBefore
+	})
+
+	// Power Saver mode pauses /traffic while backgrounded even when screen is on.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryPowerSaver
+	h.s.mu.Unlock()
+	h.s.reconcileStreams()
+	waitCond("traffic paused in background powersaver", func() bool {
+		ctrl.mu.Lock()
+		defer ctrl.mu.Unlock()
+		return ctrl.conns() == 1 && ctrl.trfActive == 0 && ctrl.logsActive == 0
 	})
 
 	// Foreground resumes /traffic and /logs too.
@@ -938,5 +949,111 @@ func TestAndroidSkipsMemoryStreamAndDesktopLoops(t *testing.T) {
 	s.Shutdown()
 	if vpnCalls.Load() != 0 || tsCalls.Load() != 0 {
 		t.Fatalf("desktop detectors called on phone: vpn=%d ts=%d", vpnCalls.Load(), tsCalls.Load())
+	}
+}
+
+func TestAndroidNotificationHistoryAndIdleNonBlocking(t *testing.T) {
+	savedPhone, savedAndroid := onPhone, onAndroid
+	onPhone = func() bool { return true }
+	onAndroid = func() bool { return true }
+	t.Cleanup(func() { onPhone, onAndroid = savedPhone, savedAndroid })
+
+	h := newHarness(t, nil)
+	var now atomic.Value
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	now.Store(base)
+	h.s.d.now = func() time.Time { return now.Load().(time.Time) }
+	ah := &fakeAndroidHost{}
+	h.s.d.android = ah
+
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.st.Mode = model.ModeRule
+	h.s.state.settings.Android.BatteryMode = model.AndroidBatteryBalanced
+	h.s.state.settings.Android.NotifySpeed = true
+	h.s.mu.Unlock()
+
+	waitNotif := func(want int) tunnel.NotificationStats {
+		t.Helper()
+		deadline := time.Now().Add(2 * time.Second)
+		for time.Now().Before(deadline) {
+			ah.mu.Lock()
+			n := len(ah.notifs)
+			var last tunnel.NotificationStats
+			if n > 0 {
+				last = ah.notifs[n-1]
+			}
+			ah.mu.Unlock()
+			if n >= want {
+				return last
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		ah.mu.Lock()
+		n := len(ah.notifs)
+		ah.mu.Unlock()
+		t.Fatalf("got %d notifications, want >= %d", n, want)
+		return tunnel.NotificationStats{}
+	}
+
+	// First forced push establishes baseline at 0 B/s.
+	h.s.pushAndroidNotification(true)
+	waitNotif(1)
+
+	// Unchanged idle 0 B/s frame must be skipped without advancing lastNotify.
+	now.Store(base.Add(200 * time.Millisecond))
+	h.s.pushAndroidNotification(false)
+	time.Sleep(25 * time.Millisecond)
+	ah.mu.Lock()
+	if len(ah.notifs) != 1 {
+		ah.mu.Unlock()
+		t.Fatalf("unchanged idle push should be skipped, got %d", len(ah.notifs))
+	}
+	ah.mu.Unlock()
+
+	// Immediately after (>=150ms since initial baseline), non-zero /traffic wakes
+	// notification without waiting for the 950ms throttle window.
+	now.Store(base.Add(250 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 512, Down: 4096})
+	got := waitNotif(2)
+	if got.Up != 512 || got.Down != 4096 {
+		t.Fatalf("unexpected notification speeds: %+v", got)
+	}
+	if len(got.UpHistory) != 1 || got.UpHistory[0] != 512 || len(got.DownHistory) != 1 || got.DownHistory[0] != 4096 {
+		t.Fatalf("unexpected notification history: up=%v down=%v", got.UpHistory, got.DownHistory)
+	}
+
+	// Balanced interval (950ms) accepts steady 1Hz /traffic ticks without skipping every other second.
+	now.Store(base.Add(1250 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 1024, Down: 8192})
+	got2 := waitNotif(3)
+	if got2.Down != 8192 || len(got2.DownHistory) != 2 || got2.DownHistory[1] != 8192 {
+		t.Fatalf("1Hz tick dropped or missing history: %+v", got2)
+	}
+
+	// When NotifySpeed is disabled, speed-only updates skip UpdateNotification
+	// JNI calls while still keeping external widget state in sync.
+	h.s.mu.Lock()
+	h.s.state.settings.Android.NotifySpeed = false
+	h.s.mu.Unlock()
+	now.Store(base.Add(2300 * time.Millisecond))
+	h.s.pushAndroidNotification(true)
+	waitNotif(4)
+	ah.mu.Lock()
+	extBefore := len(ah.extStates)
+	ah.mu.Unlock()
+
+	now.Store(base.Add(3400 * time.Millisecond))
+	h.s.onTraffic(controller.Traffic{Up: 2048, Down: 16384})
+	time.Sleep(30 * time.Millisecond)
+	ah.mu.Lock()
+	notifAfter := len(ah.notifs)
+	extAfter := len(ah.extStates)
+	ah.mu.Unlock()
+	if notifAfter != 4 {
+		t.Fatalf("NotifySpeed=false sent extra UpdateNotification: got %d, want 4", notifAfter)
+	}
+	if extAfter <= extBefore {
+		t.Fatalf("NotifySpeed=false skipped widget sync: before=%d after=%d", extBefore, extAfter)
 	}
 }

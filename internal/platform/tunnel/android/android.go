@@ -189,13 +189,20 @@ type AppInfo struct {
 	System  bool
 }
 
-// NotifyStats carries live status and speed text for the VPN notification.
+// NotifyStats carries live status, speed text, and 60s history for the VPN notification.
 type NotifyStats struct {
-	Title     string
-	Text      string // "" for a title alone
-	Locked    string // as Notice.Locked
-	StopLabel string // the stop action's text, in the app's language
-	ModeLabel string // the cycle-mode action's text, in the app's language
+	Title       string
+	Text        string // "" for a title alone
+	Locked      string // as Notice.Locked
+	StopLabel   string // the stop action's text, in the app's language
+	ModeLabel   string // the cycle-mode action's text, in the app's language
+	Summary     string // collapsed single-line total speeds, e.g. "↓ 2.4 MB/s · ↑ 128 KB/s"
+	ProxyLine   string // expanded proxy split line, e.g. "代理  ↓ 2.4 MB/s  ↑ 120 KB/s"
+	DirectLine  string // expanded direct split line, e.g. "直连  ↓ 0 B/s  ↑ 8 KB/s"
+	DownSpeed   string // expanded total download, e.g. "↓ 2.4 MB/s"
+	UpSpeed     string // expanded total upload, e.g. "↑ 128 KB/s"
+	UpHistory   []int64
+	DownHistory []int64
 }
 
 // WidgetState carries the state rendered on Android home screen widgets and

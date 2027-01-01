@@ -275,3 +275,125 @@ func TestStatusCountsWithoutRefreshingRules(t *testing.T) {
 		t.Fatalf("Status() triggered %d ctrl.Rules() calls", cc.calls.Load())
 	}
 }
+
+func TestConnTrackerFirstSnapshotAndSleepGuard(t *testing.T) {
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	var tr connTracker
+
+	// Seed baseline snapshot at t=0.
+	tr.update(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "long", Upload: 100, Download: 200, Start: base.Add(-10 * time.Second), Chains: []string{"JP-01", "Proxy"}},
+		},
+	}, base)
+
+	// New connection appearing at t=1s with initial bytes should report non-zero speed immediately.
+	t1 := base.Add(time.Second)
+	active, _ := tr.update(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "long", Upload: 1100, Download: 2200, Start: base.Add(-10 * time.Second), Chains: []string{"JP-01", "Proxy"}},
+			{ID: "new", Upload: 500, Download: 4000, Start: base.Add(200 * time.Millisecond), Chains: []string{"DIRECT"}},
+		},
+	}, t1)
+	var foundLong, foundNew model.Connection
+	for _, cn := range active {
+		if cn.ID == "long" {
+			foundLong = cn
+		}
+		if cn.ID == "new" {
+			foundNew = cn
+		}
+	}
+	if foundLong.UpSpeed != 1000 || foundLong.DownSpeed != 2000 {
+		t.Fatalf("long conn speed = up:%d down:%d, want 1000/2000", foundLong.UpSpeed, foundLong.DownSpeed)
+	}
+	if foundNew.UpSpeed != 500 || foundNew.DownSpeed != 4000 {
+		t.Fatalf("new conn first-snapshot speed = up:%d down:%d, want 500/4000", foundNew.UpSpeed, foundNew.DownSpeed)
+	}
+
+	// After >15s sleep gap, speeds drop to 0 (no ghost average) while byte deltas for stats are preserved.
+	t2 := t1.Add(30 * time.Second)
+	active2, _, deltas := tr.updateWithDeltas(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "long", Upload: 11100, Download: 22200, Start: base.Add(-10 * time.Second), Chains: []string{"JP-01", "Proxy"}},
+		},
+	}, t2)
+	if len(active2) != 1 || active2[0].UpSpeed != 0 || active2[0].DownSpeed != 0 {
+		t.Fatalf("expected 0 ghost speed after sleep, got %+v", active2)
+	}
+	if deltas[0].du != 10000 || deltas[0].dd != 20000 {
+		t.Fatalf("expected byte deltas preserved across sleep, got %+v", deltas[0])
+	}
+}
+
+func TestConnTrackerSubSecondWindowFloorAndTrafficZeroSync(t *testing.T) {
+	base := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	var tr connTracker
+
+	// Seed baseline snapshot at t=0.
+	tr.update(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "idle-proxy", Upload: 0, Download: 0, Start: base.Add(-10 * time.Second), Chains: []string{"JP-01", "Proxy"}},
+		},
+	}, base)
+
+	// Sub-second reconnect window (200ms): denominator floors at 1s so burst bytes are not multiplied 5x.
+	t1 := base.Add(200 * time.Millisecond)
+	active, _ := tr.update(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "idle-proxy", Upload: 0, Download: 0, Start: base.Add(-10 * time.Second), Chains: []string{"JP-01", "Proxy"}},
+			{ID: "burst", Upload: 500, Download: 4000, Start: base.Add(100 * time.Millisecond), Chains: []string{"DIRECT"}},
+		},
+	}, t1)
+	var found model.Connection
+	for _, cn := range active {
+		if cn.ID == "burst" {
+			found = cn
+		}
+	}
+	if found.UpSpeed != 500 || found.DownSpeed != 4000 {
+		t.Fatalf("sub-second new conn speed = up:%d down:%d, want floored 500/4000", found.UpSpeed, found.DownSpeed)
+	}
+
+	// Verify /traffic does not misattribute non-zero bytes to idle proxy connections,
+	// zeroes stale split speeds immediately on 0, and is not overwritten by stale /connections.
+	h := newHarness(t, nil)
+	now := base
+	h.s.d.now = func() time.Time { return now }
+	h.s.mu.Lock()
+	h.s.state.st.Core = model.CoreRunning
+	h.s.state.st.Mode = model.ModeRule
+	h.s.trafficCancel = func() {} // simulate active /traffic stream
+	h.s.state.st.ProxyUp, h.s.state.st.ProxyDown = 1200, 3400
+	h.s.state.st.DirectUp, h.s.state.st.DirectDown = 300, 900
+	h.s.mu.Unlock()
+
+	// Non-zero /traffic updates totals without fabricating split speeds.
+	h.s.onTraffic(controller.Traffic{Up: 500, Down: 2000})
+	st := h.s.Status()
+	if st.Up != 500 || st.Down != 2000 {
+		t.Fatalf("traffic totals = %d/%d, want 500/2000", st.Up, st.Down)
+	}
+	if st.ProxyUp != 1200 || st.ProxyDown != 3400 || st.DirectUp != 300 || st.DirectDown != 900 {
+		t.Fatalf("non-zero /traffic altered split speeds: %+v", st)
+	}
+
+	// Zero /traffic immediately zeroes stale split speeds.
+	h.s.onTraffic(controller.Traffic{Up: 0, Down: 0})
+	st = h.s.Status()
+	if st.Up != 0 || st.Down != 0 || st.ProxyUp != 0 || st.ProxyDown != 0 || st.DirectUp != 0 || st.DirectDown != 0 {
+		t.Fatalf("zero /traffic did not clear split speeds: %+v", st)
+	}
+
+	// Lagging /connections snapshot while /traffic is active must not resurrect total Up/Down from 0.
+	now = base.Add(time.Second)
+	h.s.onConnections(controller.Connections{
+		Connections: []controller.Connection{
+			{ID: "lagging", Upload: 5000, Download: 10000, Start: base, Chains: []string{"JP-01", "Proxy"}},
+		},
+	})
+	st = h.s.Status()
+	if st.Up != 0 || st.Down != 0 {
+		t.Fatalf("lagging /connections overwrote /traffic zero totals: up=%d down=%d", st.Up, st.Down)
+	}
+}

@@ -769,7 +769,7 @@ func (s *Shell) Redraw() {
 // draws at once; the rest of the window waits for the next slot.
 const (
 	redrawActive       = 250 * time.Millisecond
-	redrawActiveMobile = 500 * time.Millisecond // on a battery
+	redrawActiveMobile = 250 * time.Millisecond
 	redrawIdle         = time.Second
 )
 

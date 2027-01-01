@@ -111,6 +111,8 @@ type Service struct {
 	notifyBusy    atomic.Bool   // an Android notification update is in flight (android.go)
 	notifyAgain   atomic.Bool   // a forced update came while one was in flight
 	lastNotify    time.Time     // last Android notification update (guarded by mu)
+	lastNotifyKey androidNotifyKey
+	hasLastNotify bool
 	lastExtState  tunnel.ExternalState
 	hasExtState   bool
 
@@ -257,6 +259,7 @@ type state struct {
 	// bytes of those closed, taken out of the core's counts (streams.go).
 	innerUp, innerDown             int64
 	innerClosedUp, innerClosedDown int64
+	hasTrafficSample               bool
 
 	// Every GET /rules takes the next rulesSeq; an answer to one numbered
 	// rulesFloor or lower is dropped (refreshRules).

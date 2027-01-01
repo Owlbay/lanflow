@@ -127,14 +127,29 @@ func (s *Service) androidBatteryMode() string {
 	return mode
 }
 
+type androidNotifyKey struct {
+	mode       model.Mode
+	node       string
+	showSpeed  bool
+	up         int64
+	down       int64
+	proxyUp    int64
+	proxyDown  int64
+	directUp   int64
+	directDown int64
+	hasSpeed   bool
+	histActive bool
+}
+
 func androidNotificationInterval(batteryMode string) time.Duration {
 	switch batteryMode {
 	case model.AndroidBatteryPerformance:
-		return time.Second
+		return 900 * time.Millisecond
 	case model.AndroidBatteryPowerSaver:
 		return 4 * time.Second
 	default:
-		return 1500 * time.Millisecond
+		// Slightly under 1s so the 1Hz /traffic stream never skips every other tick.
+		return 950 * time.Millisecond
 	}
 }
 
@@ -154,39 +169,88 @@ func (s *Service) pushAndroidNotification(force bool) {
 		s.mu.Unlock()
 		return
 	}
-	if !force {
-		if set.BatteryMode == model.AndroidBatteryPowerSaver && s.background.Load() {
-			s.mu.Unlock()
-			return
-		}
-		gap := androidNotificationInterval(set.BatteryMode)
-		if !s.lastNotify.IsZero() && now.Sub(s.lastNotify) < gap {
-			s.mu.Unlock()
-			return
-		}
-	}
-	s.lastNotify = now
-	s.mu.Unlock()
-
-	if !s.notifyBusy.CompareAndSwap(false, true) {
-		if force {
-			s.notifyAgain.Store(true) // sent when the one in flight is done
-		}
-		return
-	}
 	group := px.MainGroup
 	if st.Mode == model.ModeGlobal {
 		group = "GLOBAL"
 	}
 	node := resolveNodeMap(groupIndex(px), group)
+	var upHist, downHist []int64
+	histActive := false
+	key := androidNotifyKey{
+		mode:      st.Mode,
+		node:      node,
+		showSpeed: set.NotifySpeed,
+	}
+	totUp, totDown := st.Up, st.Down
+	if set.NotifySpeed {
+		upHist = slices.Clone(s.state.up)
+		downHist = slices.Clone(s.state.down)
+		histActive = !allZeroInt64(upHist) || !allZeroInt64(downHist)
+		if totUp == 0 {
+			totUp = st.ProxyUp + st.DirectUp
+		}
+		if totDown == 0 {
+			totDown = st.ProxyDown + st.DirectDown
+		}
+		key.up = totUp
+		key.down = totDown
+		key.proxyUp = st.ProxyUp
+		key.proxyDown = st.ProxyDown
+		key.directUp = st.DirectUp
+		key.directDown = st.DirectDown
+		key.hasSpeed = totUp > 0 || totDown > 0 || st.ProxyUp > 0 || st.ProxyDown > 0 || st.DirectUp > 0 || st.DirectDown > 0
+		key.histActive = histActive
+	}
+	if !force {
+		if !set.NotifySpeed && s.hasLastNotify && key == s.lastNotifyKey {
+			// Speed display is off and title/mode/node are unchanged: skip the
+			// notification JNI call, but still keep home-screen widgets synced.
+			s.mu.Unlock()
+			s.pushAndroidExternalState()
+			return
+		}
+		if set.BatteryMode == model.AndroidBatteryPowerSaver && s.background.Load() {
+			s.mu.Unlock()
+			return
+		}
+		if set.NotifySpeed && s.hasLastNotify && key == s.lastNotifyKey && !key.hasSpeed && !histActive {
+			// Skip unchanged idle frames without advancing lastNotify so a
+			// subsequent non-zero tick isn't dropped by the throttle window.
+			s.mu.Unlock()
+			return
+		}
+		gap := androidNotificationInterval(set.BatteryMode)
+		wakingFromZero := set.NotifySpeed && s.hasLastNotify && !s.lastNotifyKey.hasSpeed && key.hasSpeed &&
+			(s.lastNotify.IsZero() || now.Sub(s.lastNotify) >= 150*time.Millisecond)
+		if !wakingFromZero && !s.lastNotify.IsZero() && now.Sub(s.lastNotify) < gap {
+			s.mu.Unlock()
+			return
+		}
+	}
+	if !s.notifyBusy.CompareAndSwap(false, true) {
+		if force || (set.NotifySpeed && s.hasLastNotify && s.lastNotifyKey.hasSpeed && !key.hasSpeed) {
+			s.notifyAgain.Store(true) // re-send latest state once the in-flight call returns
+		}
+		s.mu.Unlock()
+		return
+	}
+	s.lastNotify = now
+	s.lastNotifyKey = key
+	s.hasLastNotify = true
+	s.mu.Unlock()
+
 	ns := tunnel.NotificationStats{
-		Mode:       st.Mode,
-		Node:       node,
-		ShowSpeed:  set.NotifySpeed,
-		ProxyUp:    st.ProxyUp,
-		ProxyDown:  st.ProxyDown,
-		DirectUp:   st.DirectUp,
-		DirectDown: st.DirectDown,
+		Mode:        st.Mode,
+		Node:        node,
+		ShowSpeed:   set.NotifySpeed,
+		Up:          totUp,
+		Down:        totDown,
+		ProxyUp:     st.ProxyUp,
+		ProxyDown:   st.ProxyDown,
+		DirectUp:    st.DirectUp,
+		DirectDown:  st.DirectDown,
+		UpHistory:   upHist,
+		DownHistory: downHist,
 	}
 	s.goBackground(func() {
 		s.d.android.UpdateNotification(ns)

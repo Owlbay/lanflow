@@ -873,6 +873,10 @@ func (s *Service) launchLockedCtx(ctx context.Context, bin string, set model.Set
 	s.state.runningTUN = useTUN
 	st.Up, st.Down, st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0, 0, 0
 	st.TotalUp, st.TotalDown, st.Memory, st.Connections = 0, 0, 0, 0
+	s.state.innerUp, s.state.innerDown = 0, 0
+	s.state.innerClosedUp, s.state.innerClosedDown = 0, 0
+	s.state.hasTrafficSample = false
+	s.hasLastNotify = false
 	s.state.up, s.state.down = nil, nil
 	s.setConnsLocked(nil)
 	s.state.youDone = false
@@ -1087,6 +1091,10 @@ func (s *Service) stopLocked() (err error) {
 	s.state.runningTUN = false
 	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
 	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
+	s.state.innerUp, s.state.innerDown = 0, 0
+	s.state.innerClosedUp, s.state.innerClosedDown = 0, 0
+	s.state.hasTrafficSample = false
+	s.hasLastNotify = false
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	if s.state.coreBin == "" {
@@ -1890,6 +1898,10 @@ func (s *Service) coreDownLocked() coreGone {
 	s.state.runningTUN = false
 	st.Up, st.Down, st.Memory, st.Connections = 0, 0, 0, 0
 	st.ProxyUp, st.ProxyDown, st.DirectUp, st.DirectDown = 0, 0, 0, 0
+	s.state.innerUp, s.state.innerDown = 0, 0
+	s.state.innerClosedUp, s.state.innerClosedDown = 0, 0
+	s.state.hasTrafficSample = false
+	s.hasLastNotify = false
 	s.setConnsLocked(nil)
 	s.state.routes = nil
 	if s.state.coreBin == "" {

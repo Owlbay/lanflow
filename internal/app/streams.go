@@ -172,10 +172,40 @@ func (s *Service) stopTrafficStream() {
 	s.mu.Lock()
 	cancel := s.trafficCancel
 	s.trafficCancel = nil
+	s.state.hasTrafficSample = false
 	s.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
+}
+
+func (s *Service) restartTrafficStream() {
+	s.mu.Lock()
+	if s.streamCancel == nil {
+		s.mu.Unlock()
+		return
+	}
+	if s.trafficCancel != nil {
+		s.trafficCancel()
+	}
+	s.state.hasTrafficSample = false
+	prev := s.trafficDone
+	ctx, cancel := context.WithCancel(s.streamCtx)
+	done := make(chan struct{})
+	s.trafficCancel, s.trafficDone = cancel, done
+	s.streamWG.Add(1)
+	s.mu.Unlock()
+	go func() {
+		defer s.streamWG.Done()
+		defer close(done)
+		if prev != nil {
+			<-prev
+		}
+		if ctx.Err() != nil {
+			return
+		}
+		_ = s.d.ctrl.StreamTraffic(ctx, s.onTraffic)
+	}()
 }
 
 func (s *Service) ensureLogStream(level string) {
@@ -219,6 +249,7 @@ func (s *Service) reconcileStreams() {
 	s.mu.Lock()
 	active := s.streamCancel != nil
 	level := s.state.settings.LogLevel
+	batteryMode := s.state.settings.Android.BatteryMode
 	s.mu.Unlock()
 	if !active {
 		return
@@ -231,11 +262,17 @@ func (s *Service) reconcileStreams() {
 	}
 	bg := s.background.Load()
 	screenOff := s.screenOff.Load()
-	if !bg && !screenOff {
+	// Keep the lightweight 1Hz /traffic stream active while the screen is on
+	// (unless backgrounded in Power Saver mode) so the notification speed &
+	// trend chart stay live and returning to the app has no cold-start gap.
+	if !screenOff && (!bg || batteryMode != model.AndroidBatteryPowerSaver) {
 		s.ensureTrafficStream()
-		s.ensureLogStream(level)
 	} else {
 		s.stopTrafficStream()
+	}
+	if !bg && !screenOff {
+		s.ensureLogStream(level)
+	} else {
 		s.stopLogStream()
 	}
 	if bg && screenOff {
@@ -302,11 +339,14 @@ func (s *Service) SetBackground(background bool) {
 		s.scheduleAutoDelayCheck("foreground")
 		s.RecheckPermissions() // the user may come from the system settings
 		if onPhone() {
+			if !onAndroid() {
+				// Re-open /traffic on iOS resume in case suspension left the
+				// unix socket WebSocket stale.
+				s.restartTrafficStream()
+			}
 			s.goBackground(s.wifiCheck) // iOS tells of no change it slept through
 			s.goBackground(s.lookAtVPNEnd)
 			s.goBackground(s.youWithoutVPN)
-		}
-		if onAndroid() {
 			s.em.emit(TopicStatus, TopicTraffic, TopicMetrics, TopicConns, TopicStats, TopicLogs)
 		}
 	}
@@ -404,6 +444,7 @@ func (s *Service) stopStreams() {
 	connCancel := s.connsCancel
 	s.streamCancel, s.trafficCancel, s.logsCancel, s.connsCancel = nil, nil, nil, nil
 	s.streamCtx, s.trafficDone, s.logsDone, s.connsDone = nil, nil, nil, nil
+	s.state.hasTrafficSample = false
 	s.mu.Unlock()
 	s.androidLogDim.Store(false)
 	if trafficCancel != nil {
@@ -481,15 +522,36 @@ func (s *Service) onTraffic(t controller.Traffic) {
 	s.mu.Lock()
 	up, down := max(0, t.Up-s.state.innerUp), max(0, t.Down-s.state.innerDown) // chains count once (onConnections)
 	prevUp, prevDown := s.state.st.Up, s.state.st.Down
+	splitZeroed := false
+	// /traffic is the authoritative 1Hz source for total speed: do not guess
+	// non-zero proxy/direct attribution, only zero stale split rates when the
+	// corresponding total direction actually drops to 0.
+	if up == 0 && (s.state.st.ProxyUp != 0 || s.state.st.DirectUp != 0) {
+		s.state.st.ProxyUp, s.state.st.DirectUp = 0, 0
+		splitZeroed = true
+	}
+	if down == 0 && (s.state.st.ProxyDown != 0 || s.state.st.DirectDown != 0) {
+		s.state.st.ProxyDown, s.state.st.DirectDown = 0, 0
+		splitZeroed = true
+	}
 	idle := up == 0 && down == 0 && prevUp == 0 && prevDown == 0 &&
+		!splitZeroed &&
+		s.state.st.ProxyUp == 0 && s.state.st.ProxyDown == 0 &&
+		s.state.st.DirectUp == 0 && s.state.st.DirectDown == 0 &&
 		len(s.state.up) >= trafficHistory && len(s.state.down) >= trafficHistory &&
 		allZeroInt64(s.state.up) && allZeroInt64(s.state.down)
+	s.state.hasTrafficSample = true
 	s.state.up = appendRing(s.state.up, up, trafficHistory)
 	s.state.down = appendRing(s.state.down, down, trafficHistory)
 	s.state.st.Up, s.state.st.Down = up, down
 	s.mu.Unlock()
 	if !idle {
-		s.emitUI(TopicTraffic)
+		if splitZeroed {
+			s.emitUI(TopicTraffic, TopicMetrics)
+		} else {
+			s.emitUI(TopicTraffic)
+		}
+		s.pushAndroidNotification(false)
 	}
 }
 
@@ -608,16 +670,22 @@ func (s *Service) onConnections(c controller.Connections) {
 	s.state.innerUp, s.state.innerDown = inUp, inDown
 	prevConns, prevUp, prevDown, prevMem := s.state.st.Connections, s.state.st.TotalUp, s.state.st.TotalDown, s.state.st.Memory
 	prevPUp, prevPDown, prevDUp, prevDDown := s.state.st.ProxyUp, s.state.st.ProxyDown, s.state.st.DirectUp, s.state.st.DirectDown
+	prevTotUp, prevTotDown := s.state.st.Up, s.state.st.Down
 	s.state.st.Connections = activeCount
 	s.state.st.ProxyUp, s.state.st.ProxyDown = proxyUp, proxyDown
 	s.state.st.DirectUp, s.state.st.DirectDown = directUp, directDown
 	s.state.st.TotalUp = max(0, c.UploadTotal-inTotUp-s.state.innerClosedUp)
 	s.state.st.TotalDown = max(0, c.DownloadTotal-inTotDown-s.state.innerClosedDown)
-	if onAndroid() && (s.background.Load() || s.screenOff.Load()) {
-		// /traffic is paused off-screen on Android; derive total speeds from
-		// active connections so widget updates stay accurate.
+	trafficActive := s.trafficCancel != nil && s.state.hasTrafficSample
+	if !trafficActive {
+		// Fallback to connection-derived totals only while /traffic is stopped
+		// or has not yet delivered its first sample (e.g. Power Saver bg).
 		s.state.st.Up = proxyUp + directUp
 		s.state.st.Down = proxyDown + directDown
+		if onPhone() && s.trafficCancel == nil {
+			s.state.up = appendRing(s.state.up, s.state.st.Up, trafficHistory)
+			s.state.down = appendRing(s.state.down, s.state.st.Down, trafficHistory)
+		}
 	}
 	if c.Memory > 0 {
 		s.state.st.Memory = c.Memory
@@ -626,6 +694,7 @@ func (s *Service) onConnections(c controller.Connections) {
 		s.state.st.TotalUp != prevUp || s.state.st.TotalDown != prevDown ||
 		s.state.st.ProxyUp != prevPUp || s.state.st.ProxyDown != prevPDown ||
 		s.state.st.DirectUp != prevDUp || s.state.st.DirectDown != prevDDown ||
+		s.state.st.Up != prevTotUp || s.state.st.Down != prevTotDown ||
 		s.state.st.Memory != prevMem
 	s.mu.Unlock()
 	if metricsChanged {
@@ -673,6 +742,7 @@ type connSample struct {
 // of connections that disappeared since the previous snapshot.
 type connTracker struct {
 	prev          map[string]connSample
+	prevAt        time.Time
 	seq           uint64
 	captureChains map[string][]string // downstream conn ID → paired return chains
 }
@@ -698,6 +768,9 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 	}
 	t.seq++
 	seq := t.seq
+	prevAt := t.prevAt
+	t.prevAt = now
+	slept := !prevAt.IsZero() && now.Sub(prevAt) > 15*time.Second
 	active = make([]model.Connection, 0, len(c.Connections))
 	deltas = make([]connByteDelta, 0, len(c.Connections))
 	for _, rc := range c.Connections {
@@ -711,10 +784,12 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 			if rc.Download > p.down {
 				d.dd = rc.Download - p.down
 			}
-			dt := now.Sub(p.at).Seconds()
-			if dt > 0 {
-				m.UpSpeed = int64(float64(d.du) / dt)
-				m.DownSpeed = int64(float64(d.dd) / dt)
+			if !slept {
+				dt := now.Sub(p.at).Seconds()
+				if dt > 0 {
+					m.UpSpeed = int64(float64(d.du) / dt)
+					m.DownSpeed = int64(float64(d.dd) / dt)
+				}
 			}
 		} else {
 			if rc.Upload > 0 {
@@ -722,6 +797,26 @@ func (t *connTracker) updateWithDeltas(c controller.Connections, now time.Time) 
 			}
 			if rc.Download > 0 {
 				d.dd = rc.Download
+			}
+			if !slept && (d.du > 0 || d.dd > 0) {
+				if !prevAt.IsZero() {
+					if win := now.Sub(prevAt); win > 0 {
+						// Floor the denominator at 1s so sub-second stream restarts
+						// (e.g. foreground/background switches) do not amplify bursts.
+						dt := max(win, time.Second)
+						if !rc.Start.IsZero() && rc.Start.After(prevAt) && now.After(rc.Start) {
+							dt = min(dt, max(now.Sub(rc.Start), time.Second))
+						}
+						m.UpSpeed = int64(float64(d.du) / dt.Seconds())
+						m.DownSpeed = int64(float64(d.dd) / dt.Seconds())
+					}
+				} else if !rc.Start.IsZero() {
+					if age := now.Sub(rc.Start); age > 0 && age <= 2*time.Second {
+						dt := max(age, time.Second).Seconds()
+						m.UpSpeed = int64(float64(d.du) / dt)
+						m.DownSpeed = int64(float64(d.dd) / dt)
+					}
+				}
 			}
 		}
 		t.prev[rc.ID] = connSample{up: rc.Upload, down: rc.Download, at: now, conn: m, seenSeq: seq}
